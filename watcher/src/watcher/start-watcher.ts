@@ -42,7 +42,16 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
     symphoniesDirectory,
   );
   const runtimeConfig = await resolveLinearWorkflowStatuses(workflowConfig);
-  await requireGitHubCli();
+  // C方針: GitHub連携は使わない（GitLab + gh未インストール環境のため）。
+  // reviewComment / pullRequestMonitors を設定していない場合は gh 認証を要求しない。
+  const usesGitHubIntegration =
+    runtimeConfig.reviewComment != null ||
+    (runtimeConfig.services ?? []).some(
+      (service) => (service.pullRequestMonitors?.length ?? 0) > 0,
+    );
+  if (usesGitHubIntegration) {
+    await requireGitHubCli();
+  }
   const slackConfig = runtimeConfig.slack!;
   const client = new WebClient(slackConfig.botToken);
   const botUserId = await requireSlackBotUserId(client);
