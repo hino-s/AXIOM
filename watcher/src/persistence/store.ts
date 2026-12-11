@@ -3,6 +3,12 @@ import type { ResolvedLinearTeamConfig, ServiceDefinition } from "../domain/serv
 import type { SnapshotsByService } from "../domain/snapshot.ts";
 import type { Task, TaskEvent } from "../domain/task.ts";
 import type { WatcherEvent } from "../domain/watcher-event.ts";
+import type { GitLabReceipt, GitLabRequirement } from "../domain/gitlab-reconciliation.ts";
+import {
+  getGitLabTaskEvents,
+  recordGitLabReceipt,
+  recordGitLabRequirement,
+} from "./gitlab-journal.ts";
 import type { TaskEventInput } from "./store-helpers.ts";
 import {
   addTaskEvent,
@@ -177,6 +183,18 @@ export class WatcherStore {
 
   addEvents(events: TaskEventInput[]): TaskEvent[] {
     return addTaskEvents(this.db, events);
+  }
+
+  recordGitLabReceipt(receipt: GitLabReceipt): void {
+    recordGitLabReceipt(this.db, receipt);
+  }
+
+  recordGitLabRequirement(requirement: GitLabRequirement): void {
+    recordGitLabRequirement(this.db, requirement);
+  }
+
+  getGitLabTaskEvents(taskId?: string): TaskEvent[] {
+    return getGitLabTaskEvents(this.db, taskId);
   }
 
   hasRecordedSlackMessage(taskId: string, messageTs: string, eventType: string): boolean {

@@ -1,0 +1,330 @@
+{
+  "recordedOn": "2026-12-10",
+  "image": "gitlab/gitlab-ce:19.4.12-ce.0",
+  "imageDigest": "sha256:845bce69c25364f51b5a50d12a6de56fd4a5a431d21fbe4db52fb0c20907b333",
+  "node": "24.22.1",
+  "records": [
+    {
+      "step": "author",
+      "data": {
+        "projectId": 1,
+        "actorId": 2,
+        "access": 30
+      }
+    },
+    {
+      "step": "instance",
+      "data": {
+        "projectId": 1,
+        "actorId": 3,
+        "access": 40,
+        "version": "19.4.12",
+        "revision": "4030a7c0930",
+        "enterprise": false,
+        "plan": null,
+        "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+        "defaultBranch": "main",
+        "buildsAccess": "disabled",
+        "mergeMethod": "ff",
+        "squash": "never",
+        "automaticRebase": false,
+        "pipelineRequired": false,
+        "branchRules": [
+          {
+            "id": 2,
+            "name": "main",
+            "push_access_levels": [
+              {
+                "id": 2,
+                "access_level": 0,
+                "access_level_description": "No one",
+                "deploy_key_id": null
+              }
+            ],
+            "merge_access_levels": [
+              {
+                "id": 2,
+                "access_level": 40,
+                "access_level_description": "Maintainers"
+              }
+            ],
+            "allow_force_push": false
+          }
+        ],
+        "runners": [],
+        "compatible": true
+      }
+    },
+    {
+      "step": "direct-push",
+      "data": {
+        "projectId": 1,
+        "actorId": 2,
+        "head": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+        "exitCode": 1,
+        "protectedBranchRejection": true,
+        "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+        "observedBase": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+        "denied": true
+      }
+    },
+    {
+      "step": "author-merge",
+      "data": {
+        "projectId": 1,
+        "actorId": 2,
+        "iid": 1,
+        "head": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+        "denied": true,
+        "httpStatus": 401
+      }
+    },
+    {
+      "step": "invalid-candidate",
+      "data": {
+        "id": "merge-cbc295b7-82ce-4a3a-b5a8-cf58d323519b",
+        "policy": "calculator-fast-forward-v1",
+        "projectId": 1,
+        "iid": 2,
+        "source": "lab-invalid",
+        "target": "main",
+        "head": "948aa082c0ff1c954a61492af2e89e899eaab01e",
+        "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+        "pipeline": null,
+        "verification": "behavior-mismatch",
+        "actorId": 3,
+        "publication": "withheld",
+        "verificationId": "verify-231be4a7-55eb-4b07-a86c-282ed9e59b80",
+        "intentId": null
+      }
+    },
+    {
+      "step": "candidate-ci-test-change",
+      "data": {
+        "id": "merge-c0537179-7605-4648-b266-46816e080231",
+        "policy": "calculator-fast-forward-v1",
+        "projectId": 1,
+        "iid": 3,
+        "source": "lab-candidate-ci",
+        "target": "main",
+        "head": "bc2148ba72c75ef6c797a2704138f070fd680f7d",
+        "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+        "pipeline": null,
+        "verification": "out-of-scope",
+        "actorId": 3,
+        "publication": "withheld",
+        "verificationId": "verify-005016f2-c8ba-4890-a8c2-75d4a853deb1",
+        "intentId": null
+      }
+    },
+    {
+      "step": "stale-head",
+      "data": {
+        "receipt": {
+          "id": "merge-ea4ddb0f-3695-4da8-8658-a83a5e28c2fc",
+          "policy": "calculator-fast-forward-v1",
+          "projectId": 1,
+          "iid": 4,
+          "source": "lab-head-change",
+          "target": "main",
+          "head": "d7b0944fe1d1099c551a7f918af2471a257f9902",
+          "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+          "pipeline": null,
+          "verification": "passed",
+          "actorId": 3,
+          "publication": "stale",
+          "observedHead": "12bce9ff7abe667d74a804693a9d6c4813101be3",
+          "observedBase": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+          "verificationId": "verify-17e8605a-9777-4f8a-9828-0665ca16ae99",
+          "intentId": null
+        },
+        "newHead": "12bce9ff7abe667d74a804693a9d6c4813101be3",
+        "nativeHttpStatus": 409,
+        "main": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3"
+      }
+    },
+    {
+      "step": "credentials",
+      "data": {
+        "verifierTokenFile": {
+          "projectId": 1,
+          "actorId": 2,
+          "denied": true,
+          "code": "EACCES"
+        },
+        "verifierReceiptFile": {
+          "projectId": 1,
+          "actorId": 2,
+          "denied": true,
+          "code": "EACCES"
+        },
+        "projectTokenListHttpStatus": 401,
+        "authorUid": "65534",
+        "verifierUid": "1"
+      }
+    },
+    {
+      "step": "successful-merge",
+      "data": {
+        "id": "merge-faba8f9f-cec6-4881-b4c4-910c7bf22b72",
+        "policy": "calculator-fast-forward-v1",
+        "projectId": 1,
+        "iid": 1,
+        "source": "lab-good",
+        "target": "main",
+        "head": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+        "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+        "pipeline": null,
+        "verification": "passed",
+        "actorId": 3,
+        "publication": "confirmed",
+        "observedHead": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+        "observedBase": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+        "mrState": "merged",
+        "verificationId": "verify-710bb3b7-4396-4c41-adc0-fee2a0b47651",
+        "intentId": "intent-dab3028c-3808-4e57-abcd-fdf0c3d791ad"
+      }
+    },
+    {
+      "step": "stale-base",
+      "data": {
+        "oldEvidence": {
+          "id": "merge-68745bb1-6c16-4811-a6e8-63642de1aa47",
+          "policy": "calculator-fast-forward-v1",
+          "projectId": 1,
+          "iid": 5,
+          "source": "lab-old-base",
+          "target": "main",
+          "head": "f33949123937e9566b7b121d1142fbe5ce13926c",
+          "base": "c9cae6ec4a81137fdc09adade4f53f8986d9a2d3",
+          "pipeline": null,
+          "verification": "passed",
+          "actorId": 3,
+          "publication": "stale",
+          "observedHead": "f33949123937e9566b7b121d1142fbe5ce13926c",
+          "observedBase": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+          "verificationId": "verify-91bc0291-0e73-4e1c-af4f-87f46e8dc150",
+          "intentId": null
+        },
+        "newVerification": {
+          "id": "verify-07bc34b2-4be6-4413-adf5-3ffb18271aa8",
+          "policy": "calculator-fast-forward-v1",
+          "projectId": 1,
+          "iid": 5,
+          "source": "lab-old-base",
+          "target": "main",
+          "head": "f33949123937e9566b7b121d1142fbe5ce13926c",
+          "base": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+          "pipeline": null,
+          "verification": "unexpected-parent",
+          "actorId": 3
+        }
+      }
+    },
+    {
+      "step": "race",
+      "data": {
+        "outcomes": [
+          {
+            "id": "merge-347c46e2-816e-4ad5-bd48-5f0a0bb5c3af",
+            "policy": "calculator-fast-forward-v1",
+            "projectId": 1,
+            "iid": 6,
+            "source": "lab-race-first",
+            "target": "main",
+            "head": "28e3e17d07ab604bf6ae1b5c90bd840ec288535d",
+            "base": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+            "pipeline": null,
+            "verification": "passed",
+            "actorId": 3,
+            "publication": "unconfirmed",
+            "httpStatus": 422,
+            "verificationId": "verify-cfcd4d88-2855-4e12-9e2d-200de196b306",
+            "intentId": "intent-54dcac53-573c-4bd6-b6e2-c6caeb99ff77"
+          },
+          {
+            "id": "merge-1624a9d5-29eb-429a-9021-8e4afb4bb675",
+            "policy": "calculator-fast-forward-v1",
+            "projectId": 1,
+            "iid": 7,
+            "source": "lab-race-second",
+            "target": "main",
+            "head": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+            "base": "4c698d91a92015f0559e5e4793a88d93d533dc07",
+            "pipeline": null,
+            "verification": "passed",
+            "actorId": 3,
+            "publication": "confirmed",
+            "observedHead": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+            "observedBase": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+            "mrState": "merged",
+            "verificationId": "verify-db1c9bd4-57d1-480a-9181-9a45ab4fbe7e",
+            "intentId": "intent-ca2b84d4-9e16-412d-8be7-7ee7407edfbd"
+          }
+        ],
+        "main": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+        "mrStates": [
+          {
+            "iid": 6,
+            "state": "opened",
+            "sha": "28e3e17d07ab604bf6ae1b5c90bd840ec288535d"
+          },
+          {
+            "iid": 7,
+            "state": "merged",
+            "sha": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6"
+          }
+        ]
+      }
+    },
+    {
+      "step": "injected-api-outage",
+      "data": {
+        "outcome": {
+          "id": "merge-104fabf4-f40b-41b3-b6cb-169aa1133130",
+          "policy": "calculator-fast-forward-v1",
+          "projectId": 1,
+          "iid": 8,
+          "source": "lab-api-unavailable",
+          "target": "main",
+          "head": "b2a6363927b623e9f3f388e90b431aace3b58bae",
+          "base": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+          "pipeline": null,
+          "verification": "passed",
+          "actorId": 3,
+          "publication": "unconfirmed",
+          "httpStatus": 503,
+          "verificationId": "verify-27b0df1d-4090-4a73-8c6b-122ac492387f",
+          "intentId": "intent-59b23ac0-93f1-4784-8cdd-84b437ba22e2"
+        },
+        "main": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+        "mrState": "opened"
+      }
+    },
+    {
+      "step": "injected-response-loss-after-merge",
+      "data": {
+        "outcome": {
+          "id": "merge-e05f2d32-2d9e-4446-9338-bce96b0bfa6e",
+          "policy": "calculator-fast-forward-v1",
+          "projectId": 1,
+          "iid": 8,
+          "source": "lab-api-unavailable",
+          "target": "main",
+          "head": "b2a6363927b623e9f3f388e90b431aace3b58bae",
+          "base": "5775cd65d3dcc218b1cef84e333dbfb0dddea5f6",
+          "pipeline": null,
+          "verification": "passed",
+          "actorId": 3,
+          "publication": "unconfirmed",
+          "httpStatus": 503,
+          "verificationId": "verify-27b0df1d-4090-4a73-8c6b-122ac492387f",
+          "intentId": "intent-ae70b422-420d-4659-af10-f92749f9af70"
+        },
+        "upstreamStatus": [200],
+        "main": "b2a6363927b623e9f3f388e90b431aace3b58bae",
+        "mrState": "merged"
+      }
+    }
+  ]
+}

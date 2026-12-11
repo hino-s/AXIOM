@@ -24,6 +24,13 @@ The `customize` profile is maintained in
 [`../overlays/customize/workflow.patch`](../overlays/customize/workflow.patch),
 while `symphony_template/` remains identical to upstream.
 
+The development worker runs Codex App Server using its service-account
+authentication and edits the ticket workspace directly. The
+[Experiment 05 reproduction harness](autonomous-development-loop.md) stays
+under `scripts/autonomous-loop/`. See
+[Experiment 06](codex-execution-environment.md) for the authenticated execution
+boundary and pstack verification.
+
 The watcher example configuration uses `In Review`, matching the default
 `customize` profile. The `official` profile uses Symphony's upstream
 `Human Review` status. When using it, set

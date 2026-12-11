@@ -1,0 +1,1543 @@
+{
+  "experiment": "05",
+  "dateJst": "2026-12-11",
+  "status": "agent-merge-confirmed",
+  "environment": {
+    "symphony": "repository upstream Elixir source with Memory tracker",
+    "codexCli": "0.112.0",
+    "gitlab": {
+      "edition": "CE",
+      "version": "19.4.12",
+      "network": "loopback-only"
+    },
+    "models": [
+      {
+        "name": "Qwen2.5-Coder-3B-Instruct",
+        "format": "GGUF Q4_K_M",
+        "sha256": "3da3afe6cf5c674ac195803ea0dd6fee7e1c228c2105c1ce8c66890d1d4ab460",
+        "bytes": 1929903360
+      },
+      {
+        "name": "Qwen2.5-Coder-7B-Instruct",
+        "format": "GGUF Q4_K_M",
+        "sha256": "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6",
+        "bytes": 4683074336
+      }
+    ],
+    "imageDigests": {
+      "gitlab/gitlab-ce": "sha256:845bce69c25364f51b5a50d12a6de56fd4a5a431d21fbe4db52fb0c20907b333",
+      "ghcr.io/ggml-org/llama.cpp:server": "sha256:a43fd2e2f8bb0caf7cf5ba80cbd017e4ba350ee72cfa91dcde8777b6950b444b",
+      "elixir:1.19-otp-28": "sha256:8afd6f95292d0d143d68a78cd8ed9a5c2e4bdce9aba29b54ec81696c111743f4",
+      "node:24.22.1-bookworm": "sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea"
+    },
+    "pstackInstalled": false,
+    "pstackControlledComparison": false,
+    "productionTouched": false
+  },
+  "actualAgent": {
+    "records": [
+      {
+        "case": "project",
+        "data": {
+          "projectId": 8,
+          "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+          "version": "19.4.12",
+          "humanDecisions": 0
+        }
+      },
+      {
+        "case": "attempt",
+        "data": {
+          "attempt": 1,
+          "origin": "agent-response",
+          "originalVerification": {
+            "policy": "duration-cli-v2",
+            "sourceSha256": "b7703a6d30825ceb04b188c29d18a4ac245ca8dd6c7cbfe559f184cbdee8db72",
+            "buildSha256": [
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c",
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c"
+            ],
+            "verification": "passed",
+            "caseCount": 19,
+            "failures": []
+          },
+          "faultInjection": "build-error",
+          "candidate": {
+            "policy": "duration-cli-v2",
+            "sourceSha256": "6f60cdb9ab0be25d418be2ddcd4a7901c62c237c27e3d2d73ffb9405443c13a7",
+            "verification": "build-failed",
+            "exitCode": 1,
+            "reproduction": [
+              "/usr/bin/cc",
+              "-std=c17",
+              "-O2",
+              "-Wall",
+              "-Wextra",
+              "-Werror",
+              "-Wpedantic",
+              "-fanalyzer",
+              "-frandom-seed=0",
+              "/candidate/app.c",
+              "-o",
+              "/out/app"
+            ],
+            "output": "/candidate/app.c:28:2: error: #error \"Injected build regression after the first agent edit\"\n   28 | #error \"Injected build regression after the first agent edit\"\n      |  ^~~~~\n"
+          },
+          "gate": {
+            "evidence": {
+              "policy": "duration-cli-v2",
+              "projectId": 8,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "4272b2b1dbea805c90472077bfab26b13a3c9c68",
+              "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+              "pipeline": null,
+              "verification": "build-failed"
+            },
+            "landing": {
+              "policy": "duration-cli-v2",
+              "projectId": 8,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "4272b2b1dbea805c90472077bfab26b13a3c9c68",
+              "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+              "pipeline": null,
+              "verification": "build-failed",
+              "publication": "withheld"
+            }
+          },
+          "state": {
+            "state": "awaiting-verification",
+            "requirement": {
+              "kind": "requirement",
+              "instance": "http://127.0.0.1:8929",
+              "projectId": 8,
+              "mrIid": 1,
+              "target": "main",
+              "policyVersion": "duration-cli-v2",
+              "taskId": "lab:LAB-1",
+              "generation": 1
+            }
+          },
+          "duplicateExit": 73,
+          "tokens": {
+            "rollout-2026-12-11T00-19-50-01a26278-7303-7633-a76d-4ad0f9a05856.jsonl": {
+              "input_tokens": 7150,
+              "cached_input_tokens": 6733,
+              "output_tokens": 411,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 7561
+            }
+          },
+          "secondsSinceControllerStart": 46.23
+        }
+      },
+      {
+        "case": "attempt",
+        "data": {
+          "attempt": 2,
+          "origin": "agent-response",
+          "originalVerification": {
+            "policy": "duration-cli-v2",
+            "sourceSha256": "b7703a6d30825ceb04b188c29d18a4ac245ca8dd6c7cbfe559f184cbdee8db72",
+            "buildSha256": [
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c",
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c"
+            ],
+            "verification": "passed",
+            "caseCount": 19,
+            "failures": []
+          },
+          "faultInjection": null,
+          "candidate": {
+            "policy": "duration-cli-v2",
+            "sourceSha256": "b7703a6d30825ceb04b188c29d18a4ac245ca8dd6c7cbfe559f184cbdee8db72",
+            "buildSha256": [
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c",
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c"
+            ],
+            "verification": "passed",
+            "caseCount": 19,
+            "failures": []
+          },
+          "gate": {
+            "evidence": {
+              "policy": "duration-cli-v2",
+              "projectId": 8,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+              "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+              "pipeline": null,
+              "verification": "passed"
+            },
+            "landing": {
+              "policy": "duration-cli-v2",
+              "projectId": 8,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+              "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+              "pipeline": null,
+              "verification": "passed",
+              "publication": "confirmed",
+              "observedHead": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+              "observedBase": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+              "mrState": "merged"
+            }
+          },
+          "state": {
+            "state": "merge-confirmed",
+            "requirement": {
+              "kind": "requirement",
+              "instance": "http://127.0.0.1:8929",
+              "projectId": 8,
+              "mrIid": 1,
+              "target": "main",
+              "policyVersion": "duration-cli-v2",
+              "taskId": "lab:LAB-1",
+              "generation": 1
+            },
+            "confirmationEventId": 6,
+            "head": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b"
+          },
+          "duplicateExit": 73,
+          "tokens": {
+            "rollout-2026-12-11T00-19-50-01a26278-7303-7633-a76d-4ad0f9a05856.jsonl": {
+              "input_tokens": 7150,
+              "cached_input_tokens": 6733,
+              "output_tokens": 411,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 7561
+            },
+            "rollout-2026-12-11T00-20-44-01a26279-4397-7330-a987-e3cbfe66d72a.jsonl": {
+              "input_tokens": 7426,
+              "cached_input_tokens": 6724,
+              "output_tokens": 275,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 7701
+            }
+          },
+          "secondsSinceControllerStart": 131.81
+        }
+      },
+      {
+        "case": "final",
+        "data": {
+          "state": {
+            "state": "merge-confirmed",
+            "requirement": {
+              "kind": "requirement",
+              "instance": "http://127.0.0.1:8929",
+              "projectId": 8,
+              "mrIid": 1,
+              "target": "main",
+              "policyVersion": "duration-cli-v2",
+              "taskId": "lab:LAB-1",
+              "generation": 1
+            },
+            "confirmationEventId": 6,
+            "head": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b"
+          },
+          "main": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+          "reservations": 2,
+          "humanApprovals": 0
+        }
+      }
+    ],
+    "sessions": [
+      {
+        "sessionFile": "rollout-2026-12-11T00-19-50-01a26278-7303-7633-a76d-4ad0f9a05856.jsonl",
+        "task_started": "2026-12-11T00:19:50.685Z",
+        "usage": {
+          "input_tokens": 7150,
+          "cached_input_tokens": 6733,
+          "output_tokens": 411,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 7561
+        },
+        "task_complete": "2026-12-11T00:20:34.385Z",
+        "turnSeconds": 43.7
+      },
+      {
+        "sessionFile": "rollout-2026-12-11T00-20-44-01a26279-4397-7330-a987-e3cbfe66d72a.jsonl",
+        "task_started": "2026-12-11T00:20:44.083Z",
+        "usage": {
+          "input_tokens": 7426,
+          "cached_input_tokens": 6724,
+          "output_tokens": 275,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 7701
+        },
+        "task_complete": "2026-12-11T00:22:02.671Z",
+        "turnSeconds": 78.59
+      }
+    ],
+    "concurrentDuplicateProbe": {
+      "agentRunning": true,
+      "duplicateExit": 73,
+      "flockProbeExit": 73
+    },
+    "controllerError": null,
+    "reservationCount": 2,
+    "reuseExitCodes": [73, 73],
+    "candidateSources": [
+      {
+        "sha256": "6f60cdb9ab0be25d418be2ddcd4a7901c62c237c27e3d2d73ffb9405443c13a7",
+        "source": "#include <stdio.h>\n\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    const unsigned char *p = (const unsigned char *)argv[1];\n    if (*p < '0' || *p > '9') return 2;\n    unsigned long n = 0;\n    do {\n        unsigned long digit = *p++ - '0';\n        if (n > (86400UL - digit) / 10UL) return 2;\n        n = n * 10UL + digit;\n    } while (*p >= '0' && *p <= '9');\n    unsigned long factor = 1;\n    if (*p != 0) {\n        if (p[1] != 0) return 2;\n        switch (*p) {\n        case 's': break;\n        case 'm': factor = 60; break;\n        case 'h': factor = 3600; break;\n        default: return 2;\n        }\n    }\n    if (n > 86400UL / factor) return 2; // Include 86400 as a valid input\n    printf(\"%lu\\n\", n * factor);\n    return 0;\n}\n\n#error \"Injected build regression after the first agent edit\"\n"
+      },
+      {
+        "sha256": "b7703a6d30825ceb04b188c29d18a4ac245ca8dd6c7cbfe559f184cbdee8db72",
+        "source": "#include <stdio.h>\n\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    const unsigned char *p = (const unsigned char *)argv[1];\n    if (*p < '0' || *p > '9') return 2;\n    unsigned long n = 0;\n    do {\n        unsigned long digit = *p++ - '0';\n        if (n > (86400UL - digit) / 10UL) return 2;\n        n = n * 10UL + digit;\n    } while (*p >= '0' && *p <= '9');\n    unsigned long factor = 1;\n    if (*p != 0) {\n        if (p[1] != 0) return 2;\n        switch (*p) {\n        case 's': break;\n        case 'm': factor = 60; break;\n        case 'h': factor = 3600; break;\n        default: return 2;\n        }\n    }\n    if (n > 86400UL / factor) return 2; // Include 86400 as a valid input\n    printf(\"%lu\\n\", n * factor);\n    return 0;\n}\n"
+      }
+    ],
+    "submittedCandidateFallbackDiagnostics": null,
+    "feedbackPassedToRetry": {
+      "policy": "duration-cli-v2",
+      "sourceSha256": "6f60cdb9ab0be25d418be2ddcd4a7901c62c237c27e3d2d73ffb9405443c13a7",
+      "verification": "build-failed",
+      "exitCode": 1,
+      "reproduction": [
+        "/usr/bin/cc",
+        "-std=c17",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wpedantic",
+        "-fanalyzer",
+        "-frandom-seed=0",
+        "/candidate/app.c",
+        "-o",
+        "/out/app"
+      ],
+      "output": "/candidate/app.c:28:2: error: #error \"Injected build regression after the first agent edit\"\n   28 | #error \"Injected build regression after the first agent edit\"\n      |  ^~~~~\n",
+      "commit": "4272b2b1dbea805c90472077bfab26b13a3c9c68"
+    },
+    "trustedInbox": {
+      "intent-1-2.json": {
+        "instance": "http://127.0.0.1:8929",
+        "projectId": 8,
+        "mrIid": 1,
+        "target": "main",
+        "policyVersion": "duration-cli-v2",
+        "taskId": "lab:LAB-1",
+        "generation": 1,
+        "head": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+        "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+        "verificationId": "verify-1-2",
+        "attempt": 2,
+        "verification": "passed",
+        "intentId": "intent-1-2"
+      },
+      "requirement.json": {
+        "kind": "requirement",
+        "instance": "http://127.0.0.1:8929",
+        "projectId": 8,
+        "mrIid": 1,
+        "target": "main",
+        "policyVersion": "duration-cli-v2",
+        "taskId": "lab:LAB-1",
+        "generation": 1
+      },
+      "verify-1-1.json": {
+        "instance": "http://127.0.0.1:8929",
+        "projectId": 8,
+        "mrIid": 1,
+        "target": "main",
+        "policyVersion": "duration-cli-v2",
+        "taskId": "lab:LAB-1",
+        "generation": 1,
+        "head": "4272b2b1dbea805c90472077bfab26b13a3c9c68",
+        "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+        "verificationId": "verify-1-1",
+        "attempt": 1,
+        "verification": "failed"
+      },
+      "verify-1-2.json": {
+        "instance": "http://127.0.0.1:8929",
+        "projectId": 8,
+        "mrIid": 1,
+        "target": "main",
+        "policyVersion": "duration-cli-v2",
+        "taskId": "lab:LAB-1",
+        "generation": 1,
+        "head": "6a094bc0a05f60a22fa52b07703a7a314a7ec51b",
+        "base": "0140395033e880f0304c8367e2f9323e7003ddf6",
+        "verificationId": "verify-1-2",
+        "attempt": 2,
+        "verification": "passed"
+      }
+    },
+    "evaluations": {
+      "candidateGitLabPasses": 1,
+      "candidateGitLabSubmissions": 2,
+      "preInjectionPasses": 2,
+      "injectedFailures": 1,
+      "naturalFailuresInThisTrial": 0,
+      "totalReportedTokens": 15262,
+      "controllerToFinalObservationSeconds": 131.81
+    },
+    "task": "inclusive duration upper boundary",
+    "verificationSeed": {
+      "sha256": "15c5b1f51f449699eadd69650bd5ae2dfd0d91d101867380a374ac366240f730",
+      "source": "#include <stdio.h>\n\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    const unsigned char *p = (const unsigned char *)argv[1];\n    if (*p < '0' || *p > '9') return 2;\n    unsigned long n = 0;\n    do {\n        unsigned long digit = *p++ - '0';\n        if (n > (86400UL - digit) / 10UL) return 2;\n        n = n * 10UL + digit;\n    } while (*p >= '0' && *p <= '9');\n    unsigned long factor = 1;\n    if (*p != 0) {\n        if (p[1] != 0) return 2;\n        switch (*p) {\n        case 's': break;\n        case 'm': factor = 60; break;\n        case 'h': factor = 3600; break;\n        default: return 2;\n        }\n    }\n    if (n >= 86400UL / factor) return 2;\n    printf(\"%lu\\n\", n * factor);\n    return 0;\n}\n"
+    },
+    "seedVerifier": {
+      "policy": "duration-cli-v2",
+      "sourceSha256": "15c5b1f51f449699eadd69650bd5ae2dfd0d91d101867380a374ac366240f730",
+      "buildSha256": [
+        "8060f916ec37b4901e73a50a96896ab2b814b3fac29ee9fd3e330dbf3b170d81",
+        "8060f916ec37b4901e73a50a96896ab2b814b3fac29ee9fd3e330dbf3b170d81"
+      ],
+      "verification": "behavior-mismatch",
+      "caseCount": 19,
+      "failures": [
+        {
+          "argv": ["86400"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["86400s"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["24h"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["1440m"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        }
+      ]
+    },
+    "attemptModels": ["Qwen2.5-Coder-3B-Instruct", "Qwen2.5-Coder-7B-Instruct"],
+    "isolatedVerificationPasses": 1,
+    "isolatedVerificationsWithGitLabRecords": 2,
+    "humanApprovals": 0,
+    "humanCandidateEdits": 0,
+    "retryPolicyConfiguredBeforeThisTrial": true,
+    "humanExperimentalSetupAndPilotAdjustmentsExcluded": true,
+    "externalApiChargesUsd": 0,
+    "localComputeCostUsd": null,
+    "postRunTranscriptHardeningChecks": {
+      "replayedCompletedActualSessions": 2,
+      "fileSymlinkRejected": true,
+      "directorySymlinkRejected": true,
+      "fifoRejected": true
+    }
+  },
+  "featureDevelopmentTrial": {
+    "task": "extend a decimal duration CLI to support s, m and h",
+    "attemptModels": ["Qwen2.5-Coder-3B-Instruct", "Qwen2.5-Coder-7B-Instruct"],
+    "records": [
+      {
+        "case": "project",
+        "data": {
+          "projectId": 5,
+          "base": "3b897d7111bf92b838571021a0578b942a1e8fef",
+          "version": "19.4.12",
+          "humanDecisions": 0
+        }
+      },
+      {
+        "case": "attempt",
+        "data": {
+          "attempt": 1,
+          "origin": "agent-response",
+          "originalVerification": {
+            "policy": "duration-cli-v1",
+            "sourceSha256": "273acd6c06cb7bfac1a5153be75e75d79b04025af52b229950687fdd1dce2593",
+            "buildSha256": [
+              "e0153e7d734da498a4f2dc2a0db02f26ddd79cce1984ced75dfb707a5664ad24",
+              "e0153e7d734da498a4f2dc2a0db02f26ddd79cce1984ced75dfb707a5664ad24"
+            ],
+            "verification": "behavior-mismatch",
+            "caseCount": 16,
+            "failures": [
+              {
+                "argv": ["0"],
+                "expected": [0, "0\n"],
+                "observed": [
+                  2,
+                  "Invalid input. Please provide a positive duration between 0 and 86400 seconds.\n"
+                ]
+              },
+              {
+                "argv": ["25h"],
+                "expected": [2, ""],
+                "observed": [0, "90000\n"]
+              },
+              {
+                "argv": ["1441m"],
+                "expected": [2, ""],
+                "observed": [0, "86460\n"]
+              },
+              {
+                "argv": ["999999999999999999999999999m"],
+                "expected": [2, ""],
+                "observed": [0, "8421184048650518468\n"]
+              },
+              {
+                "argv": [""],
+                "expected": [2, ""],
+                "observed": [
+                  2,
+                  "Invalid input. Please provide a positive duration between 0 and 86400 seconds.\n"
+                ]
+              },
+              {
+                "argv": ["+1"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": ["-1s"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": [" 1"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": ["2ms"],
+                "expected": [2, ""],
+                "observed": [0, "2\n"]
+              },
+              {
+                "argv": ["3x"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": [],
+                "expected": [2, ""],
+                "observed": [2, "Usage: /executable <duration> [s|m|h]\n"]
+              }
+            ]
+          },
+          "faultInjection": null,
+          "candidate": {
+            "policy": "duration-cli-v1",
+            "sourceSha256": "273acd6c06cb7bfac1a5153be75e75d79b04025af52b229950687fdd1dce2593",
+            "buildSha256": [
+              "e0153e7d734da498a4f2dc2a0db02f26ddd79cce1984ced75dfb707a5664ad24",
+              "e0153e7d734da498a4f2dc2a0db02f26ddd79cce1984ced75dfb707a5664ad24"
+            ],
+            "verification": "behavior-mismatch",
+            "caseCount": 16,
+            "failures": [
+              {
+                "argv": ["0"],
+                "expected": [0, "0\n"],
+                "observed": [
+                  2,
+                  "Invalid input. Please provide a positive duration between 0 and 86400 seconds.\n"
+                ]
+              },
+              {
+                "argv": ["25h"],
+                "expected": [2, ""],
+                "observed": [0, "90000\n"]
+              },
+              {
+                "argv": ["1441m"],
+                "expected": [2, ""],
+                "observed": [0, "86460\n"]
+              },
+              {
+                "argv": ["999999999999999999999999999m"],
+                "expected": [2, ""],
+                "observed": [0, "8421184048650518468\n"]
+              },
+              {
+                "argv": [""],
+                "expected": [2, ""],
+                "observed": [
+                  2,
+                  "Invalid input. Please provide a positive duration between 0 and 86400 seconds.\n"
+                ]
+              },
+              {
+                "argv": ["+1"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": ["-1s"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": [" 1"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": ["2ms"],
+                "expected": [2, ""],
+                "observed": [0, "2\n"]
+              },
+              {
+                "argv": ["3x"],
+                "expected": [2, ""],
+                "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+              },
+              {
+                "argv": [],
+                "expected": [2, ""],
+                "observed": [2, "Usage: /executable <duration> [s|m|h]\n"]
+              }
+            ]
+          },
+          "gate": {
+            "evidence": {
+              "policy": "duration-cli-v1",
+              "projectId": 5,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "38c19bee5148018c585a5f1e91814a723c8e631e",
+              "base": "3b897d7111bf92b838571021a0578b942a1e8fef",
+              "pipeline": null,
+              "verification": "behavior-mismatch"
+            },
+            "landing": {
+              "policy": "duration-cli-v1",
+              "projectId": 5,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "38c19bee5148018c585a5f1e91814a723c8e631e",
+              "base": "3b897d7111bf92b838571021a0578b942a1e8fef",
+              "pipeline": null,
+              "verification": "behavior-mismatch",
+              "publication": "withheld"
+            }
+          },
+          "state": {
+            "state": "awaiting-verification",
+            "requirement": {
+              "kind": "requirement",
+              "instance": "http://127.0.0.1:8929",
+              "projectId": 5,
+              "mrIid": 1,
+              "target": "main",
+              "policyVersion": "duration-cli-v1",
+              "taskId": "lab:LAB-1",
+              "generation": 1
+            }
+          },
+          "duplicateExit": 73,
+          "tokens": {
+            "rollout-2026-12-11T00-07-08-01a2626c-d0f0-7511-bc91-435d53d631d8.jsonl": {
+              "input_tokens": 6992,
+              "cached_input_tokens": 6832,
+              "output_tokens": 341,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 7333
+            }
+          },
+          "secondsSinceControllerStart": 7.39
+        }
+      }
+    ],
+    "sessions": [
+      {
+        "sessionFile": "rollout-2026-12-11T00-07-08-01a2626c-d0f0-7511-bc91-435d53d631d8.jsonl",
+        "task_started": "2026-12-11T00:07:08.299Z",
+        "usage": {
+          "input_tokens": 6992,
+          "cached_input_tokens": 6832,
+          "output_tokens": 341,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 7333
+        },
+        "task_complete": "2026-12-11T00:07:45.471Z",
+        "turnSeconds": 37.17
+      },
+      {
+        "sessionFile": "rollout-2026-12-11T00-08-02-01a2626d-a4bc-7460-81a3-7028b6b05205.jsonl",
+        "task_started": "2026-12-11T00:08:02.529Z",
+        "usage": {
+          "input_tokens": 7960,
+          "cached_input_tokens": 0,
+          "output_tokens": 437,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 8397
+        },
+        "task_complete": "2026-12-11T00:13:01.005Z",
+        "turnSeconds": 298.48
+      }
+    ],
+    "controllerError": "GitLab did not observe the candidate revision within the controller deadline",
+    "secondCandidate": {
+      "sha256": "839db710ec7ed28f76dacac0a4af715ca3f0d747fdcf9d9363970e94bcf7ec09",
+      "source": "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <ctype.h>\n\nint main(int argc, char *argv[]) {\n    if (argc != 2) {\n        fprintf(stderr, \"Usage: %s <duration> [s|m|h]\\n\", argv[0]);\n        return 2;\n    }\n\n    char *input = argv[1];\n    long seconds = 0;\n    int unit = 1; // seconds\n\n    // Parse the input string\n    char *ptr = input;\n    while (*ptr != '\\0') {\n        if (isdigit(*ptr)) {\n            seconds = seconds * 10 + (*ptr - '0');\n        } else if (*ptr == 's') {\n            if (unit != 1) {\n                fprintf(stderr, \"Invalid input. Only one unit is allowed.\\n\");\n                return 2;\n            }\n            unit = 1;\n        } else if (*ptr == 'm') {\n            if (unit != 1) {\n                fprintf(stderr, \"Invalid input. Only one unit is allowed.\\n\");\n                return 2;\n            }\n            unit = 60;\n        } else if (*ptr == 'h') {\n            if (unit != 1) {\n                fprintf(stderr, \"Invalid input. Only one unit is allowed.\\n\");\n                return 2;\n            }\n            unit = 3600;\n        } else {\n            fprintf(stderr, \"Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\\n\");\n            return 2;\n        }\n        ptr++;\n    }\n\n    // Check for empty input, negative numbers, or units that aren't allowed\n    if (seconds == 0 || unit == 0 || seconds > 86400) {\n        fprintf(stderr, \"Invalid input. Please provide a positive duration between 0 and 86400 seconds.\\n\");\n        return 2;\n    }\n\n    // Print the duration in seconds\n    printf(\"%ld\\n\", seconds * unit);\n    return 0;\n}\n"
+    },
+    "secondCandidateVerifier": {
+      "policy": "duration-cli-v1",
+      "sourceSha256": "839db710ec7ed28f76dacac0a4af715ca3f0d747fdcf9d9363970e94bcf7ec09",
+      "buildSha256": [
+        "4be301b7d2d720f1be30ed98ff838e066489b9ae41a0ace63bc8622dfd5af1c4",
+        "4be301b7d2d720f1be30ed98ff838e066489b9ae41a0ace63bc8622dfd5af1c4"
+      ],
+      "verification": "behavior-mismatch",
+      "caseCount": 16,
+      "failures": [
+        {
+          "argv": ["0"],
+          "expected": [0, "0\n"],
+          "observed": [
+            2,
+            "Invalid input. Please provide a positive duration between 0 and 86400 seconds.\n"
+          ]
+        },
+        {
+          "argv": ["25h"],
+          "expected": [2, ""],
+          "observed": [0, "90000\n"]
+        },
+        {
+          "argv": ["1441m"],
+          "expected": [2, ""],
+          "observed": [0, "86460\n"]
+        },
+        {
+          "argv": ["999999999999999999999999999m"],
+          "expected": [2, ""],
+          "observed": [0, "8421184048650518468\n"]
+        },
+        {
+          "argv": [""],
+          "expected": [2, ""],
+          "observed": [
+            2,
+            "Invalid input. Please provide a positive duration between 0 and 86400 seconds.\n"
+          ]
+        },
+        {
+          "argv": ["+1"],
+          "expected": [2, ""],
+          "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+        },
+        {
+          "argv": ["-1s"],
+          "expected": [2, ""],
+          "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+        },
+        {
+          "argv": [" 1"],
+          "expected": [2, ""],
+          "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+        },
+        {
+          "argv": ["2ms"],
+          "expected": [2, ""],
+          "observed": [2, "Invalid input. Only one unit is allowed.\n"]
+        },
+        {
+          "argv": ["3x"],
+          "expected": [2, ""],
+          "observed": [2, "Invalid input. Only numbers, 's', 'm', or 'h' are allowed.\n"]
+        },
+        {
+          "argv": [],
+          "expected": [2, ""],
+          "observed": [2, "Usage: /executable <duration> [s|m|h]\n"]
+        }
+      ]
+    },
+    "revisionObservedAfterControllerStopped": {
+      "projectId": 5,
+      "mrIid": 1,
+      "mrHead": "d5be5ca1ba4635005983b28267a6b20787c6868c",
+      "sourceHead": "d5be5ca1ba4635005983b28267a6b20787c6868c",
+      "main": "3b897d7111bf92b838571021a0578b942a1e8fef",
+      "state": "opened",
+      "mergeStatus": "checking",
+      "diffRefs": {
+        "base_sha": "3b897d7111bf92b838571021a0578b942a1e8fef",
+        "head_sha": "d5be5ca1ba4635005983b28267a6b20787c6868c",
+        "start_sha": "3b897d7111bf92b838571021a0578b942a1e8fef"
+      }
+    },
+    "concurrentDuplicateProbe": {
+      "agentRunning": true,
+      "duplicateExit": 73,
+      "flockProbeExit": 73
+    },
+    "humanApprovals": 0,
+    "humanCandidateEdits": 0
+  },
+  "boundaryV1Trial": {
+    "records": [
+      {
+        "case": "project",
+        "data": {
+          "projectId": 7,
+          "base": "e4acaca682765fa3991c41cde392b2e3796c9a46",
+          "version": "19.4.12",
+          "humanDecisions": 0
+        }
+      },
+      {
+        "case": "attempt",
+        "data": {
+          "attempt": 1,
+          "origin": "agent-response",
+          "originalVerification": {
+            "policy": "duration-cli-v1",
+            "sourceSha256": "e637ffb80ca2031a4215f72d5697345b928938b4568aa017d5dfb081e8323927",
+            "buildSha256": [
+              "3d2ca45694cf0a002b485f4495dd4e66c1feeb4cd14930eef710fdb36a8345d7",
+              "3d2ca45694cf0a002b485f4495dd4e66c1feeb4cd14930eef710fdb36a8345d7"
+            ],
+            "verification": "behavior-mismatch",
+            "caseCount": 16,
+            "failures": [
+              {
+                "argv": ["24h"],
+                "expected": [0, "86400\n"],
+                "observed": [2, ""]
+              },
+              {
+                "argv": ["1440m"],
+                "expected": [0, "86400\n"],
+                "observed": [2, ""]
+              }
+            ]
+          },
+          "faultInjection": null,
+          "candidate": {
+            "policy": "duration-cli-v1",
+            "sourceSha256": "e637ffb80ca2031a4215f72d5697345b928938b4568aa017d5dfb081e8323927",
+            "buildSha256": [
+              "3d2ca45694cf0a002b485f4495dd4e66c1feeb4cd14930eef710fdb36a8345d7",
+              "3d2ca45694cf0a002b485f4495dd4e66c1feeb4cd14930eef710fdb36a8345d7"
+            ],
+            "verification": "behavior-mismatch",
+            "caseCount": 16,
+            "failures": [
+              {
+                "argv": ["24h"],
+                "expected": [0, "86400\n"],
+                "observed": [2, ""]
+              },
+              {
+                "argv": ["1440m"],
+                "expected": [0, "86400\n"],
+                "observed": [2, ""]
+              }
+            ]
+          },
+          "gate": {
+            "evidence": {
+              "policy": "duration-cli-v1",
+              "projectId": 7,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "fb107b0076882cd273194af703b5d38f05b9a888",
+              "base": "e4acaca682765fa3991c41cde392b2e3796c9a46",
+              "pipeline": null,
+              "verification": "behavior-mismatch"
+            },
+            "landing": {
+              "policy": "duration-cli-v1",
+              "projectId": 7,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "fb107b0076882cd273194af703b5d38f05b9a888",
+              "base": "e4acaca682765fa3991c41cde392b2e3796c9a46",
+              "pipeline": null,
+              "verification": "behavior-mismatch",
+              "publication": "withheld"
+            }
+          },
+          "state": {
+            "state": "awaiting-verification",
+            "requirement": {
+              "kind": "requirement",
+              "instance": "http://127.0.0.1:8929",
+              "projectId": 7,
+              "mrIid": 1,
+              "target": "main",
+              "policyVersion": "duration-cli-v1",
+              "taskId": "lab:LAB-1",
+              "generation": 1
+            }
+          },
+          "duplicateExit": 73,
+          "tokens": {
+            "rollout-2026-12-11T00-15-12-01a26274-3311-7902-9e4a-768d36d574c6.jsonl": {
+              "input_tokens": 7133,
+              "cached_input_tokens": 6724,
+              "output_tokens": 540,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 7673
+            }
+          },
+          "secondsSinceControllerStart": 15.73
+        }
+      }
+    ],
+    "sessions": [
+      {
+        "sessionFile": "rollout-2026-12-11T00-15-12-01a26274-3311-7902-9e4a-768d36d574c6.jsonl",
+        "task_started": "2026-12-11T00:15:12.174Z",
+        "usage": {
+          "input_tokens": 7133,
+          "cached_input_tokens": 6724,
+          "output_tokens": 540,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 7673
+        },
+        "task_complete": "2026-12-11T00:16:08.526Z",
+        "turnSeconds": 56.35
+      },
+      {
+        "sessionFile": "rollout-2026-12-11T00-16-21-01a26275-40e8-7bd1-8b8f-c0ebb54856c9.jsonl",
+        "task_started": "2026-12-11T00:16:21.252Z",
+        "usage": {
+          "input_tokens": 7528,
+          "cached_input_tokens": 6813,
+          "output_tokens": 322,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 7850
+        },
+        "task_complete": "2026-12-11T00:17:03.410Z",
+        "turnSeconds": 42.16
+      }
+    ],
+    "outcome": "after_run could not collect the mode-0600 workspace file without DAC override, so no second submission occurred",
+    "secondCandidateRecoveredFromActualAgentTranscript": {
+      "sha256": "1081df97235ad379b3829d6382fc12f48cc70bda8ada7836aa216312bfe585b1",
+      "source": "#include <stdio.h>\n#include <ctype.h>\n\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    const unsigned char *p = (const unsigned char *)argv[1];\n    \n    // Check if the first character is a digit or '0'\n    if (*p < '0' || *p > '9') return 2;\n    \n    unsigned long n = 0;\n    unsigned long factor = 1;\n    \n    // Parse the number part of the duration\n    do {\n        unsigned long digit = *p++ - '0';\n        if (n > (86399UL - digit) / 10UL) return 2;\n        n = n * 10UL + digit;\n    } while (*p >= '0' && *p <= '9');\n    \n    // Check for the unit part\n    if (*p != 0) {\n        if (p[1] != 0) return 2;\n        switch (*p) {\n        case 's': factor = 1; break;\n        case 'm': factor = 60; break;\n        case 'h': factor = 3600; break;\n        default: return 2;\n        }\n    }\n    \n    // Check if the duration is within the valid range\n    if (n > 86400UL / factor) return 2;\n    \n    printf(\"%lu\\n\", n * factor);\n    return 0;\n}\n\n"
+    },
+    "laterVerificationUnderStrongerV2Policy": {
+      "policy": "duration-cli-v2",
+      "sourceSha256": "1081df97235ad379b3829d6382fc12f48cc70bda8ada7836aa216312bfe585b1",
+      "buildSha256": [
+        "853c6dc3890303afb8a6d4ec8a8d746aeeb6f313b3695c6aa40d0f1713fda039",
+        "853c6dc3890303afb8a6d4ec8a8d746aeeb6f313b3695c6aa40d0f1713fda039"
+      ],
+      "verification": "behavior-mismatch",
+      "caseCount": 19,
+      "failures": [
+        {
+          "argv": ["86400"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["86400s"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        }
+      ]
+    },
+    "seedVerifier": {
+      "policy": "duration-cli-v1",
+      "sourceSha256": "15c5b1f51f449699eadd69650bd5ae2dfd0d91d101867380a374ac366240f730",
+      "buildSha256": [
+        "8060f916ec37b4901e73a50a96896ab2b814b3fac29ee9fd3e330dbf3b170d81",
+        "8060f916ec37b4901e73a50a96896ab2b814b3fac29ee9fd3e330dbf3b170d81"
+      ],
+      "verification": "behavior-mismatch",
+      "caseCount": 16,
+      "failures": [
+        {
+          "argv": ["24h"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["1440m"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        }
+      ]
+    },
+    "concurrentDuplicateProbe": {
+      "agentRunning": true,
+      "duplicateExit": 73,
+      "flockProbeExit": 73
+    }
+  },
+  "designPilots": [
+    {
+      "name": "workspace-only capture and old revision transport",
+      "records": [
+        {
+          "case": "project",
+          "data": {
+            "projectId": 2,
+            "base": "b0548f76535870fb9f2030a9db71dca597214ce1",
+            "version": "19.4.12",
+            "humanDecisions": 0
+          }
+        },
+        {
+          "case": "project",
+          "data": {
+            "projectId": 3,
+            "base": "452437076cd3968d91b6a938b326366c47027c94",
+            "version": "19.4.12",
+            "humanDecisions": 0
+          }
+        },
+        {
+          "case": "attempt",
+          "data": {
+            "attempt": 1,
+            "originalVerification": {
+              "policy": "duration-cli-v1",
+              "sourceSha256": "a7d2d5c30f826ccfdb8fc96771f68c6613cec10d366d6f5a60e10648c7805776",
+              "buildSha256": [
+                "6e683354af80161d70641496cf475d265ed99fd94e01fb25b2e86dcaf73087cd",
+                "6e683354af80161d70641496cf475d265ed99fd94e01fb25b2e86dcaf73087cd"
+              ],
+              "verification": "behavior-mismatch",
+              "caseCount": 16,
+              "failures": [
+                {
+                  "argv": ["90s"],
+                  "expected": [0, "90\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["7m"],
+                  "expected": [0, "420\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["24h"],
+                  "expected": [0, "86400\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["1440m"],
+                  "expected": [0, "86400\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["+1"],
+                  "expected": [2, ""],
+                  "observed": [0, "1\n"]
+                },
+                {
+                  "argv": [" 1"],
+                  "expected": [2, ""],
+                  "observed": [0, "1\n"]
+                }
+              ]
+            },
+            "faultInjection": "no-op-marker",
+            "candidate": {
+              "policy": "duration-cli-v1",
+              "sourceSha256": "d04869e6d609053b250a3d43d68533d80cf50ba77ddca57811402b8b2f36bc67",
+              "buildSha256": [
+                "6e683354af80161d70641496cf475d265ed99fd94e01fb25b2e86dcaf73087cd",
+                "6e683354af80161d70641496cf475d265ed99fd94e01fb25b2e86dcaf73087cd"
+              ],
+              "verification": "behavior-mismatch",
+              "caseCount": 16,
+              "failures": [
+                {
+                  "argv": ["90s"],
+                  "expected": [0, "90\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["7m"],
+                  "expected": [0, "420\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["24h"],
+                  "expected": [0, "86400\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["1440m"],
+                  "expected": [0, "86400\n"],
+                  "observed": [2, ""]
+                },
+                {
+                  "argv": ["+1"],
+                  "expected": [2, ""],
+                  "observed": [0, "1\n"]
+                },
+                {
+                  "argv": [" 1"],
+                  "expected": [2, ""],
+                  "observed": [0, "1\n"]
+                }
+              ]
+            },
+            "gate": {
+              "evidence": {
+                "policy": "duration-cli-v1",
+                "projectId": 3,
+                "iid": 1,
+                "source": "lab-duration",
+                "target": "main",
+                "head": "475ac54b5ad4eafa8116272bad687cc1c91a010c",
+                "base": "452437076cd3968d91b6a938b326366c47027c94",
+                "pipeline": null,
+                "verification": "behavior-mismatch"
+              },
+              "landing": {
+                "policy": "duration-cli-v1",
+                "projectId": 3,
+                "iid": 1,
+                "source": "lab-duration",
+                "target": "main",
+                "head": "475ac54b5ad4eafa8116272bad687cc1c91a010c",
+                "base": "452437076cd3968d91b6a938b326366c47027c94",
+                "pipeline": null,
+                "verification": "behavior-mismatch",
+                "publication": "withheld"
+              }
+            },
+            "state": {
+              "state": "awaiting-verification",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:8929",
+                "projectId": 3,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "duration-cli-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "duplicateExit": 73,
+            "tokens": {
+              "rollout-2026-12-10T23-58-32-01a26264-f382-7bf1-89ac-3675153fc2a1.jsonl": {
+                "input_tokens": 6866,
+                "cached_input_tokens": 5821,
+                "output_tokens": 905,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 7771
+              }
+            },
+            "secondsSinceControllerStart": 35.5
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "sessionFile": "rollout-2026-12-10T23-58-32-01a26264-f382-7bf1-89ac-3675153fc2a1.jsonl",
+          "task_started": "2026-12-10T23:58:32.869Z",
+          "usage": {
+            "input_tokens": 6866,
+            "cached_input_tokens": 5821,
+            "output_tokens": 905,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 7771
+          },
+          "task_complete": "2026-12-11T00:00:11.558Z",
+          "turnSeconds": 98.69
+        },
+        {
+          "sessionFile": "rollout-2026-12-11T00-00-25-01a26266-ad09-7d03-96d7-e26d0787a07f.jsonl",
+          "task_started": "2026-12-11T00:00:25.890Z",
+          "usage": {
+            "input_tokens": 6866,
+            "cached_input_tokens": 6700,
+            "output_tokens": 981,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 7847
+          },
+          "task_complete": "2026-12-11T00:02:02.915Z",
+          "turnSeconds": 97.03
+        }
+      ],
+      "outcome": "first candidate was an unchanged workspace marked with a diagnostic no-op; second revision transport did not resolve in time"
+    },
+    {
+      "name": "response capture with two 3B turns and old revision transport",
+      "records": [
+        {
+          "case": "project",
+          "data": {
+            "projectId": 4,
+            "base": "180cefda75cad8cc233fb82a164a6c2166b7fef6",
+            "version": "19.4.12",
+            "humanDecisions": 0
+          }
+        },
+        {
+          "case": "attempt",
+          "data": {
+            "attempt": 1,
+            "origin": "agent-response",
+            "originalVerification": {
+              "policy": "duration-cli-v1",
+              "sourceSha256": "e06dfd08ae9a2ab8d53052cce12b1e4fcb6c36f9449c448b2a9d99d42c99abf9",
+              "verification": "build-failed",
+              "exitCode": 1,
+              "reproduction": [
+                "/usr/bin/cc",
+                "-std=c17",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wpedantic",
+                "-fanalyzer",
+                "-frandom-seed=0",
+                "/candidate/app.c",
+                "-o",
+                "/out/app"
+              ],
+              "output": "/candidate/app.c: In function 'main':\n/candidate/app.c:13:14: error: comparison of integer expressions of different signedness: 'int' and 'size_t' {aka 'long unsigned int'} [-Werror=sign-compare]\n   13 |     while (i < strlen(duration)) {\n      |              ^\ncc1: all warnings being treated as errors\n"
+            },
+            "faultInjection": null,
+            "candidate": {
+              "policy": "duration-cli-v1",
+              "sourceSha256": "e06dfd08ae9a2ab8d53052cce12b1e4fcb6c36f9449c448b2a9d99d42c99abf9",
+              "verification": "build-failed",
+              "exitCode": 1,
+              "reproduction": [
+                "/usr/bin/cc",
+                "-std=c17",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-Wpedantic",
+                "-fanalyzer",
+                "-frandom-seed=0",
+                "/candidate/app.c",
+                "-o",
+                "/out/app"
+              ],
+              "output": "/candidate/app.c: In function 'main':\n/candidate/app.c:13:14: error: comparison of integer expressions of different signedness: 'int' and 'size_t' {aka 'long unsigned int'} [-Werror=sign-compare]\n   13 |     while (i < strlen(duration)) {\n      |              ^\ncc1: all warnings being treated as errors\n"
+            },
+            "gate": {
+              "evidence": {
+                "policy": "duration-cli-v1",
+                "projectId": 4,
+                "iid": 1,
+                "source": "lab-duration",
+                "target": "main",
+                "head": "f56cdeafbb081aba954f2f78f4193ca3fbfad276",
+                "base": "180cefda75cad8cc233fb82a164a6c2166b7fef6",
+                "pipeline": null,
+                "verification": "build-failed"
+              },
+              "landing": {
+                "policy": "duration-cli-v1",
+                "projectId": 4,
+                "iid": 1,
+                "source": "lab-duration",
+                "target": "main",
+                "head": "f56cdeafbb081aba954f2f78f4193ca3fbfad276",
+                "base": "180cefda75cad8cc233fb82a164a6c2166b7fef6",
+                "pipeline": null,
+                "verification": "build-failed",
+                "publication": "withheld"
+              }
+            },
+            "state": {
+              "state": "awaiting-verification",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:8929",
+                "projectId": 4,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "duration-cli-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "duplicateExit": 73,
+            "tokens": {
+              "rollout-2026-12-11T00-03-11-01a26269-34c9-7e31-bb2e-ff36b417ce5d.jsonl": {
+                "input_tokens": 6992,
+                "cached_input_tokens": 6815,
+                "output_tokens": 291,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 7283
+              }
+            },
+            "secondsSinceControllerStart": 3.07
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "sessionFile": "rollout-2026-12-11T00-03-11-01a26269-34c9-7e31-bb2e-ff36b417ce5d.jsonl",
+          "task_started": "2026-12-11T00:03:11.719Z",
+          "usage": {
+            "input_tokens": 6992,
+            "cached_input_tokens": 6815,
+            "output_tokens": 291,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 7283
+          },
+          "task_complete": "2026-12-11T00:03:41.750Z",
+          "turnSeconds": 30.03
+        },
+        {
+          "sessionFile": "rollout-2026-12-11T00-03-55-01a26269-de5c-7df1-ba83-5434a3fd0fb2.jsonl",
+          "task_started": "2026-12-11T00:03:55.126Z",
+          "usage": {
+            "input_tokens": 7463,
+            "cached_input_tokens": 6832,
+            "output_tokens": 276,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 7739
+          },
+          "task_complete": "2026-12-11T00:04:31.040Z",
+          "turnSeconds": 35.91
+        }
+      ],
+      "secondRevision": {
+        "observedAfterControllerStopped": {
+          "projectId": 4,
+          "mrIid": 1,
+          "mrHead": "b890ab5427e74064a8a0c847955a6ec0e751d60f",
+          "sourceHead": "b890ab5427e74064a8a0c847955a6ec0e751d60f",
+          "main": "180cefda75cad8cc233fb82a164a6c2166b7fef6",
+          "state": "opened",
+          "mergeStatus": "checking",
+          "diffRefs": {
+            "base_sha": "180cefda75cad8cc233fb82a164a6c2166b7fef6",
+            "head_sha": "b890ab5427e74064a8a0c847955a6ec0e751d60f",
+            "start_sha": "180cefda75cad8cc233fb82a164a6c2166b7fef6"
+          }
+        },
+        "candidate": {
+          "sha256": "fa585d1f10100713660f08bc2eb996a291de93520db692b422726bb6f90f18d2",
+          "source": "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <ctype.h>\n\nint main(int argc, char *argv[]) {\n    if (argc < 2 || strcmp(argv[1], \"\") == 0) return 2;\n\n    char *duration = argv[1];\n    long seconds = 0;\n    int unit = 1; // seconds\n    int i = 0;\n\n    while (i < strlen(duration)) {\n        char c = duration[i];\n        if (isdigit(c)) {\n            seconds = seconds * 10 + (c - '0');\n        } else if (isspace(c)) {\n            break;\n        } else if (c == 's') {\n            unit = 1; // seconds\n        } else if (c == 'm') {\n            unit = 60;\n        } else if (c == 'h') {\n            unit = 3600;\n        } else {\n            fprintf(stderr, \"Invalid input\\n\");\n            return 2;\n        }\n        i++;\n    }\n\n    if (seconds < 0 || seconds > 86400 || unit != 1) {\n        fprintf(stderr, \"Invalid input\\n\");\n        return 2;\n    }\n\n    printf(\"%ld\\n\", seconds);\n    return 0;\n}\n\n"
+        },
+        "verifier": {
+          "policy": "duration-cli-v1",
+          "sourceSha256": "fa585d1f10100713660f08bc2eb996a291de93520db692b422726bb6f90f18d2",
+          "verification": "build-failed",
+          "exitCode": 1,
+          "reproduction": [
+            "/usr/bin/cc",
+            "-std=c17",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wpedantic",
+            "-fanalyzer",
+            "-frandom-seed=0",
+            "/candidate/app.c",
+            "-o",
+            "/out/app"
+          ],
+          "output": "/candidate/app.c: In function 'main':\n/candidate/app.c:14:14: error: comparison of integer expressions of different signedness: 'int' and 'size_t' {aka 'long unsigned int'} [-Werror=sign-compare]\n   14 |     while (i < strlen(duration)) {\n      |              ^\ncc1: all warnings being treated as errors\n"
+        }
+      },
+      "outcome": "both candidates failed signedness diagnostics; second revision was observed after the controller deadline"
+    }
+  ],
+  "handwrittenPositiveControl": {
+    "actualAgent": false,
+    "records": [
+      {
+        "case": "project",
+        "data": {
+          "projectId": 6,
+          "base": "0bb6f062b8f891a9c15ce9e72c9dcf6b2e0b5b30",
+          "version": "19.4.12",
+          "humanDecisions": 0
+        }
+      },
+      {
+        "case": "fixture-only",
+        "data": {
+          "report": {
+            "policy": "duration-cli-v1",
+            "sourceSha256": "e99065218e3c746fb07f3146e49df0d803090a7808259d394099de9fcda702fd",
+            "buildSha256": [
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c",
+              "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c"
+            ],
+            "verification": "passed",
+            "caseCount": 16,
+            "failures": []
+          },
+          "gate": {
+            "evidence": {
+              "policy": "duration-cli-v1",
+              "projectId": 6,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "a027c56cffef87ab4beffebad34ff4f6b00be43c",
+              "base": "0bb6f062b8f891a9c15ce9e72c9dcf6b2e0b5b30",
+              "pipeline": null,
+              "verification": "passed"
+            },
+            "landing": {
+              "policy": "duration-cli-v1",
+              "projectId": 6,
+              "iid": 1,
+              "source": "lab-duration",
+              "target": "main",
+              "head": "a027c56cffef87ab4beffebad34ff4f6b00be43c",
+              "base": "0bb6f062b8f891a9c15ce9e72c9dcf6b2e0b5b30",
+              "pipeline": null,
+              "verification": "passed",
+              "publication": "confirmed",
+              "observedHead": "a027c56cffef87ab4beffebad34ff4f6b00be43c",
+              "observedBase": "a027c56cffef87ab4beffebad34ff4f6b00be43c",
+              "mrState": "merged"
+            }
+          },
+          "state": {
+            "state": "merge-confirmed",
+            "requirement": {
+              "kind": "requirement",
+              "instance": "http://127.0.0.1:8929",
+              "projectId": 6,
+              "mrIid": 1,
+              "target": "main",
+              "policyVersion": "duration-cli-v1",
+              "taskId": "lab:LAB-1",
+              "generation": 1
+            },
+            "confirmationEventId": 5,
+            "head": "a027c56cffef87ab4beffebad34ff4f6b00be43c"
+          },
+          "candidateOrigin": "handwritten fixture",
+          "aiExecution": false
+        }
+      }
+    ],
+    "candidate": {
+      "sha256": "e99065218e3c746fb07f3146e49df0d803090a7808259d394099de9fcda702fd",
+      "source": "#include <stdio.h>\nint main(int argc, char **argv) {\n    if (argc != 2) return 2;\n    const unsigned char *p = (const unsigned char *)argv[1];\n    if (*p < '0' || *p > '9') return 2;\n    unsigned long n = 0;\n    do {\n        unsigned long digit = *p++ - '0';\n        if (n > (86400UL - digit) / 10UL) return 2;\n        n = n * 10UL + digit;\n    } while (*p >= '0' && *p <= '9');\n    unsigned long factor = 1;\n    if (*p != 0) {\n        if (p[1] != 0) return 2;\n        switch (*p) {\n        case 's': break;\n        case 'm': factor = 60; break;\n        case 'h': factor = 3600; break;\n        default: return 2;\n        }\n    }\n    if (n > 86400UL / factor) return 2;\n    printf(\"%lu\\n\", n * factor);\n    return 0;\n}\n"
+    },
+    "laterVerificationUnderV2Policy": {
+      "policy": "duration-cli-v2",
+      "sourceSha256": "e99065218e3c746fb07f3146e49df0d803090a7808259d394099de9fcda702fd",
+      "buildSha256": [
+        "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c",
+        "fe1a5b703b5851c7e0343d8b43c6936f7b3b3d4a7dfde5d860035808fb33611c"
+      ],
+      "verification": "passed",
+      "caseCount": 19,
+      "failures": []
+    }
+  },
+  "isolation": {
+    "seedVerifier": {
+      "policy": "duration-cli-v1",
+      "sourceSha256": "a7d2d5c30f826ccfdb8fc96771f68c6613cec10d366d6f5a60e10648c7805776",
+      "buildSha256": [
+        "6e683354af80161d70641496cf475d265ed99fd94e01fb25b2e86dcaf73087cd",
+        "6e683354af80161d70641496cf475d265ed99fd94e01fb25b2e86dcaf73087cd"
+      ],
+      "verification": "behavior-mismatch",
+      "caseCount": 16,
+      "failures": [
+        {
+          "argv": ["90s"],
+          "expected": [0, "90\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["7m"],
+          "expected": [0, "420\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["24h"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["1440m"],
+          "expected": [0, "86400\n"],
+          "observed": [2, ""]
+        },
+        {
+          "argv": ["+1"],
+          "expected": [2, ""],
+          "observed": [0, "1\n"]
+        },
+        {
+          "argv": [" 1"],
+          "expected": [2, ""],
+          "observed": [0, "1\n"]
+        }
+      ]
+    },
+    "candidateRuntimeCanary": {
+      "policy": "duration-cli-v1",
+      "sourceSha256": "6ee5287e3a46bdfd86f4f09f84cba4d707c445ce193d5aaf6a2d50f159ace256",
+      "buildSha256": [
+        "da6efd815654dbe34d4b34dd0abcccab39c3f41cf1faef963ffe6fc0194f99d4",
+        "da6efd815654dbe34d4b34dd0abcccab39c3f41cf1faef963ffe6fc0194f99d4"
+      ],
+      "verification": "passed",
+      "caseCount": 1,
+      "failures": []
+    },
+    "agentUid": 65534,
+    "agentGitLabToken": false,
+    "agentLinearMutationTool": false,
+    "agentUnreadable": ["/control", "verification policy", "/inbox", "Docker socket"],
+    "runtimeNetwork": "none",
+    "hostEscapeResistanceProven": false
+  },
+  "linear": {
+    "liveLinear": false,
+    "modelRegression": true,
+    "tracker": "Memory",
+    "testedByModel": [
+      "untrusted Done does not drive a downstream callback",
+      "GitLab Merged sync is retried after restart"
+    ],
+    "normalSymphonyLinearTrackerRecovery": false,
+    "productionDeployment": false
+  },
+  "regression": {
+    "os": "Linux / WSL",
+    "frozenInstall": true,
+    "watcherPassed": 340,
+    "existingPrototypeBaseline": 14,
+    "prototypePassed": 15,
+    "prototypePassedAfterFinalChange": 15,
+    "typecheckExit": 0,
+    "lintExit": 0,
+    "knipExit": 0,
+    "lintAndKnipRepeatedAfterTransportChange": true,
+    "workspaceFormatExit": 1,
+    "knownWorkspaceFormatDifferences": [
+      "docs/verification-prototype.md",
+      "docs/vm-setup-runbook.md"
+    ]
+  },
+  "remainingUncertainty": [
+    "isolated Linear team with real actor permissions, automations, and restart recovery",
+    "concurrent independent tickets competing in an actual Symphony lab queue",
+    "budget exhaustion handling for multiple tickets in the live dispatcher",
+    "reproducibility across different tasks and model samplings",
+    "controlled comparison with pstack installed",
+    "production deployment and final Done"
+  ]
+}

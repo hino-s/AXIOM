@@ -1,0 +1,1338 @@
+{
+  "recordedOn": "2026-12-11",
+  "gitlab": {
+    "image": "gitlab/gitlab-ce@sha256:845bce69c25364f51b5a50d12a6de56fd4a5a431d21fbe4db52fb0c20907b333",
+    "faultInjection": "loopback GET 503 for selected merge requests",
+    "scheduleClock": "injected; requests and merges used real GitLab",
+    "records": [
+      {
+        "case": "gitlab",
+        "data": {
+          "version": "19.4.12",
+          "revision": "4030a7c0930",
+          "projectId": 2,
+          "network": "none",
+          "actors": {
+            "author": {
+              "id": 5,
+              "access": 30,
+              "scopes": ["api"]
+            },
+            "verifier": {
+              "id": 6,
+              "access": 40,
+              "scopes": ["api"]
+            },
+            "watcher": {
+              "id": 7,
+              "access": 20,
+              "scopes": ["read_api"]
+            }
+          }
+        }
+      },
+      {
+        "case": "fast-1",
+        "data": {
+          "clockMinutes": 0.0,
+          "process": 52,
+          "states": {
+            "lab:LAB-1": {
+              "state": "reconciling",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "lab:LAB-2": {
+              "state": "reconciling",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": null
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/2",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/3",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "fast-2",
+        "data": {
+          "clockMinutes": 0.5,
+          "process": 68,
+          "states": {
+            "lab:LAB-1": {
+              "state": "reconciling",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "lab:LAB-2": {
+              "state": "reconciling",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": null
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/2",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/3",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "fast-3",
+        "data": {
+          "clockMinutes": 1.0,
+          "process": 84,
+          "states": {
+            "lab:LAB-1": {
+              "state": "reconciling",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "lab:LAB-2": {
+              "state": "reconciling",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": null
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/2",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/3",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "exhausted",
+        "data": {
+          "clockMinutes": 1.5,
+          "process": 100,
+          "states": {
+            "lab:LAB-1": {
+              "state": "recovering",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "lab:LAB-2": {
+              "state": "recovering",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": null
+          },
+          "requests": []
+        }
+      },
+      {
+        "case": "restart-before-due",
+        "data": {
+          "clockMinutes": 5,
+          "process": 111,
+          "states": {
+            "lab:LAB-1": {
+              "state": "recovering",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              }
+            },
+            "lab:LAB-2": {
+              "state": "recovering",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": null
+          },
+          "requests": []
+        }
+      },
+      {
+        "case": "merge-after-exhaustion",
+        "data": {
+          "receipt": {
+            "instance": "http://127.0.0.1:34575",
+            "taskId": "lab:LAB-1",
+            "projectId": 2,
+            "mrIid": 2,
+            "target": "main",
+            "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+            "base": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+            "policyVersion": "calculator-fast-forward-v1",
+            "generation": 1,
+            "attempt": 1,
+            "verificationId": "verify-2",
+            "intentId": "intent-2",
+            "verification": "passed"
+          },
+          "main": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+          "readerWriteHttp": 403
+        }
+      },
+      {
+        "case": "recovered-after-restart",
+        "data": {
+          "clockMinutes": 6.5,
+          "process": 122,
+          "states": {
+            "lab:LAB-1": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              },
+              "confirmationEventId": 33,
+              "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60"
+            },
+            "lab:LAB-2": {
+              "state": "recovering",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "confirmationEventId": 30,
+              "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763"
+            }
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/1",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/2",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/3",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/commits/1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/merge_base?refs%5B%5D=1b9f47c6fa7ba62f578a03920551a9d18ab96763&refs%5B%5D=db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/commits/db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "prolonged-outage",
+        "data": {
+          "clockMinutes": 36.5,
+          "process": 145,
+          "states": {
+            "lab:LAB-1": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              },
+              "confirmationEventId": 33,
+              "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60"
+            },
+            "lab:LAB-2": {
+              "state": "recovering",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "confirmationEventId": 30,
+              "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763"
+            }
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/3",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "prolonged-outage",
+        "data": {
+          "clockMinutes": 156.5,
+          "process": 159,
+          "states": {
+            "lab:LAB-1": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              },
+              "confirmationEventId": 33,
+              "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60"
+            },
+            "lab:LAB-2": {
+              "state": "read-budget-exhausted",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "confirmationEventId": 30,
+              "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763"
+            }
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/3",
+              "injectedHttp": 503
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "long-outage-cap",
+        "data": {
+          "clockMinutes": 10000,
+          "process": 173,
+          "states": {
+            "lab:LAB-1": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              },
+              "confirmationEventId": 33,
+              "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60"
+            },
+            "lab:LAB-2": {
+              "state": "read-budget-exhausted",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "confirmationEventId": 30,
+              "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763"
+            }
+          },
+          "requests": []
+        }
+      },
+      {
+        "case": "new-generation-with-old-replay",
+        "data": {
+          "clockMinutes": 10001,
+          "process": 196,
+          "states": {
+            "lab:LAB-1": {
+              "state": "awaiting-verification",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 4,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 2
+              }
+            },
+            "lab:LAB-2": {
+              "state": "read-budget-exhausted",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "confirmationEventId": 30,
+              "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763"
+            }
+          },
+          "requests": []
+        }
+      },
+      {
+        "case": "managed-verifier-handoff",
+        "data": {
+          "clockMinutes": 10002,
+          "process": 282,
+          "states": {
+            "lab:LAB-1": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 4,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 2
+              },
+              "confirmationEventId": 44,
+              "head": "7872343a761aadddf12f52c366292e1fd841ccb9"
+            },
+            "lab:LAB-2": {
+              "state": "read-budget-exhausted",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              }
+            },
+            "lab:LAB-3": {
+              "state": "merge-confirmed",
+              "requirement": {
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "confirmationEventId": 30,
+              "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763"
+            }
+          },
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/merge_requests/4",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/branches/main",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2",
+              "injectedHttp": null
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/2/repository/commits/7872343a761aadddf12f52c366292e1fd841ccb9",
+              "injectedHttp": null
+            }
+          ]
+        }
+      },
+      {
+        "case": "verifier-budget",
+        "data": {
+          "duplicateSlotExit": 1,
+          "overBudgetExit": 1,
+          "verificationId": "verify-1c1d1492-6e4d-4f51-800d-e580be751f6c",
+          "intentId": "intent-9eed7b5e-c145-45e8-b303-b7d6a369ca86",
+          "mrIid": 4,
+          "head": "7872343a761aadddf12f52c366292e1fd841ccb9"
+        }
+      },
+      {
+        "case": "journal",
+        "data": {
+          "events": [
+            {
+              "id": 1,
+              "task": "lab:LAB-1",
+              "type": "gitlab_requirement",
+              "body": {
+                "mrKey": "[\"http://127.0.0.1:34575\",2,2]",
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 1
+              },
+              "at": "2026-12-10T22:36:22.002Z"
+            },
+            {
+              "id": 2,
+              "task": "lab:LAB-2",
+              "type": "gitlab_requirement",
+              "body": {
+                "mrKey": "[\"http://127.0.0.1:34575\",2,3]",
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "generation": 1
+              },
+              "at": "2026-12-10T22:36:22.006Z"
+            },
+            {
+              "id": 3,
+              "task": "lab:LAB-1",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"verify-2\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "base": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "verificationId": "verify-2",
+                "generation": 1,
+                "attempt": 1,
+                "verification": "passed"
+              },
+              "at": "2026-12-10T22:36:22.007Z"
+            },
+            {
+              "id": 4,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"intent-2\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 2,
+                "target": "main",
+                "head": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "base": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "verificationId": "verify-2",
+                "generation": 1,
+                "attempt": 1,
+                "verification": "passed",
+                "intentId": "intent-2"
+              },
+              "at": "2026-12-10T22:36:22.007Z"
+            },
+            {
+              "id": 5,
+              "task": "lab:LAB-2",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"verify-3\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "head": "71ee5bc768769735fa30be960dd2caa64b97ea0d",
+                "base": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "verificationId": "verify-3",
+                "generation": 1,
+                "attempt": 1,
+                "verification": "passed"
+              },
+              "at": "2026-12-10T22:36:22.008Z"
+            },
+            {
+              "id": 6,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"intent-3\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 3,
+                "target": "main",
+                "head": "71ee5bc768769735fa30be960dd2caa64b97ea0d",
+                "base": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "verificationId": "verify-3",
+                "generation": 1,
+                "attempt": 1,
+                "verification": "passed",
+                "intentId": "intent-3"
+              },
+              "at": "2026-12-10T22:36:22.008Z"
+            },
+            {
+              "id": 7,
+              "task": "lab:LAB-1",
+              "type": "gitlab_reconcile_attempt",
+              "body": 4,
+              "at": "2026-12-10T22:36:17.608Z"
+            },
+            {
+              "id": 8,
+              "task": "lab:LAB-2",
+              "type": "gitlab_reconcile_attempt",
+              "body": 6,
+              "at": "2026-12-10T22:36:17.608Z"
+            },
+            {
+              "id": 9,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 4,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:36:17.608Z"
+            },
+            {
+              "id": 10,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:36:17.608Z"
+            },
+            {
+              "id": 11,
+              "task": "lab:LAB-1",
+              "type": "gitlab_reconcile_attempt",
+              "body": 4,
+              "at": "2026-12-10T22:36:47.608Z"
+            },
+            {
+              "id": 12,
+              "task": "lab:LAB-2",
+              "type": "gitlab_reconcile_attempt",
+              "body": 6,
+              "at": "2026-12-10T22:36:47.608Z"
+            },
+            {
+              "id": 13,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 4,
+                "attempt": 2,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:36:47.608Z"
+            },
+            {
+              "id": 14,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 2,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:36:47.608Z"
+            },
+            {
+              "id": 15,
+              "task": "lab:LAB-1",
+              "type": "gitlab_reconcile_attempt",
+              "body": 4,
+              "at": "2026-12-10T22:37:17.608Z"
+            },
+            {
+              "id": 16,
+              "task": "lab:LAB-2",
+              "type": "gitlab_reconcile_attempt",
+              "body": 6,
+              "at": "2026-12-10T22:37:17.608Z"
+            },
+            {
+              "id": 17,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 4,
+                "attempt": 3,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:37:17.608Z"
+            },
+            {
+              "id": 18,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 3,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:37:17.608Z"
+            },
+            {
+              "id": 19,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 4,
+                "attempt": 3,
+                "state": "exhausted"
+              },
+              "at": "2026-12-10T22:37:47.608Z"
+            },
+            {
+              "id": 20,
+              "task": "lab:LAB-1",
+              "type": "gitlab_intent_resolved",
+              "body": 4,
+              "at": "2026-12-10T22:37:47.608Z"
+            },
+            {
+              "id": 21,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 3,
+                "state": "exhausted"
+              },
+              "at": "2026-12-10T22:37:47.608Z"
+            },
+            {
+              "id": 22,
+              "task": "lab:LAB-2",
+              "type": "gitlab_intent_resolved",
+              "body": 6,
+              "at": "2026-12-10T22:37:47.608Z"
+            },
+            {
+              "id": 23,
+              "task": "lab:LAB-3",
+              "type": "gitlab_requirement",
+              "body": {
+                "mrKey": "[\"http://127.0.0.1:34575\",2,1]",
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "generation": 1
+              },
+              "at": "2026-12-10T22:36:24.474Z"
+            },
+            {
+              "id": 24,
+              "task": "lab:LAB-3",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"verify-1\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "base": "5e4cbdb5fb2624839b481f5ef5bd3982ccdb091b",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "verificationId": "verify-1",
+                "generation": 1,
+                "attempt": 1,
+                "verification": "passed"
+              },
+              "at": "2026-12-10T22:36:24.479Z"
+            },
+            {
+              "id": 25,
+              "task": "lab:LAB-3",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"intent-1\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 1,
+                "target": "main",
+                "head": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "base": "5e4cbdb5fb2624839b481f5ef5bd3982ccdb091b",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "verificationId": "verify-1",
+                "generation": 1,
+                "attempt": 1,
+                "verification": "passed",
+                "intentId": "intent-1"
+              },
+              "at": "2026-12-10T22:36:24.479Z"
+            },
+            {
+              "id": 26,
+              "task": "lab:LAB-3",
+              "type": "gitlab_reconcile_attempt",
+              "body": 25,
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 27,
+              "task": "lab:LAB-1",
+              "type": "gitlab_recovery_attempt",
+              "body": 4,
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 28,
+              "task": "lab:LAB-2",
+              "type": "gitlab_recovery_attempt",
+              "body": 6,
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 29,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 1,
+                "phase": "recovery",
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 30,
+              "task": "lab:LAB-3",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 25,
+                "attempt": 1,
+                "state": "confirmed",
+                "mergedHead": "1b9f47c6fa7ba62f578a03920551a9d18ab96763",
+                "targetHead": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "reference": "fast-forward-diff"
+              },
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 31,
+              "task": "lab:LAB-3",
+              "type": "gitlab_intent_resolved",
+              "body": 25,
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 32,
+              "task": "lab:LAB-3",
+              "type": "gitlab_recovery_finished",
+              "body": 25,
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 33,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 4,
+                "attempt": 1,
+                "phase": "recovery",
+                "state": "confirmed",
+                "mergedHead": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "targetHead": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "reference": "fast-forward-diff"
+              },
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 34,
+              "task": "lab:LAB-1",
+              "type": "gitlab_recovery_finished",
+              "body": 4,
+              "at": "2026-12-10T22:42:47.608Z"
+            },
+            {
+              "id": 35,
+              "task": "lab:LAB-2",
+              "type": "gitlab_recovery_attempt",
+              "body": 6,
+              "at": "2026-12-10T23:12:47.608Z"
+            },
+            {
+              "id": 36,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 2,
+                "phase": "recovery",
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-10T23:12:47.608Z"
+            },
+            {
+              "id": 37,
+              "task": "lab:LAB-2",
+              "type": "gitlab_recovery_attempt",
+              "body": 6,
+              "at": "2026-12-11T01:12:47.608Z"
+            },
+            {
+              "id": 38,
+              "task": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 6,
+                "attempt": 3,
+                "phase": "recovery",
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              },
+              "at": "2026-12-11T01:12:47.608Z"
+            },
+            {
+              "id": 39,
+              "task": "lab:LAB-2",
+              "type": "gitlab_recovery_finished",
+              "body": 6,
+              "at": "2026-12-11T01:12:47.608Z"
+            },
+            {
+              "id": 40,
+              "task": "lab:LAB-1",
+              "type": "gitlab_requirement",
+              "body": {
+                "mrKey": "[\"http://127.0.0.1:34575\",2,4]",
+                "kind": "requirement",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 4,
+                "target": "main",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "generation": 2
+              },
+              "at": "2026-12-10T22:36:27.749Z"
+            },
+            {
+              "id": 41,
+              "task": "lab:LAB-1",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"verify-1c1d1492-6e4d-4f51-800d-e580be751f6c\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 4,
+                "target": "main",
+                "head": "7872343a761aadddf12f52c366292e1fd841ccb9",
+                "base": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "verificationId": "verify-1c1d1492-6e4d-4f51-800d-e580be751f6c",
+                "generation": 2,
+                "attempt": 1,
+                "verification": "passed"
+              },
+              "at": "2026-12-10T22:36:29.850Z"
+            },
+            {
+              "id": 42,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:34575\",2,\"intent-9eed7b5e-c145-45e8-b303-b7d6a369ca86\"]",
+                "instance": "http://127.0.0.1:34575",
+                "projectId": 2,
+                "mrIid": 4,
+                "target": "main",
+                "head": "7872343a761aadddf12f52c366292e1fd841ccb9",
+                "base": "db51c15dd0335e8497c422378c0a8ad3cb1d2b60",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "verificationId": "verify-1c1d1492-6e4d-4f51-800d-e580be751f6c",
+                "generation": 2,
+                "attempt": 1,
+                "verification": "passed",
+                "intentId": "intent-9eed7b5e-c145-45e8-b303-b7d6a369ca86"
+              },
+              "at": "2026-12-10T22:36:29.851Z"
+            },
+            {
+              "id": 43,
+              "task": "lab:LAB-1",
+              "type": "gitlab_reconcile_attempt",
+              "body": 42,
+              "at": "2026-12-17T21:18:17.608Z"
+            },
+            {
+              "id": 44,
+              "task": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 42,
+                "attempt": 1,
+                "state": "confirmed",
+                "mergedHead": "7872343a761aadddf12f52c366292e1fd841ccb9",
+                "targetHead": "7872343a761aadddf12f52c366292e1fd841ccb9",
+                "reference": "fast-forward-diff"
+              },
+              "at": "2026-12-17T21:18:17.608Z"
+            },
+            {
+              "id": 45,
+              "task": "lab:LAB-1",
+              "type": "gitlab_intent_resolved",
+              "body": 42,
+              "at": "2026-12-17T21:18:17.608Z"
+            },
+            {
+              "id": 46,
+              "task": "lab:LAB-1",
+              "type": "gitlab_recovery_finished",
+              "body": 42,
+              "at": "2026-12-17T21:18:17.608Z"
+            }
+          ],
+          "watcherHttpMethods": {
+            "GET": 31
+          },
+          "taskStatuses": [
+            ["lab:LAB-1", "Todo"],
+            ["lab:LAB-2", "Todo"],
+            ["lab:LAB-3", "Todo"]
+          ]
+        }
+      }
+    ]
+  },
+  "linear": {
+    "provider": "mocked GraphQL responses with real SQLite",
+    "liveLinearExecuted": false,
+    "assertions": [
+      "unverified external Done did not authorize local merge state or a managed status hook",
+      "verified current requirement only allowed a started GitLab Merged state",
+      "lost response followed by restart recorded the observed mirror with a single mutation"
+    ]
+  },
+  "linuxRegression": {
+    "node": "24.22.1",
+    "pnpm": "11.25.0",
+    "experiment03WatcherBaseline": 334,
+    "current": {
+      "tests": 340,
+      "pass": 340,
+      "fail": 0,
+      "skipped": 0
+    },
+    "previousExperimentTests": {
+      "tests": 14,
+      "pass": 14,
+      "fail": 0,
+      "skipped": 0
+    },
+    "commandsExit": {
+      "install": 0,
+      "test": 0,
+      "typecheck": 0,
+      "lint": 0,
+      "format:check": 1,
+      "knip": 0
+    },
+    "existingFormatDifferences": ["docs/verification-prototype.md", "docs/vm-setup-runbook.md"]
+  }
+}

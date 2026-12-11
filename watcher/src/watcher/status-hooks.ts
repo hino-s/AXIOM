@@ -3,6 +3,7 @@ import type { StatusHookContext, StatusHookHelpers } from "orchestrator-config";
 
 import type { ResolvedStatusHookConfig } from "../config/runtime.ts";
 import type { PullRequest } from "../domain/github.ts";
+import { gitLabRequirementEvent } from "../domain/gitlab-reconciliation.ts";
 import { normalizeStatus } from "../domain/status.ts";
 import type { Task } from "../domain/task.ts";
 import type { TaskEventInput, WatcherStore } from "../persistence/store.ts";
@@ -112,6 +113,14 @@ async function deliverPendingStatusHooksSerially({
     STATUS_HOOK_COMPLETED_EVENT,
     taskId,
   )) {
+    if (store.getLatestEvent(event.taskId, gitLabRequirementEvent)) {
+      const stopped = { taskId: event.taskId, actor: "watcher", body: String(event.id) };
+      store.addEvents([
+        { ...stopped, type: "status_hook_suppressed" },
+        { ...stopped, type: STATUS_HOOK_COMPLETED_EVENT },
+      ]);
+      continue;
+    }
     const task = store.getTask(event.taskId);
     if (!task?.parentChannelId || !task.parentMessageTs || !event.fromStatus || !event.toStatus) {
       continue;

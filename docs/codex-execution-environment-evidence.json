@@ -1,0 +1,79 @@
+{
+  "experiment": "06",
+  "dateJst": "2026-12-11",
+  "executionPolicy": {
+    "productionAgent": "authenticated Codex App Server launched by Symphony",
+    "candidateSource": "direct changes in the Symphony workspace",
+    "localModelFallbackUsed": false,
+    "productionConfigurationChanged": false,
+    "experiment05ReproductionRetained": true
+  },
+  "authentication": {
+    "windowsCodexVersion": "0.98.0",
+    "windowsLoginStatus": "not-logged-in",
+    "linuxCodexVersion": "0.177.0",
+    "linuxLoginStatus": "not-logged-in",
+    "openaiModelsEndpointHttpStatus": 401,
+    "authenticatedSymphonyTurnExecuted": false,
+    "authenticationValuesRecorded": false
+  },
+  "pstack": {
+    "marketplace": "https://github.com/cursor/plugins.git",
+    "upstreamCommit": "8b41f6814e682e6c9614ab8537724a0dc72bdc3a",
+    "plugin": "pstack@cursor-plugins",
+    "pluginVersion": "0.15.51",
+    "scope": "isolated Linux Codex home",
+    "before": {
+      "appServerInitialized": true,
+      "accountPresent": false,
+      "pstackSkillDiscovered": false,
+      "modelTurnRequested": false
+    },
+    "after": {
+      "appServerInitialized": true,
+      "accountPresent": false,
+      "pstackSkillDiscovered": true,
+      "modelTurnRequested": false
+    },
+    "skillInvokedInModelTurn": false,
+    "controlledComparisonExecuted": false
+  },
+  "naturalFailureRecovery": {
+    "executed": false,
+    "reason": "authenticated Codex model turn unavailable"
+  },
+  "independentVerifier": {
+    "syntheticCredentialProbePassed": true,
+    "policy": "duration-cli-v2",
+    "sourceSha256": "bf77626842b1fb258547e1400816dc76c229440da8ea32861101a9050ec54078",
+    "repeatedBuildSha256": "58ba33f14f900b70dc770d043b51e6651d22518a15d5be3e7e6ee00106150c40",
+    "candidateUidWasNonRoot": true,
+    "environmentVariableNamesProbed": [
+      "CODEX_HOME",
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "CODEX_ACCESS_TOKEN",
+      "GITLAB_MERGE_TOKEN",
+      "PRODUCTION_API_KEY"
+    ],
+    "candidatePathsProbed": [
+      "/agent-home",
+      "/run/secrets",
+      "/root/.codex/auth.json",
+      "/inbox",
+      "/var/run/docker.sock"
+    ],
+    "authenticatedWorkerShellBoundaryVerified": false
+  },
+  "regression": {
+    "linuxImage": "node:24.22.1-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea",
+    "frozenInstallExit": 0,
+    "watcherPassed": 340,
+    "prototypePassed": 15,
+    "typecheckExit": 0,
+    "lintExit": 0,
+    "knipExit": 0,
+    "workspaceFormatExit": 1,
+    "existingFormatDifferences": ["docs/verification-prototype.md", "docs/vm-setup-runbook.md"]
+  }
+}

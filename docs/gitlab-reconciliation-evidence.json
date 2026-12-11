@@ -1,0 +1,1288 @@
+{
+  "date": "2026-12-10",
+  "gitlabImage": "gitlab/gitlab-ce@sha256:845bce69c25364f51b5a50d12a6de56fd4a5a431d21fbe4db52fb0c20907b333",
+  "gitlabTests": {
+    "initialMissingMergeCommitSha": [
+      {
+        "case": "normal-gitlab-merge",
+        "data": {
+          "receipt": {
+            "instance": "http://127.0.0.1:45921",
+            "projectId": 1,
+            "mrIid": 1,
+            "target": "main",
+            "head": "5f82c44cd52d0026393bedb1788d039750f5db06",
+            "base": "05bf02af336246aecd3bf7130f23c78936cb55bf",
+            "policyVersion": "calculator-fast-forward-v1",
+            "verification": "passed",
+            "taskId": "lab:LAB-1",
+            "intentId": "intent-1",
+            "verificationId": "verify-1"
+          },
+          "mr": {
+            "iid": 1,
+            "state": "merged",
+            "sha": "5f82c44cd52d0026393bedb1788d039750f5db06",
+            "merge_commit_sha": null,
+            "detailed_merge_status": "not_open"
+          },
+          "main": "5f82c44cd52d0026393bedb1788d039750f5db06"
+        }
+      },
+      {
+        "case": "normal-confirmation",
+        "data": {
+          "watcherPid": 29,
+          "observerOrigin": "http://127.0.0.1:45921",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/1/merge_requests/1"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/1/repository/branches/main"
+            }
+          ],
+          "observations": [
+            {
+              "id": 4,
+              "taskId": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 2,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "5f82c44cd52d0026393bedb1788d039750f5db06",
+                "targetHead": "5f82c44cd52d0026393bedb1788d039750f5db06"
+              }
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1
+          }
+        }
+      }
+    ],
+    "finalRun": [
+      {
+        "case": "environment",
+        "data": {
+          "version": "19.4.12",
+          "revision": "4030a7c0930",
+          "projectId": 3,
+          "gitlab": "http://127.0.0.1:8929",
+          "roles": {
+            "author": {
+              "userId": 8,
+              "access": 30,
+              "scopes": ["api"]
+            },
+            "verifier": {
+              "userId": 9,
+              "access": 40,
+              "scopes": ["api"]
+            },
+            "watcher": {
+              "userId": 10,
+              "access": 20,
+              "scopes": ["read_api"]
+            }
+          },
+          "networkMode": "none",
+          "node": "v24.22.1"
+        }
+      },
+      {
+        "case": "normal-gitlab-merge",
+        "data": {
+          "receipt": {
+            "instance": "http://127.0.0.1:37617",
+            "projectId": 3,
+            "mrIid": 1,
+            "target": "main",
+            "head": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+            "base": "cde8d2b053c41e4378aa0065d93b23528e0c106d",
+            "policyVersion": "calculator-fast-forward-v1",
+            "verification": "passed",
+            "taskId": "lab:LAB-1",
+            "intentId": "intent-1",
+            "verificationId": "verify-1"
+          },
+          "mr": {
+            "iid": 1,
+            "state": "merged",
+            "sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+            "merge_commit_sha": null,
+            "squash_commit_sha": null,
+            "diff_refs": {
+              "base_sha": "cde8d2b053c41e4378aa0065d93b23528e0c106d",
+              "head_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+              "start_sha": "cde8d2b053c41e4378aa0065d93b23528e0c106d"
+            },
+            "detailed_merge_status": "not_open"
+          },
+          "main": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+        }
+      },
+      {
+        "case": "normal-confirmation",
+        "data": {
+          "watcherPid": 29,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/1"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/commits/44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1
+          },
+          "newObservationEventIds": [4]
+        }
+      },
+      {
+        "case": "before-send-503",
+        "data": {
+          "receipt": {
+            "instance": "http://127.0.0.1:37617",
+            "projectId": 3,
+            "mrIid": 2,
+            "target": "main",
+            "head": "21d79985e7bdbe6f3582be0e2cf46ccf4f2434c2",
+            "base": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+            "policyVersion": "calculator-fast-forward-v1",
+            "verification": "passed",
+            "taskId": "lab:LAB-2",
+            "intentId": "intent-2",
+            "verificationId": "verify-2"
+          },
+          "request": {
+            "method": "PUT",
+            "iid": 2,
+            "sent": false,
+            "returned": 503
+          },
+          "mr": {
+            "iid": 2,
+            "state": "opened",
+            "sha": "21d79985e7bdbe6f3582be0e2cf46ccf4f2434c2",
+            "merge_commit_sha": null,
+            "squash_commit_sha": null,
+            "diff_refs": {
+              "base_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+              "head_sha": "21d79985e7bdbe6f3582be0e2cf46ccf4f2434c2",
+              "start_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+            },
+            "detailed_merge_status": "mergeable"
+          },
+          "main": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+          "readerWriteHttp": 403
+        }
+      },
+      {
+        "case": "open-intents-persisted",
+        "data": {
+          "watcherPid": 70,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/2"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1,
+            "lab:LAB-2": 1,
+            "lab:LAB-3": 1
+          },
+          "newObservationEventIds": [12, 13]
+        }
+      },
+      {
+        "case": "after-merge-503",
+        "data": {
+          "receipt": {
+            "instance": "http://127.0.0.1:37617",
+            "projectId": 3,
+            "mrIid": 3,
+            "target": "main",
+            "head": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+            "base": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+            "policyVersion": "calculator-fast-forward-v1",
+            "verification": "passed",
+            "taskId": "lab:LAB-3",
+            "intentId": "intent-3",
+            "verificationId": "verify-3"
+          },
+          "request": {
+            "method": "PUT",
+            "iid": 3,
+            "sent": true,
+            "upstream": 200,
+            "returned": 503
+          },
+          "mr": {
+            "iid": 3,
+            "state": "merged",
+            "sha": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+            "merge_commit_sha": null,
+            "squash_commit_sha": null,
+            "diff_refs": {
+              "base_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+              "head_sha": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+              "start_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+            },
+            "detailed_merge_status": "not_open"
+          },
+          "main": "55d41c3636b94439a8b730df02a727d2e73b1f39"
+        }
+      },
+      {
+        "case": "source-branch-after-merge",
+        "data": {
+          "sourceHead": "fd0eca24b9b0212dd02c40bf629164fe3fa93abb",
+          "mr": {
+            "iid": 3,
+            "state": "merged",
+            "sha": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+            "merge_commit_sha": null,
+            "squash_commit_sha": null,
+            "diff_refs": {
+              "base_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+              "head_sha": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+              "start_sha": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+            },
+            "detailed_merge_status": "not_open"
+          },
+          "verifiedHead": "55d41c3636b94439a8b730df02a727d2e73b1f39"
+        }
+      },
+      {
+        "case": "restarted-historical-confirmation",
+        "data": {
+          "watcherPid": 99,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/2"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/4"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/commits/55d41c3636b94439a8b730df02a727d2e73b1f39"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/commits/0186d38f3806bfd7f1ffe1dbf17411e6f0bea765"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/merge_base?refs%5B%5D=55d41c3636b94439a8b730df02a727d2e73b1f39&refs%5B%5D=0186d38f3806bfd7f1ffe1dbf17411e6f0bea765"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1,
+            "lab:LAB-2": 2,
+            "lab:LAB-3": 2,
+            "lab:LAB-4": 1
+          },
+          "newObservationEventIds": [19, 20, 22]
+        }
+      },
+      {
+        "case": "native-parallel-merge",
+        "data": {
+          "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+          "receipts": [
+            {
+              "instance": "http://127.0.0.1:37617",
+              "projectId": 3,
+              "mrIid": 5,
+              "target": "main",
+              "head": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+              "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+              "policyVersion": "calculator-fast-forward-v1",
+              "verification": "passed",
+              "taskId": "lab:LAB-5",
+              "intentId": "intent-5",
+              "verificationId": "verify-5"
+            },
+            {
+              "instance": "http://127.0.0.1:37617",
+              "projectId": 3,
+              "mrIid": 6,
+              "target": "main",
+              "head": "60568a5d9335b7ab612c509896f8c2cf79360039",
+              "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+              "policyVersion": "calculator-fast-forward-v1",
+              "verification": "passed",
+              "taskId": "lab:LAB-6",
+              "intentId": "intent-6",
+              "verificationId": "verify-6"
+            }
+          ],
+          "api": [422, 200],
+          "mrs": [
+            {
+              "iid": 5,
+              "state": "opened",
+              "sha": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+              "merge_commit_sha": null,
+              "squash_commit_sha": null,
+              "diff_refs": {
+                "base_sha": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "head_sha": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "start_sha": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765"
+              },
+              "detailed_merge_status": "need_rebase"
+            },
+            {
+              "iid": 6,
+              "state": "merged",
+              "sha": "60568a5d9335b7ab612c509896f8c2cf79360039",
+              "merge_commit_sha": null,
+              "squash_commit_sha": null,
+              "diff_refs": {
+                "base_sha": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "head_sha": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "start_sha": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765"
+              },
+              "detailed_merge_status": "not_open"
+            }
+          ],
+          "main": "60568a5d9335b7ab612c509896f8c2cf79360039"
+        }
+      },
+      {
+        "case": "parallel-outcomes",
+        "data": {
+          "watcherPid": 148,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/2"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/5"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/6"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/commits/60568a5d9335b7ab612c509896f8c2cf79360039"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1,
+            "lab:LAB-2": 3,
+            "lab:LAB-3": 2,
+            "lab:LAB-4": 1,
+            "lab:LAB-5": 1,
+            "lab:LAB-6": 1
+          },
+          "newObservationEventIds": [31, 32, 33]
+        }
+      },
+      {
+        "case": "stale-delivery-and-exhaustion",
+        "data": {
+          "watcherPid": 168,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/5"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/5"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1,
+            "lab:LAB-2": 3,
+            "lab:LAB-3": 2,
+            "lab:LAB-4": 1,
+            "lab:LAB-5": 2,
+            "lab:LAB-6": 2
+          },
+          "newObservationEventIds": [37, 41, 42]
+        }
+      },
+      {
+        "case": "replay-after-restart",
+        "data": {
+          "watcherPid": 184,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/5"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/5"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1,
+            "lab:LAB-2": 3,
+            "lab:LAB-3": 2,
+            "lab:LAB-4": 1,
+            "lab:LAB-5": 3,
+            "lab:LAB-6": 3
+          },
+          "newObservationEventIds": [45, 46]
+        }
+      },
+      {
+        "case": "verifier-handoff",
+        "data": {
+          "mr": {
+            "iid": 7,
+            "state": "merged",
+            "sha": "24f900cdc6aa85d12568f3767b65de27d0b97b03",
+            "merge_commit_sha": null,
+            "squash_commit_sha": null,
+            "diff_refs": {
+              "base_sha": "60568a5d9335b7ab612c509896f8c2cf79360039",
+              "head_sha": "24f900cdc6aa85d12568f3767b65de27d0b97b03",
+              "start_sha": "60568a5d9335b7ab612c509896f8c2cf79360039"
+            },
+            "detailed_merge_status": "not_open"
+          },
+          "verificationId": "verify-716b9b39-678c-48c7-8cfd-3fedc86283fe",
+          "intentId": "intent-2bc7e920-e85a-458d-ac6d-628d2f6b87c7",
+          "tasksBound": "lab:LAB-7"
+        }
+      },
+      {
+        "case": "real-handoff-confirmation",
+        "data": {
+          "watcherPid": 243,
+          "observerOrigin": "http://127.0.0.1:37617",
+          "requests": [
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/5"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/merge_requests/7"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/branches/main"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3"
+            },
+            {
+              "method": "GET",
+              "path": "/api/v4/projects/3/repository/commits/24f900cdc6aa85d12568f3767b65de27d0b97b03"
+            }
+          ],
+          "attemptCounts": {
+            "lab:LAB-1": 1,
+            "lab:LAB-2": 3,
+            "lab:LAB-3": 2,
+            "lab:LAB-4": 1,
+            "lab:LAB-5": 3,
+            "lab:LAB-6": 4,
+            "lab:LAB-7": 1
+          },
+          "newObservationEventIds": [49, 53, 54]
+        }
+      },
+      {
+        "case": "durable-journal",
+        "data": {
+          "events": [
+            {
+              "id": 1,
+              "taskId": "lab:LAB-1",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-1\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 1,
+                "target": "main",
+                "head": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "base": "cde8d2b053c41e4378aa0065d93b23528e0c106d",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "verificationId": "verify-1",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 2,
+              "taskId": "lab:LAB-1",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-1\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 1,
+                "target": "main",
+                "head": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "base": "cde8d2b053c41e4378aa0065d93b23528e0c106d",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-1",
+                "verificationId": "verify-1",
+                "verification": "passed",
+                "intentId": "intent-1"
+              }
+            },
+            {
+              "id": 3,
+              "taskId": "lab:LAB-1",
+              "type": "gitlab_reconcile_attempt",
+              "body": 2
+            },
+            {
+              "id": 4,
+              "taskId": "lab:LAB-1",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 2,
+                "attempt": 1,
+                "state": "confirmed",
+                "mergedHead": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "targetHead": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "reference": "fast-forward-diff"
+              }
+            },
+            {
+              "id": 5,
+              "taskId": "lab:LAB-1",
+              "type": "gitlab_intent_resolved",
+              "body": 2
+            },
+            {
+              "id": 6,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-2\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 2,
+                "target": "main",
+                "head": "21d79985e7bdbe6f3582be0e2cf46ccf4f2434c2",
+                "base": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "verificationId": "verify-2",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 7,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-2\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 2,
+                "target": "main",
+                "head": "21d79985e7bdbe6f3582be0e2cf46ccf4f2434c2",
+                "base": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-2",
+                "verificationId": "verify-2",
+                "verification": "passed",
+                "intentId": "intent-2"
+              }
+            },
+            {
+              "id": 8,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-3\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 3,
+                "target": "main",
+                "head": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+                "base": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "verificationId": "verify-3",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 9,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-3\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 3,
+                "target": "main",
+                "head": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+                "base": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-3",
+                "verificationId": "verify-3",
+                "verification": "passed",
+                "intentId": "intent-3"
+              }
+            },
+            {
+              "id": 10,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_reconcile_attempt",
+              "body": 7
+            },
+            {
+              "id": 11,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_reconcile_attempt",
+              "body": 9
+            },
+            {
+              "id": 12,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 7,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "open",
+                "mrHead": "21d79985e7bdbe6f3582be0e2cf46ccf4f2434c2",
+                "targetHead": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+              }
+            },
+            {
+              "id": 13,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 9,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "open",
+                "mrHead": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+                "targetHead": "44f87e3326d5b67ecbe9acc80d7ef5e08da71f02"
+              }
+            },
+            {
+              "id": 14,
+              "taskId": "lab:LAB-4",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-4\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 4,
+                "target": "main",
+                "head": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "base": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-4",
+                "verificationId": "verify-4",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 15,
+              "taskId": "lab:LAB-4",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-4\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 4,
+                "target": "main",
+                "head": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "base": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-4",
+                "verificationId": "verify-4",
+                "verification": "passed",
+                "intentId": "intent-4"
+              }
+            },
+            {
+              "id": 16,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_reconcile_attempt",
+              "body": 7
+            },
+            {
+              "id": 17,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_reconcile_attempt",
+              "body": 9
+            },
+            {
+              "id": 18,
+              "taskId": "lab:LAB-4",
+              "type": "gitlab_reconcile_attempt",
+              "body": 15
+            },
+            {
+              "id": 19,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 7,
+                "attempt": 2,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              }
+            },
+            {
+              "id": 20,
+              "taskId": "lab:LAB-4",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 15,
+                "attempt": 1,
+                "state": "confirmed",
+                "mergedHead": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "targetHead": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "reference": "fast-forward-diff"
+              }
+            },
+            {
+              "id": 21,
+              "taskId": "lab:LAB-4",
+              "type": "gitlab_intent_resolved",
+              "body": 15
+            },
+            {
+              "id": 22,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 9,
+                "attempt": 2,
+                "state": "confirmed",
+                "mergedHead": "55d41c3636b94439a8b730df02a727d2e73b1f39",
+                "targetHead": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "reference": "fast-forward-diff"
+              }
+            },
+            {
+              "id": 23,
+              "taskId": "lab:LAB-3",
+              "type": "gitlab_intent_resolved",
+              "body": 9
+            },
+            {
+              "id": 24,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-5\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 5,
+                "target": "main",
+                "head": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-5",
+                "verificationId": "verify-5",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 25,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-5\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 5,
+                "target": "main",
+                "head": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-5",
+                "verificationId": "verify-5",
+                "verification": "passed",
+                "intentId": "intent-5"
+              }
+            },
+            {
+              "id": 26,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-6\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 6,
+                "target": "main",
+                "head": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-6",
+                "verificationId": "verify-6",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 27,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-6\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 6,
+                "target": "main",
+                "head": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-6",
+                "verificationId": "verify-6",
+                "verification": "passed",
+                "intentId": "intent-6"
+              }
+            },
+            {
+              "id": 28,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_reconcile_attempt",
+              "body": 7
+            },
+            {
+              "id": 29,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_reconcile_attempt",
+              "body": 25
+            },
+            {
+              "id": 30,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_reconcile_attempt",
+              "body": 27
+            },
+            {
+              "id": 31,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 7,
+                "attempt": 3,
+                "state": "unconfirmed",
+                "reason": "unavailable"
+              }
+            },
+            {
+              "id": 32,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 25,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "targetHead": "60568a5d9335b7ab612c509896f8c2cf79360039"
+              }
+            },
+            {
+              "id": 33,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 27,
+                "attempt": 1,
+                "state": "confirmed",
+                "mergedHead": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "targetHead": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "reference": "fast-forward-diff"
+              }
+            },
+            {
+              "id": 34,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_intent_resolved",
+              "body": 27
+            },
+            {
+              "id": 35,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"late-old-verification\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 5,
+                "target": "main",
+                "head": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-6",
+                "verificationId": "late-old-verification",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 36,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"late-old-intent\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 5,
+                "target": "main",
+                "head": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "base": "0186d38f3806bfd7f1ffe1dbf17411e6f0bea765",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-6",
+                "verificationId": "late-old-verification",
+                "verification": "passed",
+                "intentId": "late-old-intent"
+              }
+            },
+            {
+              "id": 37,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 7,
+                "attempt": 3,
+                "state": "exhausted"
+              }
+            },
+            {
+              "id": 38,
+              "taskId": "lab:LAB-2",
+              "type": "gitlab_intent_resolved",
+              "body": 7
+            },
+            {
+              "id": 39,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_reconcile_attempt",
+              "body": 25
+            },
+            {
+              "id": 40,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_reconcile_attempt",
+              "body": 36
+            },
+            {
+              "id": 41,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 25,
+                "attempt": 2,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "targetHead": "60568a5d9335b7ab612c509896f8c2cf79360039"
+              }
+            },
+            {
+              "id": 42,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 36,
+                "attempt": 1,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "targetHead": "60568a5d9335b7ab612c509896f8c2cf79360039"
+              }
+            },
+            {
+              "id": 43,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_reconcile_attempt",
+              "body": 25
+            },
+            {
+              "id": 44,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_reconcile_attempt",
+              "body": 36
+            },
+            {
+              "id": 45,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 36,
+                "attempt": 2,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "targetHead": "60568a5d9335b7ab612c509896f8c2cf79360039"
+              }
+            },
+            {
+              "id": 46,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 25,
+                "attempt": 3,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "targetHead": "60568a5d9335b7ab612c509896f8c2cf79360039"
+              }
+            },
+            {
+              "id": 47,
+              "taskId": "lab:LAB-7",
+              "type": "gitlab_verification",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"verify-716b9b39-678c-48c7-8cfd-3fedc86283fe\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 7,
+                "target": "main",
+                "head": "24f900cdc6aa85d12568f3767b65de27d0b97b03",
+                "base": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-7",
+                "verificationId": "verify-716b9b39-678c-48c7-8cfd-3fedc86283fe",
+                "verification": "passed"
+              }
+            },
+            {
+              "id": 48,
+              "taskId": "lab:LAB-7",
+              "type": "gitlab_merge_intent",
+              "body": {
+                "key": "[\"http://127.0.0.1:37617\",3,\"intent-2bc7e920-e85a-458d-ac6d-628d2f6b87c7\"]",
+                "instance": "http://127.0.0.1:37617",
+                "projectId": 3,
+                "mrIid": 7,
+                "target": "main",
+                "head": "24f900cdc6aa85d12568f3767b65de27d0b97b03",
+                "base": "60568a5d9335b7ab612c509896f8c2cf79360039",
+                "policyVersion": "calculator-fast-forward-v1",
+                "taskId": "lab:LAB-7",
+                "verificationId": "verify-716b9b39-678c-48c7-8cfd-3fedc86283fe",
+                "verification": "passed",
+                "intentId": "intent-2bc7e920-e85a-458d-ac6d-628d2f6b87c7"
+              }
+            },
+            {
+              "id": 49,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 25,
+                "attempt": 3,
+                "state": "exhausted"
+              }
+            },
+            {
+              "id": 50,
+              "taskId": "lab:LAB-5",
+              "type": "gitlab_intent_resolved",
+              "body": 25
+            },
+            {
+              "id": 51,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_reconcile_attempt",
+              "body": 36
+            },
+            {
+              "id": 52,
+              "taskId": "lab:LAB-7",
+              "type": "gitlab_reconcile_attempt",
+              "body": 48
+            },
+            {
+              "id": 53,
+              "taskId": "lab:LAB-6",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 36,
+                "attempt": 3,
+                "state": "unconfirmed",
+                "reason": "mismatch",
+                "mrHead": "82a56353a8596445dc0c0e7e4afcec6a60762687",
+                "targetHead": "24f900cdc6aa85d12568f3767b65de27d0b97b03"
+              }
+            },
+            {
+              "id": 54,
+              "taskId": "lab:LAB-7",
+              "type": "gitlab_merge_observed",
+              "body": {
+                "intentEventId": 48,
+                "attempt": 1,
+                "state": "confirmed",
+                "mergedHead": "24f900cdc6aa85d12568f3767b65de27d0b97b03",
+                "targetHead": "24f900cdc6aa85d12568f3767b65de27d0b97b03",
+                "reference": "fast-forward-diff"
+              }
+            },
+            {
+              "id": 55,
+              "taskId": "lab:LAB-7",
+              "type": "gitlab_intent_resolved",
+              "body": 48
+            }
+          ],
+          "taskStatuses": [
+            ["lab:LAB-1", "Todo"],
+            ["lab:LAB-2", "Todo"],
+            ["lab:LAB-3", "Todo"],
+            ["lab:LAB-4", "Todo"],
+            ["lab:LAB-5", "Todo"],
+            ["lab:LAB-6", "Todo"],
+            ["lab:LAB-7", "Todo"],
+            ["lab:LAB-8", "Todo"]
+          ],
+          "watcherRequestMethods": {
+            "GET": 41
+          },
+          "verifierProxyWriteRequestsWithoutFault": 1
+        }
+      }
+    ]
+  },
+  "linuxRegression": {
+    "node": "24.22.1",
+    "pnpm": "11.25.0",
+    "baselineCommit": "c8bb7ae",
+    "baseline": {
+      "tests": 327,
+      "pass": 327,
+      "fail": 0,
+      "skipped": 0
+    },
+    "current": {
+      "tests": 334,
+      "pass": 334,
+      "fail": 0,
+      "skipped": 0
+    },
+    "commandsExit": {
+      "install": 0,
+      "test": 0,
+      "typecheck": 0,
+      "lint": 0,
+      "format:check": 1,
+      "knip": 0
+    },
+    "previousExperimentTests": {
+      "tests": 14,
+      "pass": 14,
+      "fail": 0,
+      "skipped": 0
+    },
+    "baselineFormatDifferences": ["docs/vm-setup-runbook.md"],
+    "workingTreeFormatDifferences": ["docs/verification-prototype.md", "docs/vm-setup-runbook.md"]
+  }
+}

@@ -22,6 +22,8 @@ import { reconcileSlackStatusTransition } from "./reconcile-slack-status.ts";
 import { runWatcherPollingLoop } from "./polling-loop.ts";
 import type { PullRequestMonitorState } from "./pull-request-monitors.ts";
 import { runOnce } from "./run-once.ts";
+import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
+import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
 
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const PERIODIC_MAINTENANCE_INTERVAL_MS = 30_000;
@@ -138,10 +140,16 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
       .map(({ id }) => id),
   );
   try {
+    const reconcileGitLab = createGitLabReconciliation(store);
+    const mirrorGitLab = reconcileGitLab ? createGitLabLinearMirror(store) : undefined;
     await app.start();
     await runWatcherPollingLoop(
       async () => {
         const runPeriodicMaintenance = performance.now() >= nextPeriodicMaintenanceAt;
+        if (runPeriodicMaintenance && reconcileGitLab) {
+          await reconcileGitLab().catch(() => console.error("GitLab reconciliation cycle failed"));
+          await mirrorGitLab?.().catch(() => console.error("GitLab Linear mirror cycle failed"));
+        }
         const result = await runOnce({
           config: runtimeConfig,
           store,

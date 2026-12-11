@@ -10,6 +10,7 @@ Run all commands from the repository root unless noted otherwise.
 - Elixir 1.19 and Erlang 28 available on `PATH`
 - [`mise`](https://mise.jdx.dev/installing-mise.html)
 - Authenticated GitHub CLI (`gh auth status`)
+- Codex CLI and an authenticated Codex account on the Symphony worker
 
 Official Symphony recommends `mise` for managing Elixir/Erlang versions, and
 this guide uses it. Install and activate `mise` before continuing, then confirm
@@ -129,6 +130,17 @@ cd ../../..
 ```
 
 ## 6. Start Orchestrators
+
+Run `codex login status` as the service account that will launch Codex. For a
+local worker, this is the account running `pnpm start:symphonies`. For an SSH
+worker, check the remote account. Use Codex's supported sign-in on that account.
+The status check detects local login state. A successful model turn confirms
+that the credential can use the configured model.
+
+Keep the Codex credential store outside ticket workspaces. Supply GitLab
+Merge credentials only to the trusted Merge process. Execute independent
+builds and acceptance tests in an environment without either credential store,
+production secrets, or the worker's inherited environment.
 
 Start the Symphony instances:
 

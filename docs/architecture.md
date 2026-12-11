@@ -36,6 +36,17 @@ flowchart LR
 Symphony, Linear, and GitHub are polled. Slack interactions arrive through Socket Mode; GitHub
 comments do not use a webhook.
 
+For the GitLab deployment baseline and the isolated commit verification experiment, see
+[Commit verification prototype](verification-prototype.md).
+The follow-up [GitLab trust boundary experiment](gitlab-trust-boundary.md) tests the merge
+permissions and commit pinning needed to carry that guarantee into GitLab.
+The optional [GitLab reconciliation path](gitlab-reconciliation.md) imports verifier receipts into
+the existing task event log and confirms their outcome using read-only GitLab requests.
+[Autonomous state reconciliation](gitlab-autonomous-state.md) adds a bounded recovery schedule and
+derives the current merge status from the registered task generation and its verified attempt.
+[The autonomous development experiment](autonomous-development-loop.md) connects the isolated
+Symphony agent runtime and an executable verification policy to the same merge and evidence paths.
+
 ## Source boundaries
 
 The watcher source is organized by responsibility:

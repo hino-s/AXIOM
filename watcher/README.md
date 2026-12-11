@@ -56,6 +56,19 @@ Usernames work with or without `@`. Use `me` to assign or unassign yourself.
 The root `config.ts` is gitignored. Use environment variables for credentials as shown in
 [`../config.example.ts`](../config.example.ts).
 
+### GitLab reconciliation experiment
+
+Set `WATCHER_GITLAB_INSTANCE`, `WATCHER_GITLAB_READ_TOKEN`, and `WATCHER_GITLAB_INBOX` to enable
+read-only GitLab reconciliation during periodic maintenance. The inbox is an absolute path to a
+directory controlled by the verifier. Evidence belongs to an existing Watcher task and is saved in
+SQLite with merge intents and observations. The result is available in `task_events`.
+See [setup, state transitions, and evidence](../docs/gitlab-reconciliation.md).
+
+Managed GitLab tasks register a requirement generation before verification. They use the
+[bounded recovery schedule and local merge state](../docs/gitlab-autonomous-state.md).
+Linear status transitions cannot run configured status hooks for these tasks. The optional
+Linear mirror writes the intermediate `GitLab Merged` state in the configured isolation team.
+
 ### Closed pull requests
 
 When GitHub reports that a linked pull request was closed without merging, the watcher moves its

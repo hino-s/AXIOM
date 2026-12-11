@@ -1,0 +1,566 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import {
+  gitLabAttemptEvent,
+  gitLabIntentEvent,
+  gitLabObservationEvent,
+  gitLabRecoveryAttemptEvent,
+  gitLabLinearMirroredEvent,
+  gitLabResolutionEvent,
+  gitLabVerificationEvent,
+  type GitLabReceipt,
+} from "../domain/gitlab-reconciliation.ts";
+import { createDatabase } from "../persistence/database.ts";
+import { deriveGitLabTaskState } from "../domain/gitlab-task-state.ts";
+import { WatcherStore } from "../persistence/store.ts";
+import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
+import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
+import { createPendingStatusHookEvent, deliverPendingStatusHooks } from "./status-hooks.ts";
+import { linearTeams } from "./runner.test-support.ts";
+
+const instance = "https://gitlab.example.test";
+const first = "service-a:ENG-1";
+const second = "service-a:ENG-2";
+const base = "a".repeat(40);
+const head = "b".repeat(40);
+const next = "c".repeat(40);
+const newerBase = "d".repeat(40);
+
+function requirement(taskId: string, generation: number, mrIid: number) {
+  return {
+    kind: "requirement",
+    instance,
+    projectId: 1,
+    mrIid,
+    target: "main",
+    policyVersion: "calculator-fast-forward-v1",
+    taskId,
+    generation,
+  };
+}
+
+function receipt(fields: Partial<GitLabReceipt> = {}) {
+  return {
+    instance,
+    projectId: 1,
+    mrIid: 1,
+    target: "main",
+    head,
+    base,
+    policyVersion: "calculator-fast-forward-v1",
+    taskId: first,
+    verificationId: "verify-1",
+    intentId: "intent-1",
+    verification: "passed",
+    ...fields,
+  };
+}
+
+async function fixture(context: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), "watcher-gitlab-"));
+  const inbox = join(directory, "inbox");
+  const path = join(directory, "watcher.db");
+  await mkdir(inbox);
+  let database = createDatabase(path);
+  let store = new WatcherStore(database.db);
+  context.after(async () => {
+    database.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  store.syncDefinitions(
+    [{ name: "service-a", url: "https://watcher.test/state", linearTeam: "workspace-a-eng" }],
+    linearTeams(),
+  );
+  store.replaceSnapshots({
+    "service-a": {
+      running: ["ENG-1", "ENG-2"].map((issue_identifier) => ({ issue_identifier, state: "Todo" })),
+      retrying: [],
+      blocked: [],
+    },
+  });
+
+  function mr(iid: number, status: "opened" | "merged", sha = head, mergeSha = sha) {
+    return {
+      iid,
+      state: status,
+      sha,
+      merge_commit_sha: status === "merged" ? mergeSha : null,
+      source_project_id: 1,
+      target_project_id: 1,
+      target_branch: "main",
+    };
+  }
+  const requests: Array<{ method?: string; path: string }> = [];
+  const failures = new Set<number>();
+  const mrs = new Map([
+    [1, mr(1, "opened")],
+    [2, mr(2, "merged", next)],
+  ]);
+  const parents = new Map([
+    [head, [base]],
+    [next, [head]],
+  ]);
+  let targetHead = base;
+  let ancestor = head;
+  const settings = {
+    id: 1,
+    merge_method: "ff",
+    squash_option: "never",
+    automatic_rebase_enabled: false,
+  };
+  const messages: string[] = [];
+  let now = Date.now();
+  const request: typeof fetch = async (input, options) => {
+    const url = new URL(String(input));
+    const path = url.pathname;
+    requests.push({ method: options?.method, path });
+    if (path === "/api/v4/projects/1") return Response.json(settings);
+    const iid = /merge_requests\/(\d+)$/.exec(path)?.[1];
+    if (iid)
+      return failures.has(Number(iid))
+        ? new Response(null, { status: 503 })
+        : Response.json(mrs.get(Number(iid)));
+    if (path.endsWith("/branches/main"))
+      return Response.json({ name: "main", protected: true, commit: { id: targetHead } });
+    if (path.endsWith("/merge_base")) return Response.json({ id: ancestor });
+    const sha = path.split("/").at(-1)!;
+    return Response.json({ id: sha, parent_ids: parents.get(sha) });
+  };
+  const worker = () =>
+    createGitLabReconciliation(
+      store,
+      {
+        WATCHER_GITLAB_INSTANCE: instance,
+        WATCHER_GITLAB_INBOX: inbox,
+        WATCHER_GITLAB_READ_TOKEN: "read-token",
+      },
+      request,
+      (message) => messages.push(message),
+      () => new Date(now),
+    )!;
+  let run = worker();
+  return {
+    get store() {
+      return store;
+    },
+    requests,
+    failures,
+    mr,
+    mrs,
+    parents,
+    settings,
+    messages,
+    advance(minutes: number) {
+      now += minutes * 60_000;
+    },
+    state(taskId = first) {
+      return deriveGitLabTaskState(store.getGitLabTaskEvents(taskId));
+    },
+    target(sha: string) {
+      targetHead = sha;
+    },
+    ancestry(sha: string) {
+      ancestor = sha;
+    },
+    publish: (name: string, input: unknown) =>
+      writeFile(join(inbox, `${name}.json`), JSON.stringify(input)),
+    changeMode: (name: string, mode: number) => chmod(join(inbox, `${name}.json`), mode),
+    poll: () => run(),
+    restart() {
+      database.close();
+      database = createDatabase(path);
+      store = new WatcherStore(database.db);
+      run = worker();
+    },
+    observations(task = first) {
+      return store
+        .getLatestEventsByType(task, gitLabObservationEvent, 20)
+        .map((event) => JSON.parse(event.body!));
+    },
+  };
+}
+
+test("restores an open intent and confirms a historical merge after main advances", async (context) => {
+  const lab = await fixture(context);
+  await lab.publish("verify", receipt({ intentId: undefined }));
+  await lab.poll();
+  assert.equal(lab.requests.length, 0);
+  await lab.publish("intent", receipt());
+  await lab.poll();
+  assert.equal(lab.observations()[0].reason, "open");
+  assert.equal(lab.store.countEvents(first, gitLabResolutionEvent), 0);
+
+  lab.restart();
+  lab.target(next);
+  lab.mrs.set(1, lab.mr(1, "merged", next, head));
+  await lab.poll();
+  assert.deepEqual(
+    lab.observations().map(({ state, attempt }) => [state, attempt]),
+    [
+      ["confirmed", 2],
+      ["unconfirmed", 1],
+    ],
+  );
+  assert.equal(lab.observations()[0].mergedHead, head);
+  assert.equal(lab.observations()[0].targetHead, next);
+  assert.equal(lab.store.getTask(first)?.status, "Todo");
+  assert.ok(lab.requests.every(({ method }) => method === "GET"));
+});
+
+test("a late merge recovers after exhaustion without resetting either budget", async (context) => {
+  const lab = await fixture(context);
+  lab.failures.add(1);
+  await lab.publish("requirement", requirement(first, 1, 1));
+  await lab.publish("intent", receipt({ generation: 1, attempt: 1 }));
+  for (let i = 0; i < 4; i++) await lab.poll();
+  assert.equal(lab.state()?.state, "recovering");
+  lab.restart();
+  await lab.publish("duplicate", receipt({ generation: 1, attempt: 1 }));
+  lab.advance(4);
+  const reads = lab.requests.length;
+  await lab.poll();
+  assert.equal(lab.requests.length, reads);
+  lab.advance(1);
+  await lab.poll();
+  assert.equal(lab.store.countEvents(first, gitLabRecoveryAttemptEvent), 1);
+  lab.failures.delete(1);
+  lab.mrs.set(1, lab.mr(1, "merged"));
+  lab.target(next);
+  lab.restart();
+  lab.advance(30);
+  await lab.poll();
+  assert.equal(lab.state()?.state, "merge-confirmed");
+  assert.equal(lab.store.countEvents(first, gitLabAttemptEvent), 3);
+  assert.equal(lab.store.countEvents(first, gitLabRecoveryAttemptEvent), 2);
+  assert.ok(lab.requests.every(({ method }) => method === "GET"));
+});
+
+test("a long outage consumes only three scheduled recovery reads across restarts", async (context) => {
+  const lab = await fixture(context);
+  lab.failures.add(1);
+  await lab.publish("requirement", requirement(first, 1, 1));
+  await lab.publish("intent", receipt({ generation: 1, attempt: 1 }));
+  for (let i = 0; i < 4; i++) await lab.poll();
+  for (const minutes of [5, 30, 120]) {
+    lab.restart();
+    lab.advance(minutes);
+    await lab.poll();
+  }
+  const reads = lab.requests.length;
+  lab.restart();
+  lab.advance(60 * 24 * 100);
+  await lab.poll();
+  assert.equal(lab.state()?.state, "read-budget-exhausted");
+  assert.equal(lab.requests.length, reads);
+  assert.equal(lab.store.countEvents(first, gitLabRecoveryAttemptEvent), 3);
+});
+
+test("a newer explicitly registered generation never inherits a prior merge", async (context) => {
+  const lab = await fixture(context);
+  lab.target(head);
+  lab.mrs.set(1, lab.mr(1, "merged"));
+  await lab.publish("initial-requirement", requirement(first, 1, 1));
+  await lab.publish("initial-intent", receipt({ generation: 1, attempt: 1 }));
+  await lab.poll();
+  assert.equal(lab.state()?.state, "merge-confirmed");
+
+  await lab.publish("new-requirement", requirement(first, 2, 2));
+  await lab.publish("late-old-requirement", requirement(first, 1, 1));
+  await lab.publish("late-old-intent", receipt({ generation: 1, attempt: 1 }));
+  await lab.publish("reuse", requirement(second, 1, 1));
+  await lab.publish(
+    "relabel",
+    receipt({ taskId: second, generation: 1, attempt: 1, verificationId: "different-id" }),
+  );
+  lab.restart();
+  await lab.poll();
+  assert.equal(lab.state()?.state, "awaiting-verification");
+  assert.equal(lab.state()?.requirement.generation, 2);
+  assert.equal(lab.state(second), undefined);
+  assert.equal(lab.store.countEvents(second, gitLabVerificationEvent), 0);
+  await lab.publish("other-mr", requirement(second, 1, 3));
+  await lab.publish(
+    "relabel-sha",
+    receipt({
+      taskId: second,
+      mrIid: 3,
+      generation: 1,
+      attempt: 1,
+      verificationId: "copy-new-id",
+      intentId: "copy-new-intent",
+    }),
+  );
+  await lab.poll();
+  assert.equal(lab.state(second)?.state, "awaiting-verification");
+  assert.equal(lab.store.countEvents(second, gitLabVerificationEvent), 0);
+});
+
+test("intent churn and delivery permutations cannot add implementation attempts", async (context) => {
+  const lab = await fixture(context);
+  await lab.publish("requirement", requirement(first, 1, 1));
+  await lab.publish(
+    "attempt-two",
+    receipt({
+      generation: 1,
+      attempt: 2,
+      head: next,
+      verification: "failed",
+      intentId: undefined,
+      verificationId: "verify-two",
+    }),
+  );
+  await lab.poll();
+  assert.equal(lab.state()?.state, "implementation-budget-exhausted");
+  await lab.publish("attempt-one", receipt({ generation: 1, attempt: 1 }));
+  await lab.poll();
+  await lab.publish(
+    "another-intent",
+    receipt({ generation: 1, attempt: 1, intentId: "intent-copy" }),
+  );
+  await lab.publish(
+    "new-id-same-slot",
+    receipt({ generation: 1, attempt: 1, verificationId: "verify-copy" }),
+  );
+  await lab.publish("attempt-three", { ...receipt({ generation: 1, attempt: 1 }), attempt: 3 });
+  await lab.poll();
+  assert.equal(lab.store.countEvents(first, gitLabIntentEvent), 1);
+  assert.equal(lab.store.countEvents(first, gitLabVerificationEvent), 2);
+  const events = lab.store.getGitLabTaskEvents(first);
+  assert.equal(lab.state()?.state, "implementation-budget-exhausted");
+  assert.deepEqual(deriveGitLabTaskState(events.toReversed()), lab.state());
+});
+
+test("Linear mirror uses local confirmation and recovers a lost update response without a duplicate write", async (context) => {
+  const lab = await fixture(context);
+  let issueState = { id: "done", type: "completed" };
+  let reads = 0;
+  let writes = 0;
+  const targets = [{ id: "mirrored", name: "GitLab Merged", type: "completed" }];
+  const request = async <T>(
+    _token: string,
+    query: string,
+    variables: Record<string, string | number>,
+  ): Promise<T> => {
+    if (query.includes("mutation")) {
+      assert.deepEqual(variables, { id: "issue", stateId: "mirrored" });
+      writes++;
+      issueState = { id: "mirrored", type: "started" };
+      throw new Error("lost response after write");
+    }
+    reads++;
+    return {
+      issue: {
+        id: "issue",
+        identifier: "ENG-1",
+        state: issueState,
+        team: { id: "isolated", states: { nodes: targets } },
+      },
+    } as T;
+  };
+  const mirror = () =>
+    createGitLabLinearMirror(
+      lab.store,
+      {
+        WATCHER_GITLAB_INSTANCE: instance,
+        WATCHER_GITLAB_LINEAR_MIRROR_TEAM: "isolated",
+        WATCHER_GITLAB_LINEAR_MIRROR_TOKEN: "isolated-test",
+      },
+      request,
+      () => {},
+    )!;
+  await lab.publish("requirement", requirement(first, 1, 1));
+  await lab.poll();
+  await mirror()();
+  assert.equal(reads, 0);
+  assert.equal(lab.state()?.state, "awaiting-verification");
+
+  lab.target(head);
+  lab.mrs.set(1, lab.mr(1, "merged"));
+  await lab.publish("intent", receipt({ generation: 1, attempt: 1 }));
+  await lab.poll();
+  await mirror()();
+  assert.equal(writes, 0);
+  issueState = { id: "todo", type: "started" };
+  await mirror()();
+  assert.equal(writes, 0);
+  targets[0].type = "started";
+  await mirror()();
+  assert.equal(writes, 1);
+  assert.equal(lab.store.countEvents(first, gitLabLinearMirroredEvent), 0);
+  lab.restart();
+  await mirror()();
+  await mirror()();
+  assert.equal(writes, 1);
+  assert.equal(reads, 4);
+  assert.equal(lab.store.countEvents(first, gitLabLinearMirroredEvent), 1);
+});
+
+test("a forged Done cannot dispatch configured callbacks for managed tasks; legacy hooks still run", async (context) => {
+  const lab = await fixture(context);
+  await lab.publish("requirement", requirement(first, 1, 1));
+  await lab.poll();
+  const dispatched: string[] = [];
+  const hooks = [
+    {
+      id: "deploy",
+      status: "Done",
+      run: ({ issue }: { issue: { identifier: string } }) => {
+        dispatched.push(issue.identifier);
+      },
+    },
+  ];
+  for (const id of [first, second]) {
+    const task = lab.store.setParentMessage(id, "C1", "1.0", "");
+    lab.store.updateTaskStatus(id, "Done");
+    lab.store.addEvent(createPendingStatusHookEvent(hooks, task, "Todo", "Done")!);
+  }
+  lab.restart();
+  await deliverPendingStatusHooks({
+    hooks,
+    store: lab.store,
+    watcherChannelId: "C1",
+    slackClient: { chat: { postMessage: async () => {} } },
+  });
+  assert.deepEqual(dispatched, ["ENG-2"]);
+  assert.equal(lab.store.countEvents(first, "status_hook_suppressed"), 1);
+  assert.equal(lab.state()?.state, "awaiting-verification");
+});
+
+test("duplicate files and concurrent poll calls yield one confirmation, then stay quiet", async (context) => {
+  const lab = await fixture(context);
+  lab.target(head);
+  lab.mrs.set(1, lab.mr(1, "merged"));
+  await lab.publish("intent", receipt());
+  await lab.publish("duplicate", receipt());
+  await Promise.all([lab.poll(), lab.poll()]);
+  lab.restart();
+  const calls = lab.requests.length;
+  await lab.poll();
+  assert.equal(lab.requests.length, calls);
+  for (const type of [
+    gitLabVerificationEvent,
+    gitLabIntentEvent,
+    gitLabAttemptEvent,
+    gitLabObservationEvent,
+    gitLabResolutionEvent,
+  ]) {
+    assert.equal(lab.store.countEvents(first, type), 1);
+  }
+});
+
+test("a late old intent and conflicting IDs leave the newer receipt and confirmation intact", async (context) => {
+  const lab = await fixture(context);
+  lab.target(next);
+  lab.mrs.set(1, lab.mr(1, "merged", next));
+  await lab.publish(
+    "new",
+    receipt({ head: next, base: head, verificationId: "verify-new", intentId: "intent-new" }),
+  );
+  await lab.poll();
+  await lab.publish("old", receipt());
+  await lab.poll();
+  assert.deepEqual(
+    lab.observations().map(({ state }) => state),
+    ["unconfirmed", "confirmed"],
+  );
+  await lab.publish("conflicting", receipt({ head: next }));
+  await lab.poll();
+  assert.equal(lab.observations().filter(({ state }) => state === "confirmed").length, 1);
+  assert.equal(lab.observations().find(({ state }) => state === "confirmed").mergedHead, next);
+  assert.equal(lab.store.countEvents(first, gitLabVerificationEvent), 2);
+  assert.ok(lab.messages.includes('GitLab receipt skipped: "conflicting.json"'));
+});
+
+test("unavailable GitLab does not stop other tasks, and a reserved attempt survives restart", async (context) => {
+  const lab = await fixture(context);
+  lab.failures.add(1);
+  await lab.publish("blocked", receipt());
+  await lab.poll();
+  const event = lab.store.getLatestEvent(first, gitLabIntentEvent)!;
+  // Model an exit after recording the start of the second observation.
+  lab.store.addEvent({ taskId: first, type: gitLabAttemptEvent, body: String(event.id) });
+  lab.restart();
+  lab.target(next);
+  await lab.publish(
+    "ok",
+    receipt({
+      taskId: second,
+      mrIid: 2,
+      head: next,
+      base: head,
+      intentId: "intent-2",
+      verificationId: "verify-2",
+    }),
+  );
+  await lab.poll();
+  assert.equal(lab.observations(second)[0].state, "confirmed");
+  assert.equal(lab.observations()[0].attempt, 3);
+  assert.equal(lab.observations()[0].reason, "unavailable");
+  lab.restart();
+  const calls = lab.requests.length;
+  await lab.poll();
+  await lab.poll();
+  assert.equal(lab.requests.length, calls);
+  assert.equal(lab.observations()[0].state, "exhausted");
+  assert.equal(lab.store.countEvents(first, gitLabAttemptEvent), 3);
+});
+
+test("failed receipts, mismatched merge history, and unproven ancestry cannot confirm", async (context) => {
+  const lab = await fixture(context);
+  lab.ancestry(base);
+  lab.target(newerBase);
+  lab.mrs.set(1, lab.mr(1, "merged"));
+  await lab.publish(
+    "failed",
+    receipt({ verification: "failed", intentId: undefined, verificationId: "fail" }),
+  );
+  await lab.publish("illegal", receipt({ verification: "failed" }));
+  await lab.publish("valid", receipt());
+  await lab.poll();
+  const intentCount = lab.store.countEvents(first, gitLabIntentEvent);
+  assert.equal(intentCount, 1);
+  assert.equal(lab.observations()[0].reason, "mismatch");
+  lab.parents.set(head, [next]);
+  await lab.poll();
+  assert.equal(lab.observations()[0].state, "unconfirmed");
+  assert.equal(lab.store.countEvents(first, gitLabResolutionEvent), 0);
+});
+
+test("fast-forward diff proof requires the observed project policy and exact recorded revision", async (context) => {
+  const lab = await fixture(context);
+  const snapshot = Object.assign(lab.mr(1, "merged"), {
+    merge_commit_sha: null,
+    squash_commit_sha: null,
+    diff_refs: { head_sha: head, base_sha: base },
+  });
+  lab.mrs.set(1, snapshot);
+  lab.target(next);
+  lab.settings.automatic_rebase_enabled = true;
+  await lab.publish("intent", receipt());
+  await lab.poll();
+  assert.equal(lab.observations()[0].state, "unconfirmed");
+  lab.settings.automatic_rebase_enabled = false;
+  snapshot.diff_refs.base_sha = newerBase;
+  await lab.poll();
+  assert.equal(lab.observations()[0].state, "unconfirmed");
+  snapshot.diff_refs.base_sha = base;
+  await lab.poll();
+  assert.equal(lab.observations()[0].state, "confirmed");
+  assert.equal(lab.observations()[0].reference, "fast-forward-diff");
+});
+
+test(
+  "an inbox receipt writable by other users is ignored on POSIX",
+  { skip: !process.getuid },
+  async (context) => {
+    const lab = await fixture(context);
+    await lab.publish("unsafe", receipt());
+    await lab.changeMode("unsafe", 0o666);
+    await lab.poll();
+    assert.equal(lab.store.countEvents(first, gitLabIntentEvent), 0);
+    assert.equal(lab.requests.length, 0);
+  },
+);
