@@ -68,6 +68,10 @@ Managed GitLab tasks register a requirement generation before verification. They
 [bounded recovery schedule and local merge state](../docs/gitlab-autonomous-state.md).
 Linear status transitions cannot run configured status hooks for these tasks. The optional
 Linear mirror writes the intermediate `GitLab Merged` state in the configured isolation team.
+The same polling path can deliver failed verification evidence to an existing Workpad and
+requeue an isolated ticket. See the
+[native workflow experiment](../docs/native-workflow-integration.md) for the two opt-in statuses
+and the Symphony `before_run` launch reservation.
 
 ### Closed pull requests
 

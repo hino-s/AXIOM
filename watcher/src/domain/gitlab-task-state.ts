@@ -25,7 +25,7 @@ type GitLabTaskState = { requirement: GitLabRequirement } & (
   | { state: "merge-confirmed"; confirmationEventId: number; head: string }
 );
 
-export function deriveGitLabTaskState(events: TaskEvent[]): GitLabTaskState | undefined {
+function latestGitLabEvidence(events: TaskEvent[]) {
   const requirement = events
     .filter((event) => event.type === gitLabRequirementEvent)
     .map((event) => parseGitLabRequirement(JSON.parse(event.body ?? "null")))
@@ -44,6 +44,33 @@ export function deriveGitLabTaskState(events: TaskEvent[]): GitLabTaskState | un
         receipt.mrIid === requirement.mrIid,
     )
     .sort((a, b) => (b.attempt ?? 0) - (a.attempt ?? 0))[0];
+  return { requirement, verification };
+}
+
+export function pendingGitLabRetry(events: TaskEvent[]) {
+  const latest = latestGitLabEvidence(events);
+  const receipt = latest?.verification;
+  if (
+    receipt?.verification !== "failed" ||
+    !receipt.failure ||
+    receipt.attempt === undefined ||
+    receipt.generation === undefined ||
+    receipt.attempt >= gitLabImplementationBudget
+  )
+    return undefined;
+  return {
+    ...receipt,
+    failure: receipt.failure,
+    attempt: receipt.attempt,
+    generation: receipt.generation,
+    retryKey: JSON.stringify([receipt.generation, receipt.attempt + 1, receipt.verificationId]),
+  };
+}
+
+export function deriveGitLabTaskState(events: TaskEvent[]): GitLabTaskState | undefined {
+  const latest = latestGitLabEvidence(events);
+  if (!latest) return undefined;
+  const { requirement, verification } = latest;
   if (!verification) return { state: "awaiting-verification", requirement };
   if (verification.verification === "failed") {
     return {

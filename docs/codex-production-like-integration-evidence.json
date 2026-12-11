@@ -1,0 +1,191 @@
+{
+  "experiment": "06B",
+  "dateJst": "2026-12-11",
+  "environments": {
+    "windowsSandbox": {
+      "user": "CodexSandboxOffline",
+      "codexVersion": "0.98.0",
+      "loginStatus": "not-logged-in"
+    },
+    "windowsInteractive": {
+      "user": "hino-s",
+      "codexHomeOverridePresent": false,
+      "homeType": "Windows user default",
+      "nodistCliVersion": "0.98.0",
+      "extensionCliVersion": "0.176.0-alpha.10",
+      "loginStatus": "chatgpt",
+      "credentialFilePresent": true,
+      "appServerAccountPresent": true
+    },
+    "wsl": {
+      "distribution": "Ubuntu",
+      "user": "hino-s",
+      "home": "/home/hino-s",
+      "codexHomeOverridePresent": false,
+      "nativeAuthFileFound": false,
+      "pathResolvedWindowsNodistShim": true
+    },
+    "existingVm": {
+      "connected": false,
+      "operatorSuppliedDestination": false,
+      "orchestratorLaunchExecuted": false
+    },
+    "localModelFallbackUsed": false,
+    "productionConfigurationChanged": false
+  },
+  "inference": {
+    "previousWorkflowModel": "gpt-5.5",
+    "previousWorkflowModelResult": "modelNotFound",
+    "selectedModel": "gpt-6.2-sol",
+    "fixedReplyConfirmed": true,
+    "fixedReplyToolCallsObserved": false
+  },
+  "pstack": {
+    "plugin": "pstack@cursor-plugins",
+    "version": "0.15.51",
+    "upstreamCommit": "8b41f6814e682e6c9614ab8537724a0dc72bdc3a",
+    "detectedBefore": false,
+    "detectedAfter": true,
+    "explicitSkillInputInDevelopmentTurn": true,
+    "publicPlaybookReadCommandSucceeded": true,
+    "appliedPrincipleNamesObserved": true,
+    "privateCredentialDirectoryAllowedAsSkillSourceForTools": false,
+    "controlledComparison": false
+  },
+  "softwareTask": {
+    "project": "orchestrators",
+    "originHead": "cf1ea62",
+    "bug": "missing WORKFLOW.md error loses service label on Windows-style paths",
+    "source": "standard Codex workspace file edits, no response extraction",
+    "candidateBundleLocal": "data/codex-06b/real-candidate-pstack.bundle",
+    "base": "60cfc6e143f0fb10a3a37b5cbe2c86970cb0d6d7",
+    "commit": "85c40e61f7f0755be217dc31549db19274250163",
+    "agentEffort": "low",
+    "actualWindowsTrialCount": 2,
+    "firstTrial": {
+      "candidate": "31a921dddfb8a75400370d0f8ebb9424a55e300d",
+      "seconds": 31.4,
+      "totalTokens": 103016,
+      "pstackUsageConfirmed": false,
+      "targetedTestsPassed": true
+    },
+    "pstackTrial": {
+      "seconds": 42.5,
+      "humanApprovalsDuringExecution": 0,
+      "humanCandidateEdits": 0,
+      "commandToolCalls": 6,
+      "inputTokens": 178705,
+      "cachedInputTokens": 158208,
+      "outputTokens": 1377,
+      "totalTokens": 180082
+    },
+    "naturalBaselineFailure": true,
+    "injectedFault": false,
+    "autonomousRetryAfterCandidateFailureObserved": false
+  },
+  "verification": {
+    "windowsMxcWorkspaceWriteAllowed": true,
+    "syntheticCredentialReadDenied": true,
+    "actualAuthFileOpenDeniedWithoutReading": true,
+    "independentRuntimeUser": 65534,
+    "independentRuntimeNetwork": "none",
+    "credentialHomeMounted": false,
+    "baselineProtectedAcceptance": [true, false],
+    "candidate": {
+      "policy": "codex-workflow-v1",
+      "sha": "85c40e61f7f0755be217dc31549db19274250163",
+      "blobs": {
+        "watcher/src/symphonies/workflow.ts": "3bd61d954d5bd2e5525f760d10240944d4f287748487453937552ff94c64115c",
+        "watcher/src/symphonies/workflow.test.ts": "2821f119115ceb6659aedb6391bcde6d6c0f6f3365b876eefb919eed8d053522"
+      },
+      "protectedAcceptance": [true, true],
+      "candidateTestsPassed": true
+    }
+  },
+  "gitlab": {
+    "project": {
+      "projectId": 1,
+      "iid": 1,
+      "authorPushRejection": {
+        "exit": 1,
+        "protectedRejection": true,
+        "reason": [
+          "remote: GitLab: You are not allowed to push code to protected branches on this project.",
+          "error: failed to push some refs to 'http://127.0.0.1:8929/root/trust-boundary-lab-codex-06b.git'"
+        ]
+      },
+      "base": "60cfc6e143f0fb10a3a37b5cbe2c86970cb0d6d7",
+      "head": "85c40e61f7f0755be217dc31549db19274250163",
+      "version": "19.4.12"
+    },
+    "result": {
+      "evidence": {
+        "policy": "codex-workflow-v1",
+        "projectId": 1,
+        "iid": 1,
+        "source": "lab-codex-workflow",
+        "target": "main",
+        "head": "85c40e61f7f0755be217dc31549db19274250163",
+        "base": "60cfc6e143f0fb10a3a37b5cbe2c86970cb0d6d7",
+        "pipeline": null,
+        "verification": "passed"
+      },
+      "staleHeadProbe": "stale",
+      "landing": {
+        "policy": "codex-workflow-v1",
+        "projectId": 1,
+        "iid": 1,
+        "source": "lab-codex-workflow",
+        "target": "main",
+        "head": "85c40e61f7f0755be217dc31549db19274250163",
+        "base": "60cfc6e143f0fb10a3a37b5cbe2c86970cb0d6d7",
+        "pipeline": null,
+        "verification": "passed",
+        "publication": "confirmed",
+        "observedHead": "85c40e61f7f0755be217dc31549db19274250163",
+        "observedBase": "85c40e61f7f0755be217dc31549db19274250163",
+        "mrState": "merged"
+      }
+    },
+    "main": {
+      "sha": "85c40e61f7f0755be217dc31549db19274250163"
+    },
+    "staleProbeUsedAlteredHeadFromValidReceipt": true,
+    "separateAuthorVerifierWatcherRoles": true,
+    "replay": {
+      "exit": 1,
+      "existingReceiptsUnchanged": true
+    }
+  },
+  "watcher": {
+    "state": "merge-confirmed",
+    "requirement": {
+      "kind": "requirement",
+      "instance": "http://127.0.0.1:8929",
+      "projectId": 1,
+      "mrIid": 1,
+      "target": "main",
+      "policyVersion": "codex-workflow-v1",
+      "taskId": "lab:LAB-1",
+      "generation": 1
+    },
+    "confirmationEventId": 5,
+    "head": "85c40e61f7f0755be217dc31549db19274250163"
+  },
+  "regression": {
+    "linuxWatcherTestPasses": 340,
+    "prototypeTestPasses": 16,
+    "typecheckPassed": true,
+    "lintPassed": true,
+    "knipPassed": true,
+    "linuxCandidateWatcherTestPasses": 342,
+    "candidateTypecheckPassed": true,
+    "candidateLintPassed": true
+  },
+  "unverified": [
+    "orchestration from production VM",
+    "issue dispatch from isolated Linear",
+    "autonomous retry after candidate failure",
+    "controlled pstack effectiveness"
+  ]
+}

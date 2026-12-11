@@ -38,6 +38,9 @@ The watcher example configuration uses `In Review`, matching the default
 
 ## Per-instance configuration
 
+For the isolated GitLab workflow, see the
+[native retry and launch reservation setup](native-workflow-integration.md).
+
 At minimum, configure the Linear project slug, active and terminal states,
 workspace, repository, and agent limits:
 

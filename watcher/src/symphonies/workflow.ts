@@ -50,7 +50,8 @@ export async function readWorkflow(path: string): Promise<string> {
   try {
     return await readFile(path, "utf8");
   } catch {
-    throw new Error(`WORKFLOW.md could not be read for ${path.split("/").at(-3) ?? "service"}.`);
+    const service = path.split(/[/\\]/).at(-3) ?? "service";
+    throw new Error(`WORKFLOW.md could not be read for ${service}.`);
   }
 }
 

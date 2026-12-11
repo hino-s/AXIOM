@@ -1,5 +1,7 @@
 # Experiment 06 — Codex 実行環境
 
+後続の Experiment 06B では、通常の Windows ユーザーで既存の ChatGPT 認証を再利用できた。[Experiment 06B](codex-production-like-integration.md)
+
 本番の実行経路は、Orchestrator が起動する既存 Symphony から、サービスアカウントで認証済みの Codex App Server を起動する構成とする。Codex はチケットの Workspace を直接編集し、コマンド、テスト、デバッグ、複数ファイルの変更を通常のツールで行う。Experiment 05 の Qwen、llama.cpp、GGUF、モデル切り替え、応答からの候補回収は再現用の実験資産として残る。[Experiment 05](autonomous-development-loop.md)
 
 ## 認証と検証の境界

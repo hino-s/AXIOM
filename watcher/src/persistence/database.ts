@@ -10,15 +10,15 @@ import * as schema from "./schema.ts";
 
 export type WatcherDatabase = ReturnType<typeof createDatabase>["db"];
 
-export function createDatabase(path: string) {
-  mkdirSync(dirname(path), { recursive: true });
-  const client = new Database(path);
-  client.pragma("journal_mode = WAL");
+export function createDatabase(path: string, { readonly = false } = {}) {
+  if (!readonly) mkdirSync(dirname(path), { recursive: true });
+  const client = new Database(path, { readonly, fileMustExist: readonly });
+  if (!readonly) client.pragma("journal_mode = WAL");
   client.pragma("foreign_keys = ON");
 
   const db = drizzle({ client, schema });
   const migrationsFolder = resolve(dirname(fileURLToPath(import.meta.url)), "../../drizzle");
-  migrate(db, { migrationsFolder });
+  if (!readonly) migrate(db, { migrationsFolder });
 
   return {
     client,

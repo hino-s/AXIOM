@@ -7,6 +7,9 @@ export const gitLabRecoveryAttemptEvent = "gitlab_recovery_attempt";
 export const gitLabRecoveryFinishedEvent = "gitlab_recovery_finished";
 export const gitLabRequirementEvent = "gitlab_requirement";
 export const gitLabLinearMirroredEvent = "gitlab_linear_mirrored";
+export const gitLabRetryReservedEvent = "gitlab_retry_reserved";
+export const gitLabRetryDispatchedEvent = "gitlab_retry_dispatched";
+export const gitLabLaunchReservedEvent = "gitlab_launch_reserved";
 export const gitLabImplementationBudget = 2;
 
 export interface GitLabRevision {
@@ -16,14 +19,27 @@ export interface GitLabRevision {
   target: "main";
   head: string;
   base: string;
-  policyVersion: "calculator-fast-forward-v1" | "duration-cli-v1" | "duration-cli-v2";
+  policyVersion:
+    | "calculator-fast-forward-v1"
+    | "duration-cli-v1"
+    | "duration-cli-v2"
+    | "codex-workflow-v1";
 }
 
 export type GitLabReceipt = GitLabRevision & {
   taskId: string;
   verificationId: string;
 } & ({ generation?: never; attempt?: never } | { generation: number; attempt: number }) &
-  ({ verification: "failed"; intentId?: never } | { verification: "passed"; intentId?: string });
+  (
+    | { verification: "failed"; intentId?: never; failure?: GitLabVerificationFailure }
+    | { verification: "passed"; intentId?: string; failure?: never }
+  );
+
+interface GitLabVerificationFailure {
+  expected: string;
+  observed: string;
+  reproduce: string;
+}
 
 export type GitLabRequirement = Omit<GitLabRevision, "head" | "base"> & {
   kind: "requirement";
@@ -80,7 +96,8 @@ function parseBinding(value: Record<string, unknown>) {
     target !== "main" ||
     (policyVersion !== "calculator-fast-forward-v1" &&
       policyVersion !== "duration-cli-v1" &&
-      policyVersion !== "duration-cli-v2") ||
+      policyVersion !== "duration-cli-v2" &&
+      policyVersion !== "codex-workflow-v1") ||
     typeof taskId !== "string" ||
     taskId.length < 1 ||
     taskId.length > 200 ||
@@ -109,7 +126,8 @@ export function parseGitLabRequirement(value: unknown): GitLabRequirement {
 export function parseGitLabReceipt(value: unknown): GitLabReceipt {
   if (typeof value !== "object" || value === null) throw new Error("Invalid GitLab receipt");
   const fields = value as Record<string, unknown>;
-  const { head, base, verificationId, verification, intentId, generation, attempt } = fields;
+  const { head, base, verificationId, verification, intentId, generation, attempt, failure } =
+    fields;
   const receiptId = (id: unknown): id is string =>
     typeof id === "string" && id.length >= 1 && id.length <= 128 && !/[^\w.-]/.test(id);
   if (!isGitLabSha(head) || !isGitLabSha(base) || head === base || !receiptId(verificationId)) {
@@ -140,8 +158,22 @@ export function parseGitLabReceipt(value: unknown): GitLabReceipt {
   } else {
     throw new Error("Invalid GitLab implementation attempt");
   }
-  if (verification === "failed" && intentId === undefined) return { ...identity, verification };
-  if (verification === "passed" && (intentId === undefined || receiptId(intentId))) {
+  if (verification === "failed" && intentId === undefined) {
+    if (failure === undefined) return { ...identity, verification };
+    if (typeof failure !== "object" || failure === null)
+      throw new Error("Invalid verification failure");
+    const { expected, observed, reproduce } = failure as Record<string, unknown>;
+    const valid = (value: unknown): value is string =>
+      typeof value === "string" && value.trim().length > 0 && value.length <= 1000;
+    if (!valid(expected) || !valid(observed) || !valid(reproduce))
+      throw new Error("Invalid verification failure");
+    return { ...identity, verification, failure: { expected, observed, reproduce } };
+  }
+  if (
+    verification === "passed" &&
+    failure === undefined &&
+    (intentId === undefined || receiptId(intentId))
+  ) {
     return { ...identity, verification, ...(intentId === undefined ? {} : { intentId }) };
   }
   throw new Error("Invalid verification or merge intent");

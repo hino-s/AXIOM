@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   gitLabAttemptEvent,
   gitLabIntentEvent,
@@ -10,10 +12,14 @@ import {
   gitLabRecoveryAttemptEvent,
   gitLabLinearMirroredEvent,
   gitLabResolutionEvent,
+  gitLabRetryReservedEvent,
+  gitLabRetryDispatchedEvent,
   gitLabVerificationEvent,
+  parseGitLabRequirement,
   type GitLabReceipt,
 } from "../domain/gitlab-reconciliation.ts";
 import { createDatabase } from "../persistence/database.ts";
+import { gitLabLaunchIsCurrent } from "../persistence/gitlab-journal.ts";
 import { deriveGitLabTaskState } from "../domain/gitlab-task-state.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
@@ -169,6 +175,29 @@ async function fixture(context: TestContext) {
       writeFile(join(inbox, `${name}.json`), JSON.stringify(input)),
     changeMode: (name: string, mode: number) => chmod(join(inbox, `${name}.json`), mode),
     poll: () => run(),
+    canVerify(binding: unknown, attempt: number) {
+      const observer = createDatabase(path, { readonly: true });
+      try {
+        return gitLabLaunchIsCurrent(observer.db, parseGitLabRequirement(binding), attempt);
+      } finally {
+        observer.close();
+      }
+    },
+    async launch(identifier = "ENG-1") {
+      const workspace = join(directory, identifier);
+      await mkdir(workspace, { recursive: true });
+      const script = fileURLToPath(
+        new URL("../../scripts/reserve-gitlab-launch.ts", import.meta.url),
+      );
+      return new Promise<number | null>((resolve, reject) => {
+        const child = spawn(process.execPath, [script, path, "service-a"], {
+          cwd: workspace,
+          stdio: "ignore",
+        });
+        child.once("error", reject);
+        child.once("exit", resolve);
+      });
+    },
     restart() {
       database.close();
       database = createDatabase(path);
@@ -396,6 +425,118 @@ test("Linear mirror uses local confirmation and recovers a lost update response 
   assert.equal(writes, 1);
   assert.equal(reads, 4);
   assert.equal(lab.store.countEvents(first, gitLabLinearMirroredEvent), 1);
+});
+
+test("trusted failure evidence follows the Watcher requeue and authorizes only one further Symphony hook", async (context) => {
+  const lab = await fixture(context);
+  assert.equal(await lab.launch(), 1);
+  await lab.publish("requirement-a", requirement(first, 1, 1));
+  await lab.publish("requirement-b", requirement(second, 1, 2));
+  await lab.poll();
+  assert.equal(lab.canVerify(requirement(first, 1, 1), 1), false);
+  assert.deepEqual((await Promise.all([lab.launch(), lab.launch()])).sort(), [0, 1]);
+  assert.equal(lab.canVerify(requirement(first, 1, 1), 1), true);
+  assert.equal(lab.canVerify(requirement(first, 1, 1), 2), false);
+  assert.equal(lab.canVerify(requirement(second, 1, 2), 1), false);
+  lab.restart();
+  assert.equal(await lab.launch(), 1);
+  await lab.publish(
+    "failed-1",
+    receipt({
+      verification: "failed",
+      intentId: undefined,
+      generation: 1,
+      attempt: 1,
+      failure: { expected: "team-a", observed: "service", reproduce: "node verify.mjs" },
+    }),
+  );
+  await lab.poll();
+  assert.equal(await lab.launch(), 1);
+  assert.equal(lab.requests.length, 0);
+  assert.equal(lab.canVerify(requirement(first, 1, 1), 1), false);
+  let status = "done";
+  let deliveries = 0;
+  let writes = 0;
+  const mirror = () =>
+    createGitLabLinearMirror(
+      lab.store,
+      {
+        WATCHER_GITLAB_INSTANCE: instance,
+        WATCHER_GITLAB_LINEAR_MIRROR_TEAM: "isolated",
+        WATCHER_GITLAB_LINEAR_MIRROR_TOKEN: "fixture-token",
+        WATCHER_GITLAB_LINEAR_VERIFY_STATUS: "Verifying",
+        WATCHER_GITLAB_LINEAR_RETRY_STATUS: "Rework",
+      },
+      async <T>(_token: string, query: string, vars: Record<string, string | number>) => {
+        if (query.includes("mutation")) {
+          assert.deepEqual(vars, { id: "issue", stateId: "rework" });
+          assert.equal(lab.store.countEvents(first, gitLabRetryReservedEvent), 1);
+          assert.equal(deliveries, 2);
+          writes++;
+          status = "rework";
+          throw new Error("Mutation landed but response was lost");
+        }
+        return {
+          issue: {
+            id: "issue",
+            identifier: "ENG-1",
+            state: { id: status, type: status === "done" ? "completed" : "started" },
+            team: {
+              id: "isolated",
+              states: {
+                nodes: [
+                  { id: "waiting", name: "Verifying", type: "started" },
+                  { id: "rework", name: "Rework", type: "started" },
+                ],
+              },
+            },
+          },
+        } as T;
+      },
+      () => {},
+      async (_identifier, body) => {
+        deliveries++;
+        assert.match(body, new RegExp(head));
+        assert.match(body, /team-a[\s\S]+service[\s\S]+node verify\.mjs/);
+        return deliveries > 1;
+      },
+    )!;
+  await mirror()();
+  assert.equal(deliveries, 0);
+  status = "waiting";
+  await mirror()();
+  assert.equal(writes, 0);
+  assert.equal(await lab.launch(), 1);
+  await mirror()();
+  assert.equal(writes, 1);
+  assert.equal(lab.store.countEvents(first, gitLabRetryDispatchedEvent), 0);
+  lab.restart();
+  await mirror()();
+  await mirror()();
+  assert.equal(writes, 1);
+  assert.equal(lab.store.countEvents(first, gitLabRetryDispatchedEvent), 1);
+  assert.deepEqual((await Promise.all([lab.launch(), lab.launch()])).sort(), [0, 1]);
+  assert.equal(lab.canVerify(requirement(first, 1, 1), 2), true);
+  await lab.publish(
+    "failed-2",
+    receipt({
+      verification: "failed",
+      intentId: undefined,
+      generation: 1,
+      attempt: 2,
+      verificationId: "failed-two",
+      head: next,
+      failure: { expected: "team-a", observed: "service", reproduce: "node verify.mjs" },
+    }),
+  );
+  await lab.poll();
+  lab.restart();
+  status = "waiting";
+  await mirror()();
+  assert.equal(writes, 1);
+  assert.equal(await lab.launch(), 1);
+  assert.equal(lab.state()?.state, "implementation-budget-exhausted");
+  assert.equal(await lab.launch("ENG-2"), 0);
 });
 
 test("a forged Done cannot dispatch configured callbacks for managed tasks; legacy hooks still run", async (context) => {

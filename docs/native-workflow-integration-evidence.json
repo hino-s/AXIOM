@@ -1,0 +1,70 @@
+{
+  "experiment": "07",
+  "dateJst": "2026-12-11",
+  "status": "partial",
+  "productionChanged": false,
+  "localModelFallbackUsed": false,
+  "windowsAppServerSmoke": {
+    "authenticated": true,
+    "defaultConfiguredModel": "gpt-5.3-codex",
+    "defaultConfiguredModelResult": "modelNotFound",
+    "runtimeListedModelUsed": "gpt-6.2-sol",
+    "fixedReplyCompleted": true,
+    "pstackDiscovered": true,
+    "pstackExecuted": false,
+    "launchedBySymphony": false
+  },
+  "watcherRetryAndLaunch": {
+    "linearTransport": "test-double",
+    "persistentStore": "real temporary SQLite",
+    "launchEntryPoint": "watcher/scripts/reserve-gitlab-launch.ts",
+    "launchProcesses": "real Node child processes",
+    "firstAttemptConcurrentLaunchExitCodes": [0, 1],
+    "retryConcurrentLaunchExitCodes": [0, 1],
+    "unreservedLaunchRejected": true,
+    "forgedDoneDidNotTriggerRetry": true,
+    "missingWorkpadAcknowledgmentBlockedRetry": true,
+    "lossOfLinearUpdateResponse": "fault injection",
+    "linearStateMutationCallsAcrossRestart": 1,
+    "budgetSurvivedRestart": true,
+    "exhaustedTaskLaunchRejected": true,
+    "otherTaskLaunchSucceeded": true,
+    "unreservedOrFailedLaunchRejectedByReadOnlyGateCheck": true,
+    "realMergeExecutedThisExperiment": false
+  },
+  "independentVerification": {
+    "runtime": "Linux Docker, no network and no credential mounts",
+    "candidateSource": "Experiment 06B local Git bundle",
+    "naturalBaselineFailure": true,
+    "baselineSha": "60cfc6e143f0fb10a3a37b5cbe2c86970cb0d6d7",
+    "baselineAcceptance": [true, false],
+    "baselineObservedWindowsDiagnostic": "WORKFLOW.md could not be read for service.",
+    "candidateSha": "85c40e61f7f0755be217dc31549db19274250163",
+    "candidateAcceptance": [true, true],
+    "candidateAuthoredDuringExperiment07": false
+  },
+  "regression": {
+    "environment": "Linux Node 24.22.1 with pnpm 11.25.0",
+    "frozenInstall": true,
+    "focusedTestsPassed": 20,
+    "watcherTestsPassed": 342,
+    "prototypeTestsPassed": 16,
+    "typecheckPassed": true,
+    "lintPassed": true,
+    "knipPassed": true,
+    "existingSymphonyExUnitTestsPassed": 2,
+    "existingSymphonyExUnitScope": [
+      "Memory tracker retry revalidation",
+      "workspace hooks through SSH test double"
+    ],
+    "windowsFocusedPassed": 19,
+    "windowsFocusedSkippedPosixOnly": 1
+  },
+  "unverified": [
+    "native end-to-end launch from Orchestrator and Symphony on an authenticated worker",
+    "isolated live Linear ticket dispatch and synchronization",
+    "real protected GitLab merge from the new launch-gated route",
+    "agent repair after a failed candidate in the new route",
+    "controlled pstack effectiveness and parallel authenticated agent runs"
+  ]
+}

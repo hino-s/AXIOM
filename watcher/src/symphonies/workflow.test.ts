@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
 import {
   parseWorkflowFrontmatter,
+  readWorkflow,
   trackerStatesFromWorkflow,
   workflowPathFor,
 } from "./workflow.ts";
@@ -84,12 +86,23 @@ tracker:
   it("resolves a service workflow without allowing traversal", () => {
     assert.equal(
       workflowPathFor("/app/symphonies", "service-a"),
-      "/app/symphonies/service-a/elixir/WORKFLOW.md",
+      resolve("/app/symphonies", "service-a", "elixir", "WORKFLOW.md"),
     );
     assert.equal(
       workflowPathFor("/app/symphonies", "..service"),
-      "/app/symphonies/..service/elixir/WORKFLOW.md",
+      resolve("/app/symphonies", "..service", "elixir", "WORKFLOW.md"),
     );
     assert.throws(() => workflowPathFor("/app/symphonies", "../outside"), /cannot resolve outside/);
+  });
+
+  it("reports the same service name for unavailable POSIX and Windows workflow paths", async () => {
+    for (const path of [
+      "/fixture/symphonies/team-a/elixir/WORKFLOW.md",
+      "C:\\fixture\\symphonies\\team-a\\elixir\\WORKFLOW.md",
+    ]) {
+      await assert.rejects(readWorkflow(path), {
+        message: "WORKFLOW.md could not be read for team-a.",
+      });
+    }
   });
 });

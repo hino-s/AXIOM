@@ -2,15 +2,18 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   gitLabIntentEvent,
   gitLabLinearMirroredEvent,
+  gitLabLaunchReservedEvent,
   gitLabObservationEvent,
   gitLabRecoveryAttemptEvent,
   gitLabRecoveryFinishedEvent,
   gitLabRequirementEvent,
+  gitLabRetryReservedEvent,
   gitLabVerificationEvent,
   parseGitLabRequirement,
   type GitLabReceipt,
   type GitLabRequirement,
 } from "../domain/gitlab-reconciliation.ts";
+import { deriveGitLabTaskState, pendingGitLabRetry } from "../domain/gitlab-task-state.ts";
 import type { TaskEvent } from "../domain/task.ts";
 import type { WatcherDatabase } from "./database.ts";
 import { services, taskEvents, tasks } from "./schema.ts";
@@ -156,7 +159,94 @@ export function recordGitLabRequirement(db: WatcherDatabase, requirement: GitLab
   );
 }
 
-export function getGitLabTaskEvents(db: WatcherDatabase, taskId?: string): TaskEvent[] {
+export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number | undefined {
+  return db.transaction(
+    (tx) => {
+      const events = getGitLabTaskEvents(tx, taskId);
+      const state = deriveGitLabTaskState(events);
+      if (state?.state !== "awaiting-verification") return undefined;
+      const { generation } = state.requirement;
+      const used = (attempt: number) =>
+        events.some(
+          (event) =>
+            event.type === gitLabLaunchReservedEvent &&
+            event.body === JSON.stringify([generation, attempt]),
+        );
+      const retry = pendingGitLabRetry(events);
+      let attempt = 1;
+      if (retry) {
+        if (
+          !used(retry.attempt) ||
+          !events.some(
+            (event) => event.type === gitLabRetryReservedEvent && event.body === retry.retryKey,
+          )
+        )
+          return undefined;
+        attempt = retry.attempt + 1;
+      } else if (
+        events.some(
+          (event) =>
+            event.type === gitLabVerificationEvent &&
+            jsonReceiptGeneration(event.body) === generation,
+        )
+      )
+        return undefined;
+      if (used(attempt)) return undefined;
+      insertTaskEvent(tx, {
+        taskId,
+        type: gitLabLaunchReservedEvent,
+        actor: "symphony",
+        body: JSON.stringify([generation, attempt]),
+      });
+      return attempt;
+    },
+    { behavior: "immediate" },
+  );
+}
+
+function jsonReceiptGeneration(body: string | undefined): number | undefined {
+  return (JSON.parse(body ?? "null") as GitLabReceipt | null)?.generation;
+}
+
+export function gitLabLaunchIsCurrent(
+  db: WatcherDatabase,
+  requirement: GitLabRequirement,
+  attempt: number,
+): boolean {
+  const events = getGitLabTaskEvents(db, requirement.taskId);
+  const state = deriveGitLabTaskState(events);
+  if (!state || state.state === "merge-confirmed") return false;
+  const active = state.requirement;
+  if (
+    active.generation !== requirement.generation ||
+    active.instance !== requirement.instance ||
+    active.projectId !== requirement.projectId ||
+    active.mrIid !== requirement.mrIid ||
+    active.policyVersion !== requirement.policyVersion ||
+    active.target !== requirement.target
+  )
+    return false;
+  const latestLaunch = events.findLast(
+    (event) =>
+      event.type === gitLabLaunchReservedEvent &&
+      (JSON.parse(event.body ?? "null") as [number, number] | null)?.[0] === active.generation,
+  );
+  if (latestLaunch?.body !== JSON.stringify([active.generation, attempt])) return false;
+  return !events.some((event) => {
+    if (event.type !== gitLabVerificationEvent) return false;
+    const receipt = JSON.parse(event.body ?? "null") as GitLabReceipt;
+    return (
+      receipt.generation === active.generation &&
+      receipt.attempt === attempt &&
+      receipt.verification === "failed"
+    );
+  });
+}
+
+export function getGitLabTaskEvents(
+  db: Pick<WatcherDatabase, "select">,
+  taskId?: string,
+): TaskEvent[] {
   return db
     .select({
       id: taskEvents.id,
@@ -180,6 +270,8 @@ export function getGitLabTaskEvents(db: WatcherDatabase, taskId?: string): TaskE
           gitLabRecoveryAttemptEvent,
           gitLabRecoveryFinishedEvent,
           gitLabLinearMirroredEvent,
+          gitLabRetryReservedEvent,
+          gitLabLaunchReservedEvent,
         ]),
       ),
     )

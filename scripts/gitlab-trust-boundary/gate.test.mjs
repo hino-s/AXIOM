@@ -132,6 +132,67 @@ test("a passed result is pinned to the head and completion requires observed mer
   assert.equal(current(), head);
 });
 
+test("a multi-file policy checks the exact blobs and rejects a changed preserved file", async () => {
+  const names = ["src/workflow.ts", "src/workflow.test.ts"];
+  const contents = [Buffer.from("implementation"), Buffer.from("test")];
+  let changedPreservedFile = false;
+  const gate = createGate(
+    projectId,
+    async (path) => {
+      if (path === "/merge_requests/1")
+        return {
+          iid: 1,
+          sha: head,
+          state: "opened",
+          source_project_id: projectId,
+          target_project_id: projectId,
+          target_branch: "main",
+          source_branch: "lab-workflow",
+        };
+      if (path === "/repository/branches/main") return { protected: true, commit: { id: base } };
+      if (path === `/repository/commits/${head}`) return { id: head, parent_ids: [base] };
+      const url = new URL(path, "https://simulation.invalid");
+      const current = url.searchParams.get("ref") === head;
+      const blob = (path, id) => ({ path, id: id.repeat(40), mode: "100644", type: "blob" });
+      if (url.pathname === "/repository/tree") {
+        assert.equal(url.searchParams.get("recursive"), "true");
+        return [
+          { path: "src", mode: "040000", type: "tree", id: "0".repeat(40) },
+          blob(names[0], current ? "1" : "2"),
+          blob(names[1], current ? "3" : "4"),
+          blob("package.json", current && changedPreservedFile ? "5" : "6"),
+        ];
+      }
+      const index = names.indexOf(decodeURIComponent(url.pathname.split("/").at(-1)));
+      const bytes = contents[index];
+      return {
+        commit_id: head,
+        blob_id: (index ? "3" : "1").repeat(40),
+        encoding: "base64",
+        size: bytes.length,
+        content: bytes.toString("base64"),
+      };
+    },
+    {
+      paths: names,
+      preservedPaths: ["package.json"],
+      maxBytes: 64,
+      policy: "codex-workflow-v1",
+      check(files, revision) {
+        assert.deepEqual(revision, { head, base });
+        assert.deepEqual(
+          names.map((name) => files[name]),
+          contents,
+        );
+        return "passed";
+      },
+    },
+  );
+  assert.equal((await gate.verify(1)).verification, "passed");
+  changedPreservedFile = true;
+  assert.equal((await gate.verify(1)).verification, "out-of-scope");
+});
+
 test("an incorrect result cannot reach the merge API", async () => {
   const { gate, mergeCalls, current } = model({ calculator: { ...correctTable, "1+1": 7 } });
   const evidence = await gate.verify(1);

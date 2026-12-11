@@ -70,6 +70,14 @@ export function createGate(
   },
 ) {
   const mrPath = (iid) => `/merge_requests/${iid}`;
+  const paths = candidate.paths ?? [candidate.path];
+  const preserved = candidate.preservedPaths ?? [rules];
+  const filePaths = [...paths, ...preserved];
+  const directories = new Set();
+  for (const path of filePaths) {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) directories.add(parts.slice(0, i).join("/"));
+  }
 
   async function readRefs(iid) {
     const [mr, branch] = await Promise.all([
@@ -106,7 +114,8 @@ export function createGate(
       return result("unexpected-parent");
     }
 
-    const treePath = (sha) => `/repository/tree?ref=${sha}&per_page=100`;
+    const treePath = (sha) =>
+      `/repository/tree?ref=${sha}&per_page=100${directories.size ? "&recursive=true" : ""}`;
     const [previousTree, candidateTree] = await Promise.all([
       request(treePath(base)),
       request(treePath(head)),
@@ -119,39 +128,44 @@ export function createGate(
           entry.type === "blob" &&
           isSha(entry.id),
       )?.id;
-    const previousRules = blob(previousTree, rules);
-    const previousApplication = blob(previousTree, candidate.path);
-    const candidateApplication = blob(candidateTree, candidate.path);
+    const expectedTree = (tree) =>
+      tree.length === filePaths.length + directories.size &&
+      filePaths.every((path) => blob(tree, path)) &&
+      [...directories].every((path) =>
+        tree.some(
+          (entry) => entry.path === path && entry.mode === "040000" && entry.type === "tree",
+        ),
+      );
     if (
-      previousTree.length !== 2 ||
-      candidateTree.length !== 2 ||
-      !previousRules ||
-      previousRules !== blob(candidateTree, rules) ||
-      !previousApplication ||
-      !candidateApplication ||
-      previousApplication === candidateApplication
+      !expectedTree(previousTree) ||
+      !expectedTree(candidateTree) ||
+      preserved.some((path) => blob(previousTree, path) !== blob(candidateTree, path)) ||
+      paths.every((path) => blob(previousTree, path) === blob(candidateTree, path))
     ) {
       return result("out-of-scope");
     }
 
-    const file = await request(
-      `/repository/files/${encodeURIComponent(candidate.path)}?ref=${head}`,
-    );
-    if (
-      file.commit_id !== head ||
-      file.blob_id !== candidateApplication ||
-      file.encoding !== "base64" ||
-      !Number.isInteger(file.size) ||
-      file.size > candidate.maxBytes ||
-      file.size < 0 ||
-      typeof file.content !== "string" ||
-      file.content.length > Math.ceil(candidate.maxBytes / 3) * 4
-    ) {
-      return result("invalid-file");
+    const files = {};
+    for (const path of paths) {
+      const file = await request(`/repository/files/${encodeURIComponent(path)}?ref=${head}`);
+      if (
+        file.commit_id !== head ||
+        file.blob_id !== blob(candidateTree, path) ||
+        file.encoding !== "base64" ||
+        !Number.isInteger(file.size) ||
+        file.size > candidate.maxBytes ||
+        file.size < 0 ||
+        typeof file.content !== "string" ||
+        file.content.length > Math.ceil(candidate.maxBytes / 3) * 4
+      )
+        return result("invalid-file");
+      const bytes = Buffer.from(file.content, "base64");
+      if (bytes.length !== file.size) return result("invalid-file");
+      files[path] = bytes;
     }
-    const bytes = Buffer.from(file.content, "base64");
-    if (bytes.length !== file.size) return result("invalid-file");
-    return result(await candidate.check(bytes, { head, base }));
+    return result(
+      await candidate.check(candidate.paths ? files : files[candidate.path], { head, base }),
+    );
   }
 
   async function merge(evidence, beforeSubmit = () => {}) {

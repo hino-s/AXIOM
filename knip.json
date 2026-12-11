@@ -5,7 +5,12 @@
       "project": ["src/**/*.ts"]
     },
     "watcher": {
-      "entry": ["src/entrypoints/*.ts", "scripts/reconcile-gitlab.ts", "src/**/*.test.ts"],
+      "entry": [
+        "src/entrypoints/*.ts",
+        "scripts/reconcile-gitlab.ts",
+        "scripts/reserve-gitlab-launch.ts",
+        "src/**/*.test.ts"
+      ],
       "project": ["*.ts", "src/**/*.ts"]
     }
   }
