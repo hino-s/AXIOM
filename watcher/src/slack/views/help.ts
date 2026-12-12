@@ -31,4 +31,4 @@ export const EVENT_LABELS: Record<EventType, string> = {
   recovered: "Recovered",
 };
 
-import type { EventType } from "orchestrator-config";
+import type { EventType } from "axiom-config";

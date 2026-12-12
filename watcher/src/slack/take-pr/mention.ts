@@ -33,7 +33,7 @@ export async function handleTakePrMention(
       client,
       event.channel,
       threadTs,
-      "Usage: `@Orchestrators take-pr <GitHub PR URL>`",
+      "Usage: `@AXIOM take-pr <GitHub PR URL>`",
     );
     return;
   }

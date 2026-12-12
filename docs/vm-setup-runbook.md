@@ -1,4 +1,4 @@
-# Orchestrators 開発環境 構築手順書（配布版）
+# AXIOM 開発環境 構築手順書（配布版）
 
 研究室の GitLab 環境で、AI エージェント（Symphony + Codex）に実装を任せる環境を作る。
 **人が触るのは Slack と GitLab の2つだけ**にするのがこの構成の狙い。
@@ -26,15 +26,15 @@ VM 内の Claude Code にこのファイルを読ませて実行させる想定�
 
 ### 1-1. GitLab を使う。GitHub には移行しない
 
-Orchestrators の GitHub 依存機能は**すべて opt-in**で、設定を書かなければ動かない。
+AXIOM の GitHub 依存機能は**すべて opt-in**で、設定を書かなければ動かない。
 使えなくなる機能と代替はこう整理してある。
 
-| 使えない機能 | 代替 |
-|---|---|
+| 使えない機能                       | 代替                                                           |
+| ---------------------------------- | -------------------------------------------------------------- |
 | レビューコメント検知による自動再開 | AI レビューを CI ジョブ化し、落として `In Progress` のまま回す |
-| 閉じた PR の Linear 同期 | 人が Slack のセレクタで操作 |
-| PR リアクション同期 | 使わない |
-| `@bot take-pr` | 使わない |
+| 閉じた PR の Linear 同期           | 人が Slack のセレクタで操作                                    |
+| PR リアクション同期                | 使わない                                                       |
+| `@bot take-pr`                     | 使わない                                                       |
 
 **動くもの**: Symphony 本体、Slack タスクカード、git diff サマリ、30秒ごとの Linear 照合、
 Slack からのステータス変更、スレッド返信 → Linear workpad 転記、In Review リマインダー、
@@ -43,12 +43,14 @@ Slack からのステータス変更、スレッド返信 → Linear workpad 転
 > **配布版での差分**: 本家の `watcher` は `reviewComment` や `pullRequestMonitors` を
 > 設定していなくても起動時に無条件で `gh`（GitHub CLI）の存在を要求する。
 > `gh` はインストールしない方針（1-2 参照）と矛盾するため、配布用フォーク
-> （`git@192.168.0.24:hino-s/orchestrators.git`）では
+> （`git@192.168.0.24:hino-s/axiom.git`）では
 > `watcher/src/watcher/start-watcher.ts` を修正し、GitHub 連携機能を実際に使う設定の
 > ときだけ `gh` を要求するようにしてある。取得先は下記 10-1 の GitLab URL を使うこと
 > （GitHub 本家 `hiroppy/orchestrators` の clone ではこの修正が入っていない）。
 
-### 1-2. 最小構成（「C 方針」）
+### 1-2. 既存の手動マージ運用（「C 方針」）
+
+この節は従来の VM 運用手順。隔離環境での自動マージの進捗は [Experiment 07](native-workflow-integration.md) を参照。並行稼働には [移行ノート](migration.md) の分離設定を適用する。
 
 エージェントの担当は **MR を作って `In Review` に移すところまで**。以降は人。
 
@@ -60,14 +62,14 @@ Slack からのステータス変更、スレッド返信 → Linear workpad 転
 
 ### 1-3. ドキュメントの優先順位
 
-Orchestrators の **`README.md` は古い。** 実物と食い違ったら以下を信じる。
+`README.md` は全体像を示す。項目ごとの詳細は以下を参照する。
 
-| 見るもの | 内容 |
-|---|---|
-| `SETUP.md` | 正規のセットアップ手順 |
-| `docs/workflows.md` | WORKFLOW.md の必須項目、プロファイルの違い |
+| 見るもの               | 内容                                          |
+| ---------------------- | --------------------------------------------- |
+| `SETUP.md`             | 正規のセットアップ手順                        |
+| `docs/workflows.md`    | WORKFLOW.md の必須項目、プロファイルの違い    |
 | `docs/architecture.md` | ポーリング間隔、追跡モデル、GitHub 依存の範囲 |
-| `watcher/README.md` | Slack の使い方、`config.ts` の任意設定 |
+| `watcher/README.md`    | Slack の使い方、`config.ts` の任意設定        |
 
 設定ファイルは**リポジトリルートの `config.ts`**（`watcher/` の中ではない）。
 
@@ -75,12 +77,12 @@ Orchestrators の **`README.md` は古い。** 実物と食い違ったら以下
 
 ## 2. 必要なスペックと前提
 
-| 項目 | 推奨 |
-|---|---|
-| OS | AlmaLinux 9 / Rocky 9 / Ubuntu 24.04 |
-| vCPU | 4（ビルドが重いなら 8） |
-| メモリ | 14〜16GB |
-| ディスク | 100GB 以上（200GB 推奨）。**後から拡張できる形で切る** |
+| 項目         | 推奨                                                              |
+| ------------ | ----------------------------------------------------------------- |
+| OS           | AlmaLinux 9 / Rocky 9 / Ubuntu 24.04                              |
+| vCPU         | 4（ビルドが重いなら 8）                                           |
+| メモリ       | 14〜16GB                                                          |
+| ディスク     | 100GB 以上（200GB 推奨）。**後から拡張できる形で切る**            |
 | ネットワーク | 学内 GitLab に到達できること。外向きは Linear / Slack / Codex API |
 
 CPU を食うのは Symphony や Codex 本体ではなく、**エージェントが呼ぶビルドやテスト**。
@@ -94,12 +96,12 @@ Proxmox の場合: **CPU type は `host`**、**ballooning は無効**、ディ�
 
 先に揃えておくと手戻りがない。
 
-| # | やること | 備考 |
-|---|---|---|
-| 1 | GitLab に対象リポジトリを作る | README だけの空でよい |
-| 2 | Linear のワークスペースとチームを用意 | 既存でよい |
-| 3 | Slack に通知用チャンネルを作る | 専用チャンネル推奨（例 `#dev-agents`） |
-| 4 | Codex を使えるアカウント | VM 上で `codex login` する |
+| #   | やること                              | 備考                                   |
+| --- | ------------------------------------- | -------------------------------------- |
+| 1   | GitLab に対象リポジトリを作る         | README だけの空でよい                  |
+| 2   | Linear のワークスペースとチームを用意 | 既存でよい                             |
+| 3   | Slack に通知用チャンネルを作る        | 専用チャンネル推奨（例 `#dev-agents`） |
+| 4   | Codex を使えるアカウント              | VM 上で `codex login` する             |
 
 **リポジトリを作るのは常に人の手。** この手順書では自動化しない。
 
@@ -194,7 +196,7 @@ mise use -g elixir@1.19
 Erlang はソースからビルドされるため **初回 10〜20 分**かかる。
 この待ち時間に Phase 3（Linear）と Phase 4（Slack）を人が並行して進められる。
 
-pnpm は Orchestrators の `packageManager` で固定されているので、
+pnpm は AXIOM の `packageManager` で固定されているので、
 `npm run setup`（= `corepack enable`）で自動的に正しい版が入る。
 `npm install -g pnpm` は不要。
 
@@ -257,11 +259,11 @@ cat ~/.ssh/deploy_<repo>.pub
 
 **登録先の優先順位（上が望ましい）**
 
-| 方式 | 場所 | スコープ |
-|---|---|---|
-| **Deploy key** | 対象プロジェクト → Settings → Repository → Deploy keys | そのリポジトリのみ |
-| ボットアカウント | 専用ユーザーを作り、必要なプロジェクトにだけ招待 → そのユーザーの SSH Keys | 招待先のみ |
-| 個人アカウント | 右上アバター → Preferences → SSH Keys | **自分の全リポジトリ**（非推奨） |
+| 方式             | 場所                                                                       | スコープ                         |
+| ---------------- | -------------------------------------------------------------------------- | -------------------------------- |
+| **Deploy key**   | 対象プロジェクト → Settings → Repository → Deploy keys                     | そのリポジトリのみ               |
+| ボットアカウント | 専用ユーザーを作り、必要なプロジェクトにだけ招待 → そのユーザーの SSH Keys | 招待先のみ                       |
+| 個人アカウント   | 右上アバター → Preferences → SSH Keys                                      | **自分の全リポジトリ**（非推奨） |
 
 Deploy key を使う場合は **「Grant write permissions」に必ずチェック**。
 Deploy keys は**プロジェクトの設定**にある。個人設定の「SSH Keys」とは別物で、
@@ -308,15 +310,15 @@ ssh -vT git@git-<repo> 2>&1 | grep -i "offering\|identity file"
 
 `Settings → Teams → (チーム) → Workflow`
 
-| ステータス | 種別 | Symphony での扱い |
-|---|---|---|
-| Backlog | Backlog | 拾わない。着手させたくない issue はここ |
-| **Todo** | Unstarted | active。着手する |
-| **In Progress** | Started | active。継続 |
-| **In Review** | Started | **active にも terminal にも入れない**。停止するがワークスペースは残る |
-| **Rework** | Started | active。前の続きから再開 |
-| Done | Completed | terminal。停止 + ワークスペース削除 |
-| Canceled | Canceled | terminal |
+| ステータス      | 種別      | Symphony での扱い                                                     |
+| --------------- | --------- | --------------------------------------------------------------------- |
+| Backlog         | Backlog   | 拾わない。着手させたくない issue はここ                               |
+| **Todo**        | Unstarted | active。着手する                                                      |
+| **In Progress** | Started   | active。継続                                                          |
+| **In Review**   | Started   | **active にも terminal にも入れない**。停止するがワークスペースは残る |
+| **Rework**      | Started   | active。前の続きから再開                                              |
+| Done            | Completed | terminal。停止 + ワークスペース削除                                   |
+| Canceled        | Canceled  | terminal                                                              |
 
 - **`In Review` と `Rework` を新規追加する**
 - **`Merging` は作らない**（マージは人がやるため）
@@ -330,12 +332,12 @@ Symphony インスタンス1つ = Linear プロジェクト1つ = リポジト�
 
 ### 8-3. 控える値
 
-| 項目 | 取得場所 |
-|---|---|
-| API key | Settings → Security & access → Personal API keys |
-| workspace slug | URL の `linear.app/<ここ>/...` |
-| project slug | プロジェクトの URL から |
-| Team ID | 下のコマンドで取得 |
+| 項目           | 取得場所                                         |
+| -------------- | ------------------------------------------------ |
+| API key        | Settings → Security & access → Personal API keys |
+| workspace slug | URL の `linear.app/<ここ>/...`                   |
+| project slug   | プロジェクトの URL から                          |
+| Team ID        | 下のコマンドで取得                               |
 
 ```bash
 curl -s https://api.linear.app/graphql \
@@ -347,7 +349,7 @@ curl -s https://api.linear.app/graphql \
 
 ## 9. Phase 5 — `[HUMAN]` Slack アプリ
 
-Phase 6 で Orchestrators を clone した後、`watcher/slack-manifest.json` を使う。
+Phase 6 で AXIOM を clone した後、`watcher/slack-manifest.json` を使う。
 
 1. マニフェストからアプリを作成し、ワークスペースにインストール
 2. **通知先チャンネルに bot を招待する**（`/invite @bot名`）
@@ -366,14 +368,14 @@ Phase 6 で Orchestrators を clone した後、`watcher/slack-manifest.json` �
 
 ---
 
-## 10. Phase 6 — Orchestrators
+## 10. Phase 6 — AXIOM
 
 ### 10-1. `[AGENT]` 取得
 
 ```bash
 cd ~
-git clone git@192.168.0.24:hino-s/orchestrators.git
-cd orchestrators
+git clone git@192.168.0.24:hino-s/axiom.git
+cd axiom
 
 npm run setup      # corepack enable のみ。ファイル生成はしない
 pnpm install
@@ -384,14 +386,14 @@ cp config.example.ts config.ts     # ルート直下。watcher/ ではない
 
 ```bash
 mkdir -p ~/.config
-cat > ~/.config/orchestrators.env <<'EOF'
+cat > ~/.config/axiom.env <<'EOF'
 SLACK_BOT_TOKEN=
 SLACK_APP_TOKEN=
 SLACK_CHANNEL_ID=
 LINEAR_API_KEY_MAIN=
 LINEAR_TEAM_ID_MAIN=
 EOF
-chmod 600 ~/.config/orchestrators.env
+chmod 600 ~/.config/axiom.env
 ```
 
 `[HUMAN]` Phase 4・5 で控えた値を書き込む。
@@ -405,7 +407,7 @@ Symphony の hooks も Codex も `bash -lc` 経由で起動されるため、
 GitLab 前提の完成形。`reviewComment` ブロックを**削除**するのが要点。
 
 ```ts
-import { defineConfig } from "orchestrator-config";
+import { defineConfig } from "axiom-config";
 
 export default defineConfig({
   watcher: {
@@ -425,10 +427,10 @@ export default defineConfig({
     botToken: process.env.SLACK_BOT_TOKEN ?? "",
     appToken: process.env.SLACK_APP_TOKEN ?? "",
     channelId: process.env.SLACK_CHANNEL_ID ?? "",
-    defaultAssignees: ["<@UXXXXXXXX>"],   // 自分の Slack メンバー ID
+    defaultAssignees: ["<@UXXXXXXXX>"], // 自分の Slack メンバー ID
   },
   linearTeams: {
-    "main": {
+    main: {
       apiKey: process.env.LINEAR_API_KEY_MAIN ?? "",
       teamId: process.env.LINEAR_TEAM_ID_MAIN ?? "",
       baseUrl: "https://linear.app/<workspace-slug>/issue",
@@ -450,11 +452,13 @@ export default defineConfig({
 プレビュー環境を用意した後は `statusHooks` に URL 通知を足すとよい。
 
 ```ts
-statusHooks: [{
-  id: "preview-url",
-  status: "In Review",
-  run: ({ issue }) => `確認用: https://mr-${issue.identifier.toLowerCase()}.example/`,
-}]
+statusHooks: [
+  {
+    id: "preview-url",
+    status: "In Review",
+    run: ({ issue }) => `確認用: https://mr-${issue.identifier.toLowerCase()}.example/`,
+  },
+];
 ```
 
 フックは watcher プロセス内で動く。**CI やビルドの完了を待ってブロックしてはいけない。**
@@ -789,7 +793,7 @@ mise trust
 mise install
 mise exec -- mix setup
 mise exec -- mix build
-cd ~/orchestrators
+cd ~/axiom
 ```
 
 ---
@@ -813,19 +817,19 @@ cd <project>-local
 
 ```bash
 mkdir -p .codex/skills
-cp -r ~/orchestrators/symphonies/<instance-name>/.codex/skills/{linear,commit,pull,debug} \
+cp -r ~/axiom/symphonies/<instance-name>/.codex/skills/{linear,commit,pull,debug} \
       .codex/skills/
 ```
 
-| スキル | `gh` 依存 | 扱い |
-|---|---|---|
-| `linear` | なし（`linear_graphql` のみ） | そのままコピー |
-| `commit` | なし | そのままコピー |
-| `pull` | なし | そのままコピー |
-| `debug` | なし | そのままコピー |
-| `push` | **あり** | **下記の GitLab 版に差し替える** |
-| `land` | **全面的** | コピーしない。マージは人がやる |
-| `release` | — | コピーしない |
+| スキル    | `gh` 依存                     | 扱い                             |
+| --------- | ----------------------------- | -------------------------------- |
+| `linear`  | なし（`linear_graphql` のみ） | そのままコピー                   |
+| `commit`  | なし                          | そのままコピー                   |
+| `pull`    | なし                          | そのままコピー                   |
+| `debug`   | なし                          | そのままコピー                   |
+| `push`    | **あり**                      | **下記の GitLab 版に差し替える** |
+| `land`    | **全面的**                    | コピーしない。マージは人がやる   |
+| `release` | —                             | コピーしない                     |
 
 ### 12-3. `[AGENT]` push スキルを GitLab 版にする
 
@@ -834,8 +838,7 @@ cp -r ~/orchestrators/symphonies/<instance-name>/.codex/skills/{linear,commit,pu
 ````markdown
 ---
 name: push
-description:
-  Push current branch changes to origin and create the corresponding merge
+description: Push current branch changes to origin and create the corresponding merge
   request on GitLab; use when asked to push, publish updates, or create a merge
   request.
 ---
@@ -944,6 +947,7 @@ fallback in the workpad.
 # このリポジトリについて
 
 ## 開発コマンド
+
 - 依存インストール: `...`
 - 型チェック: `...`
 - lint: `...`
@@ -952,9 +956,11 @@ fallback in the workpad.
 MR を出す前に上記すべてが通ること。
 
 ## ディレクトリ構成
+
 （実際の構成）
 
 ## 規約
+
 - ブランチ名は `feature/<issue識別子>-<短い説明>`
 - 新しい依存を追加する場合は MR の説明に理由を書く
 ```
@@ -971,7 +977,7 @@ stages: [check]
 
 check:
   stage: check
-  interruptible: true          # 連続 push で古いパイプラインを止める。必須
+  interruptible: true # 連続 push で古いパイプラインを止める。必須
   cache:
     key: "$CI_COMMIT_REF_SLUG"
     paths: [node_modules/, .cache/]
@@ -1001,15 +1007,15 @@ git push
 
 ```bash
 # ターミナル1
-cd ~/orchestrators
-set -a; source ~/.config/orchestrators.env; set +a
+cd ~/axiom
+set -a; source ~/.config/axiom.env; set +a
 pnpm start:symphonies
 ```
 
 ```bash
 # ターミナル2
-cd ~/orchestrators
-set -a; source ~/.config/orchestrators.env; set +a
+cd ~/axiom
+set -a; source ~/.config/axiom.env; set +a
 pnpm start:watcher
 ```
 
@@ -1039,15 +1045,15 @@ pnpm start:watcher
 
 例: 「README にセットアップ手順のセクションを追加する」「未使用の import を削除する」
 
-| # | 確認すること |
-|---|---|
-| 1 | Linear に issue を作り `Todo` へ移す |
-| 2 | 5秒以内に Symphony が拾い、ダッシュボードに出る |
-| 3 | `data/symphony/workspaces/<instance>/<issue-id>/` が作られ clone される |
-| 4 | Slack にタスクカードが投稿される |
-| 5 | ブランチが切られ、MR が作られる |
-| 6 | `In Review` に移り、Slack に通知が来る |
-| 7 | Slack のセレクタから Linear のステータスを変更できる |
+| #   | 確認すること                                                            |
+| --- | ----------------------------------------------------------------------- |
+| 1   | Linear に issue を作り `Todo` へ移す                                    |
+| 2   | 5秒以内に Symphony が拾い、ダッシュボードに出る                         |
+| 3   | `data/symphony/workspaces/<instance>/<issue-id>/` が作られ clone される |
+| 4   | Slack にタスクカードが投稿される                                        |
+| 5   | ブランチが切られ、MR が作られる                                         |
+| 6   | `In Review` に移り、Slack に通知が来る                                  |
+| 7   | Slack のセレクタから Linear のステータスを変更できる                    |
 
 **ここまで通れば土台は完成。**
 
@@ -1059,13 +1065,13 @@ GitLab のバージョンによって扱われ方が変わる可能性がある�
 
 ## 15. Phase 11 — 最初の2週間
 
-| やること | 見るもの |
-|---|---|
-| 「自分がやると面倒だが単純な作業」だけ流す | 依存更新、型エラー修正、テスト追加、リファクタ |
-| ビルド中に `htop` | 4コアが張り付くなら vCPU を 6〜8 に |
-| `df -h` | 1 issue あたり何 GB 消費するか |
-| ダッシュボード | Codex のレートリミット。CPU より先にここで詰まる |
-| エージェントの失敗パターン | 直すたびに AGENTS.md に1行足す |
+| やること                                   | 見るもの                                         |
+| ------------------------------------------ | ------------------------------------------------ |
+| 「自分がやると面倒だが単純な作業」だけ流す | 依存更新、型エラー修正、テスト追加、リファクタ   |
+| ビルド中に `htop`                          | 4コアが張り付くなら vCPU を 6〜8 に              |
+| `df -h`                                    | 1 issue あたり何 GB 消費するか                   |
+| ダッシュボード                             | Codex のレートリミット。CPU より先にここで詰まる |
+| エージェントの失敗パターン                 | 直すたびに AGENTS.md に1行足す                   |
 
 新機能をいきなり任せると、方向性のズレで評価が濁る。範囲は後から広げる。
 
@@ -1082,25 +1088,25 @@ GitLab のバージョンによって扱われ方が変わる可能性がある�
 
 ## 16. リポジトリを増やすとき
 
-| # | 作業 | 種別 |
-|---|---|---|
-| 1 | deploy key を作って GitLab に登録 | AGENT + HUMAN |
-| 2 | `~/.ssh/config` にホスト別名を追加 | AGENT |
-| 3 | Linear にプロジェクトを作る | HUMAN |
-| 4 | `./scripts/setup-symphony.sh "<name>" customize` | AGENT |
-| 5 | `WORKFLOW.md` を編集 | AGENT |
-| 6 | `config.ts` の `instances` に追加 | AGENT |
-| 7 | 対象リポジトリに `AGENTS.md` / `.gitlab-ci.yml` / `.codex/skills/` | AGENT |
-| 8 | ビルドして両プロセスを再起動 | AGENT |
+| #   | 作業                                                               | 種別          |
+| --- | ------------------------------------------------------------------ | ------------- |
+| 1   | deploy key を作って GitLab に登録                                  | AGENT + HUMAN |
+| 2   | `~/.ssh/config` にホスト別名を追加                                 | AGENT         |
+| 3   | Linear にプロジェクトを作る                                        | HUMAN         |
+| 4   | `./scripts/setup-symphony.sh "<name>" customize`                   | AGENT         |
+| 5   | `WORKFLOW.md` を編集                                               | AGENT         |
+| 6   | `config.ts` の `instances` に追加                                  | AGENT         |
+| 7   | 対象リポジトリに `AGENTS.md` / `.gitlab-ci.yml` / `.codex/skills/` | AGENT         |
+| 8   | ビルドして両プロセスを再起動                                       | AGENT         |
 
 **ぶつかると壊れる4つ。必ず分ける。**
 
-| 項目 | 例 |
-|---|---|
-| `port` | 4105, 4106, 4107... |
-| `workspace.root` | `.../workspaces/<instance-name>` |
-| deploy key | `deploy_<repo>` |
-| Linear の project_slug | プロジェクトごと |
+| 項目                   | 例                               |
+| ---------------------- | -------------------------------- |
+| `port`                 | 4105, 4106, 4107...              |
+| `workspace.root`       | `.../workspaces/<instance-name>` |
+| deploy key             | `deploy_<repo>`                  |
+| Linear の project_slug | プロジェクトごと                 |
 
 `workspace.root` を共有すると、issue 識別子が偶然一致したときに
 別プロジェクトの作業ディレクトリを踏む。
@@ -1134,22 +1140,22 @@ GitLab のバージョンによって扱われ方が変わる可能性がある�
 
 ## 18. トラブルシュート
 
-| 症状 | 確認先 |
-|---|---|
-| `dnf` でパッケージが見つからない | RHEL 系は `-devel`。`build-essential` は `dnf group install "Development Tools"` |
-| `usermod: グループ 'sudo' は存在しません` | RHEL 系は `wheel` |
-| ディスクが 30GB しかない | LVM が未拡張。Phase 0-2 の手順で伸ばす |
-| `which node` が `/usr/bin/node` | `source ~/.bashrc` 忘れ |
-| `ssh -T` がパスワードを要求 | 公開鍵が未登録、または `IdentityFile` のパス違い |
-| `config.example.ts` が見つからない | **ルート直下**にある。`watcher/` ではない。README が古い |
-| watcher が起動時にエラー | Linear のステータス名の綴り。`In Review` / `Canceled` を実物と一致させる |
-| Slack に何も来ない | bot をチャンネルに招待していない。`xapp-` トークンの scope |
-| Todo に置いても拾われない | `project_slug`、`active_states` の綴り、ダッシュボード |
-| clone に失敗する | `ssh -T git@git-<repo>`、deploy key の write 権限 |
-| エージェントが5分で死ぬ | `stall_timeout_ms`。既定5分。15分（900000）にする |
-| エージェントがスキルを読めない | スキルが対象リポジトリに commit されていない |
-| `/tmp` に書けない | `thread_sandbox: workspace-write`。ワークスペース内を使う |
-| MR のタイトルを直せない | API トークンがないため仕様。初回 push で確定させる |
-| メモリが足りない | `free -h`。swap が使われていれば並列数を下げる |
-| ディスクが埋まる | `In Review` で放置された issue のワークスペース。terminal に移すと消える |
-| API コストが想定超え | CI が遅いほどターン数が増える。CI 高速化がそのままコスト削減 |
+| 症状                                      | 確認先                                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------------------- |
+| `dnf` でパッケージが見つからない          | RHEL 系は `-devel`。`build-essential` は `dnf group install "Development Tools"` |
+| `usermod: グループ 'sudo' は存在しません` | RHEL 系は `wheel`                                                                |
+| ディスクが 30GB しかない                  | LVM が未拡張。Phase 0-2 の手順で伸ばす                                           |
+| `which node` が `/usr/bin/node`           | `source ~/.bashrc` 忘れ                                                          |
+| `ssh -T` がパスワードを要求               | 公開鍵が未登録、または `IdentityFile` のパス違い                                 |
+| `config.example.ts` が見つからない        | **ルート直下**にある。`watcher/` ではない。README が古い                         |
+| watcher が起動時にエラー                  | Linear のステータス名の綴り。`In Review` / `Canceled` を実物と一致させる         |
+| Slack に何も来ない                        | bot をチャンネルに招待していない。`xapp-` トークンの scope                       |
+| Todo に置いても拾われない                 | `project_slug`、`active_states` の綴り、ダッシュボード                           |
+| clone に失敗する                          | `ssh -T git@git-<repo>`、deploy key の write 権限                                |
+| エージェントが5分で死ぬ                   | `stall_timeout_ms`。既定5分。15分（900000）にする                                |
+| エージェントがスキルを読めない            | スキルが対象リポジトリに commit されていない                                     |
+| `/tmp` に書けない                         | `thread_sandbox: workspace-write`。ワークスペース内を使う                        |
+| MR のタイトルを直せない                   | API トークンがないため仕様。初回 push で確定させる                               |
+| メモリが足りない                          | `free -h`。swap が使われていれば並列数を下げる                                   |
+| ディスクが埋まる                          | `In Review` で放置された issue のワークスペース。terminal に移すと消える         |
+| API コストが想定超え                      | CI が遅いほどターン数が増える。CI 高速化がそのままコスト削減                     |

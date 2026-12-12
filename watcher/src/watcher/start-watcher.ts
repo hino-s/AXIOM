@@ -1,7 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebClient } from "@slack/web-api";
-import type { OrchestratorConfig } from "orchestrator-config";
+import type { OrchestratorConfig } from "axiom-config";
 import { resolveWatcherConfig } from "../config/runtime.ts";
 import { createDatabase } from "../persistence/database.ts";
 import { DEFAULT_DATABASE_PATH, WatcherStore } from "../persistence/store.ts";

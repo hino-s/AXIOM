@@ -1,4 +1,4 @@
-import type { EventType } from "orchestrator-config";
+import type { EventType } from "axiom-config";
 
 import type { PullRequest } from "./github.ts";
 import type { RelatedIssue } from "./linear.ts";

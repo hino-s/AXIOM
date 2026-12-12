@@ -1,22 +1,22 @@
 {
-  "name": "orchestrators",
+  "name": "axiom",
   "private": true,
   "type": "module",
   "scripts": {
     "setup": "corepack enable",
-    "start:watcher": "pnpm --filter orchestrator-slack-watcher start:watcher",
-    "start:symphonies": "pnpm --filter orchestrator-slack-watcher start:symphonies",
-    "test": "pnpm --filter orchestrator-slack-watcher test",
-    "typecheck": "pnpm --filter orchestrator-slack-watcher typecheck",
+    "start:watcher": "pnpm --filter axiom-watcher start:watcher",
+    "start:symphonies": "pnpm --filter axiom-watcher start:symphonies",
+    "test": "pnpm --filter axiom-watcher test",
+    "typecheck": "pnpm --filter axiom-watcher typecheck",
     "lint": "oxlint .",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
     "knip": "knip",
-    "db:generate": "pnpm --filter orchestrator-slack-watcher db:generate",
-    "db:studio": "pnpm --filter orchestrator-slack-watcher db:studio"
+    "db:generate": "pnpm --filter axiom-watcher db:generate",
+    "db:studio": "pnpm --filter axiom-watcher db:studio"
   },
   "dependencies": {
-    "orchestrator-config": "workspace:*"
+    "axiom-config": "workspace:*"
   },
   "devDependencies": {
     "knip": "6.34.0",

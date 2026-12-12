@@ -1,5 +1,5 @@
 import type { WebClient } from "@slack/web-api";
-import type { MonitorContext, MonitorHelpers } from "orchestrator-config";
+import type { MonitorContext, MonitorHelpers } from "axiom-config";
 
 import type { ResolvedWatcherRuntimeConfig } from "../config/runtime.ts";
 import type { PullRequest } from "../domain/github.ts";

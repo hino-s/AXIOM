@@ -1,5 +1,5 @@
 import type { ChatPostMessageArguments } from "@slack/web-api";
-import { DEFAULT_REVIEW_READY_DELAY_MS } from "orchestrator-config";
+import { DEFAULT_REVIEW_READY_DELAY_MS } from "axiom-config";
 
 import type { PullRequest } from "../domain/github.ts";
 import type { Task } from "../domain/task.ts";

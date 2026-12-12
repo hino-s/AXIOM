@@ -1,4 +1,8 @@
-# Repository Guidelines
+# AXIOM Repository Guidelines
+
+## Engineering principles
+
+Record the goal, constraints, and observable success criteria before changing behavior. Use existing contracts and verifiers. Reproduce failures with executable checks and use prototypes to test uncertain designs. Keep verification policy and evidence separate from implementation authority. See [AXIOM development principles](docs/philosophy.md).
 
 ## Project Structure & Module Organization
 

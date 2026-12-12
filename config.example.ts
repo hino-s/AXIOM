@@ -1,4 +1,4 @@
-import { defineConfig } from "orchestrator-config";
+import { defineConfig } from "axiom-config";
 
 export default defineConfig({
   watcher: {

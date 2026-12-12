@@ -1,11 +1,11 @@
 import type { ChatPostMessageArguments, ChatPostMessageResponse } from "@slack/web-api";
 import { WebClient } from "@slack/web-api";
 import { desc, isNotNull } from "drizzle-orm";
-import type { SlackConfig } from "orchestrator-config";
+import type { SlackConfig } from "axiom-config";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { EventType } from "orchestrator-config";
+import type { EventType } from "axiom-config";
 
 import type { Task } from "../src/domain/task.ts";
 import type { WatcherEvent } from "../src/domain/watcher-event.ts";
@@ -618,7 +618,7 @@ if (import.meta.main) {
   try {
     const [category, type, extra] = process.argv.slice(2).filter((value) => value !== "--");
     const previewCase = resolveSlackPreviewCase(category, type, extra);
-    const { default: config } = await import("orchestrator-config/runtime");
+    const { default: config } = await import("axiom-config/runtime");
     const { botToken, channelId } = resolveSlackPreviewConfig(process.env, config.slack);
     let options: SlackPreviewOptions | undefined;
     if (previewCase.category === "post") {

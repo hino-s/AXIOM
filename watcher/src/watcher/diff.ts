@@ -1,4 +1,4 @@
-import type { EventType } from "orchestrator-config";
+import type { EventType } from "axiom-config";
 
 import type { Snapshot, SnapshotRow, SnapshotsByService } from "../domain/snapshot.ts";
 import type { WatcherEvent } from "../domain/watcher-event.ts";

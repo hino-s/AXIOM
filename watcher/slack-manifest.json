@@ -1,12 +1,12 @@
 {
   "display_information": {
-    "name": "Orchestrators",
-    "description": "Updates task cards and records orchestrator events in Slack threads.",
+    "name": "AXIOM",
+    "description": "Updates task cards and records AXIOM task events in Slack threads.",
     "background_color": "#1F2937"
   },
   "features": {
     "bot_user": {
-      "display_name": "Orchestrators",
+      "display_name": "AXIOM",
       "always_online": false
     }
   },

@@ -3,7 +3,7 @@ import type {
   PullRequestStatusSyncConfig,
   ReviewCommentConfig,
   StatusHookConfig,
-} from "orchestrator-config";
+} from "axiom-config";
 import type { ResolvedLinearTeamConfig, ServiceDefinition } from "../domain/service.ts";
 
 export interface ResolvedSlackConfig {

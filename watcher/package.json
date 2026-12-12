@@ -1,5 +1,5 @@
 {
-  "name": "orchestrator-slack-watcher",
+  "name": "axiom-watcher",
   "version": "0.1.0",
   "private": true,
   "description": "Post orchestrator state changes to Slack.",
@@ -16,9 +16,9 @@
   "dependencies": {
     "@slack/bolt": "5.0.0",
     "@slack/web-api": "8.1.1",
+    "axiom-config": "workspace:*",
     "better-sqlite3": "13.0.3",
     "drizzle-orm": "0.45.2",
-    "orchestrator-config": "workspace:*",
     "yaml": "2.9.0"
   },
   "devDependencies": {

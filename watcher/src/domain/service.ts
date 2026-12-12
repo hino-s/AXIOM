@@ -3,7 +3,7 @@ import type {
   MonitorConfig,
   SlackCommandConfig,
   StatusHookConfig,
-} from "orchestrator-config";
+} from "axiom-config";
 
 export interface ResolvedLinearTeamConfig extends LinearTeamConfig {
   statuses: string[];

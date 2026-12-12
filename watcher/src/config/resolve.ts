@@ -13,7 +13,7 @@ import {
   type SlackConfig,
   type SlackCommandConfig,
   type StatusHookConfig,
-} from "orchestrator-config";
+} from "axiom-config";
 
 import { isSlackAssigneeMention } from "../slack/assignee.ts";
 import type {

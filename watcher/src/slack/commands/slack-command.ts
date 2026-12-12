@@ -1,8 +1,4 @@
-import type {
-  PullRequestContext,
-  SlackCommandConfig,
-  SlackCommandHelpers,
-} from "orchestrator-config";
+import type { PullRequestContext, SlackCommandConfig, SlackCommandHelpers } from "axiom-config";
 
 import type { Task } from "../../domain/task.ts";
 import type { MentionCommandContext } from "../mention-commands.ts";

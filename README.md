@@ -1,115 +1,121 @@
-# Orchestrators
+<p align="center"><img src="docs/assets/axiom.svg" width="128" alt="AXIOM logo"></p>
 
-Run a fleet of [Symphony](https://github.com/openai/symphony) instances and keep
-their work moving from Slack.
+# AXIOM
 
-When multiple agents, Linear issues, and GitHub pull requests move at once,
-review status, follow-up requests, and rework can easily scatter across tools.
-Orchestrators gives every project an isolated Symphony instance, then brings
-their tasks, pull requests, and Linear workflows into one Slack channel. You can
-see what needs attention and respond without opening each Symphony dashboard.
+**Autonomous Software Engineering**
 
-## What it does
+**Specify intent. Constrain behavior. Verify with evidence.**
 
-- **See every task at a glance.** Live Slack cards surface current activity,
-  status changes, pull requests, blockers, and completed work. Each task keeps
-  its full conversation in one thread.
-- **Keep work moving from Slack.** Change Linear status, choose who should be
-  notified, and send instructions or images from the task thread straight to
-  Symphony's Linear workpad.
-- **Start from Linear or an existing PR.** Planned work begins from Linear, and
-  `take-pr` turns an open GitHub pull request into a Linear task Symphony can
-  pick up.
-- **Keep follow-up context close to the task.** Slack thread replies and
-  supported attachments are copied into Symphony's Linear workpad, while the
-  thread keeps status history and review notifications together.
-- **Close the review loop automatically.** Eligible inline review comments and
-  merge conflicts send work back to Symphony, while the right people are
-  notified when a new revision is ready to review.
+[日本語](README.ja.md)
 
-## How it works
+AXIOM is a goal-driven, behavior-constrained, and evidence-verified autonomous software engineering system.
 
-Orchestrators can start from a planned Linear issue or from an existing pull
-request. Both paths become the same tracked task in Slack, then follow the
-same build, review, and requeue loop.
+## What is AXIOM?
 
-![Slack as the Orchestrators command center, tracking Linear and Symphony work through build, GitHub review, automatic feedback requeue, and shipping](.github/assets/how-it-works.png)
+AXIOM connects issue-driven coding with independent verification. Symphony assigns each issue a workspace and runs Codex. The Watcher records task events, projects state to Slack and Linear, and reconciles GitLab merge observations against trusted evidence. Policy determines when a verified change is eligible to merge.
 
-Slack keeps the live task post and follow-up thread together: the post shows the
-current state and actions, while the thread keeps status history and operator
-follow-ups in one place.
+## Why AXIOM?
 
-| Post                                                                                                                            | Thread                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| ![Slack task post showing Linear status, Symphony activity, pull request metadata, and action buttons](.github/assets/post.png) | ![Slack task thread showing status history, replies, and follow-up context](.github/assets/thread.png) |
+Manual reviews and approvals can queue work for decisions that code can make. An agent's confidence is a poor substitute for a reproducible test. Detailed plans can age quickly when development exposes new facts. AXIOM puts observable contracts, fast feedback, and independent checks into the development loop so the codebase helps enforce its own quality.
 
-### Starting from Linear
+## Development philosophy
 
-1. A Symphony instance claims an eligible Linear issue from the active states
-   in that service's `WORKFLOW.md`.
-2. Orchestrators polls Symphony's local observability API, sees the new active
-   task, and enriches it with authoritative Linear state and GitHub pull
-   request metadata when a PR is linked.
-3. The watcher creates one Slack card and thread for the task. The card updates
-   in place with the current Linear status, Symphony activity, changed files,
-   and the linked pull request when available.
-4. Slack replies in the task thread are copied to Symphony's active Linear
-   workpad, so operators can add instructions or images without leaving Slack.
+- **SDD** records goals, requirements, constraints, versions, and acceptance criteria. Prototypes test design hypotheses as the implementation evolves.
+- **BDD** expresses observable outcomes as executable contracts, using the test format that fits the behavior.
+- **pstack** supports exploration, falsification, and decisions backed by execution evidence.
+- **Deterministic engineering** uses codebase structure, types, tests, and operational controls to make correctness easier to enforce.
 
-### Starting from an Existing PR
+See [the development principles](docs/philosophy.md) and [repository guidelines](AGENTS.md).
 
-1. Run `@bot take-pr <GitHub PR URL>` in the watcher Slack channel.
-2. Orchestrators verifies that the GitHub pull request is accessible and open,
-   asks which configured service should own it, and infers the matching service
-   when the repository name matches.
-3. After confirmation, Orchestrators creates a `Todo` Linear issue in the
-   service's configured Linear project. The issue description includes the PR,
-   the PR description, the Slack request link, and an initial instruction to add
-   the Linear issue reference to the existing PR.
-4. The new Linear issue is assigned to the requesting Slack user and default
-   assignees when configured. From there, Symphony can claim it like any other
-   Linear-started task.
+## Sources of truth
 
-### Review Loop
+Keep one authoritative representation per concern.
 
-The default `customize` workflow moves work through implementation, review,
-feedback, and completion:
+| Concern         | Authoritative evidence                                                             |
+| --------------- | ---------------------------------------------------------------------------------- |
+| Intent          | Task goals, stakeholder requirements, constraints, and success criteria            |
+| Behavior        | Executable contracts, acceptance tests, types, schemas, and invariants             |
+| Empirical state | Build and test results, verified commits, and observations from GitLab and runtime |
 
-1. While Symphony is working, Orchestrators keeps the Slack card fresh with the
-   latest activity and changed-file summary.
-2. If you need to add follow-up instructions, reply in the Slack task thread.
-   Orchestrators copies the text and supported attachments into Symphony's
-   active Linear workpad, then reacts to the Slack reply after the copy
-   succeeds.
-3. When Symphony opens or updates a pull request and moves the Linear issue to
-   review, Orchestrators keeps tracking the task even after it leaves
-   Symphony's active work set.
-4. If the pull request gets an eligible inline review comment or GitHub reports
-   a merge conflict, Orchestrators automatically moves the Linear issue back to
-   In Progress so Symphony can pick it up again.
-5. When the next revision is ready, Orchestrators notifies the assigned
-   reviewers again. You can also change Linear status directly from the Slack
-   card whenever manual intervention is needed.
+Trace these concerns to one another as the task changes. Existing issue, code, and event stores can carry the links.
 
-When a pull request closes without merging, the watcher moves its Linear issue
-to `Canceled` by default. You can configure a different target status. Merged
-pull requests remain under Linear's GitHub workflow automation, and issues in
-`Rework` are preserved when Symphony closes an old PR to start a fresh attempt.
+## Architecture
 
-See [Architecture](docs/architecture.md#review-requeue-lifecycle) for
-polling, comment handling, persistence, and recovery details.
+Solid lines show existing paths. Dotted lines identify isolated experiments or planned integrations, including Hermes-assisted discovery and OKD delivery.
 
-## Get started
+```mermaid
+flowchart LR
+    H[Human] --> L[Linear]
+    S[Slack] <--> W[AXIOM Watcher]
+    L <--> W
+    R[AXIOM Runner] --> Y[Symphony]
+    L --> Y
+    Y --> C[Codex App Server]
+    C --> X[Isolated workspace and codebase]
+    W --> D[(SQLite task events)]
+    X -. isolated experiment .-> V[Independent verifier]
+    V -. isolated experiment .-> G[Evidence Gate]
+    G -. isolated experiment .-> I[GitLab]
+    I --> W
+    H -. planned .-> M[Hermes]
+    M -. planned .-> L
+    P[pstack skills] -. validated in 06B .-> C
+    I -. planned delivery .-> O[OKD]
+```
 
-Follow [`SETUP.md`](SETUP.md) to install the requirements, connect Slack and
-Linear, create a Symphony instance, and start Orchestrators.
+See [architecture](docs/architecture.md), [workflow setup](docs/workflows.md), and the [trust model](docs/trust-model.md).
 
-## Documentation
+## Development lifecycle
 
-- [`SETUP.md`](SETUP.md) — installation and initial configuration
-- [`watcher/README.md`](watcher/README.md) — Slack commands, watcher behavior,
-  and optional configuration
-- [`docs/workflows.md`](docs/workflows.md) — Symphony workflow profiles and
-  per-instance configuration
-- [`docs/architecture.md`](docs/architecture.md) — data flow, polling
-  boundaries, and the review-requeue lifecycle
+The target lifecycle moves from goal discovery to requirements and behavioral contracts, hypothesis and prototype, implementation, independent verification, autonomous retry, evidence-based merge, runtime verification, and continuous improvement. The implementation status below records which steps have been demonstrated together.
+
+## Core capabilities and status
+
+| Status                   | Scope                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Implemented              | Symphony supervision, per-issue workspaces, Codex App Server, Linear and Slack integration, SQLite task journal                            |
+| Experimentally validated | Independent verification, SHA-bound evidence, protected GitLab merge, read-only reconciliation, and authenticated Codex with pstack in 06B |
+| Partially integrated     | Generation-bound attempt reservation and Workpad retry in the native path, tested with real SQLite and a Linear test transport in 07       |
+| Planned                  | Full authenticated Symphony–Linear–GitLab run, controlled pstack evaluation, Hermes goal discovery, and OKD runtime verification           |
+
+The [experiment index](docs/experiments.md) links reports and machine-readable evidence.
+
+## Trust and security
+
+The implementation workspace and the verifier operate under separate authority. The verifier uses protected policy and pins evidence to a commit and base. A dedicated merge credential stays with the trusted gate. The journal records generations, launch budgets, and observations across restarts. Stale evidence fails the gate. Linear displays and schedules work, while the trusted journal derives the merge outcome. See the [trust model](docs/trust-model.md).
+
+## Getting started
+
+Use a Linux VM with Node.js 24+, pnpm 11+, Elixir 1.19, and Erlang 28. Configure AXIOM's Slack and Linear integrations and create a Symphony instance using the [setup guide](SETUP.md).
+
+```sh
+npm run setup
+pnpm install --frozen-lockfile
+cp config.example.ts config.ts
+./scripts/setup-symphony.sh my-instance customize
+codex login status
+```
+
+Sign in to Codex as the Symphony worker account when required. Configure and build the instance, then run `pnpm start:symphonies` and `pnpm start:watcher` in separate terminals. The standard path uses authenticated Codex. The [VM runbook](docs/vm-setup-runbook.md) and [migration notes](docs/migration.md) cover side-by-side operation.
+
+## Project structure
+
+| Path                                 | Responsibility                                                   |
+| ------------------------------------ | ---------------------------------------------------------------- |
+| `watcher/`                           | Supervisor, Watcher, integrations, and SQLite migrations         |
+| `config/`                            | Typed workspace configuration                                    |
+| `symphony_template/` and `overlays/` | Upstream Symphony and AXIOM workflow customization               |
+| `scripts/`                           | Instance setup, operational commands, and experimental verifiers |
+| `docs/`                              | Architecture, operations, and historical evidence                |
+
+## Roadmap
+
+- Verify the native end-to-end path with authenticated Symphony and isolated live services.
+- Expand self-governing codebases with executable specifications and behavior-focused tests.
+- Measure pstack and codebase changes under controlled conditions.
+- Connect runtime verification and OKD delivery.
+- Explore goal-driven Hermes integration and use observed failures to guide continuous improvements.
+
+## References and acknowledgments
+
+AXIOM draws on spec-driven development, behavior-driven development, [pstack](https://github.com/cursor/plugins/tree/main/pstack), and Lauren Tan's [All Code Is Slop (Except Mine)](https://www.youtube.com/watch?v=O_zcc6Xl12g). It builds on [OpenAI Symphony](https://github.com/openai/symphony) and [OpenAI Codex](https://github.com/openai/codex). The upstream Symphony license is preserved in [`symphony_template/LICENSE`](symphony_template/LICENSE).

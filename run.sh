@@ -1,3 +1,6 @@
 #!/bin/bash
-set -a; source ~/.config/orchestrators.env; set +a
+set -e
+set -a
+source "${AXIOM_ENV_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/axiom.env}"
+set +a
 exec "$@"

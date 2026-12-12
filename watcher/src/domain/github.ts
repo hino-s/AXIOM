@@ -1,4 +1,4 @@
-import type { PullRequestCheckContext, PullRequestContext } from "orchestrator-config";
+import type { PullRequestCheckContext, PullRequestContext } from "axiom-config";
 
 export const GITHUB_REACTIONS = [
   "THUMBS_UP",

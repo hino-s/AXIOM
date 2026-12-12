@@ -1,5 +1,5 @@
 import type { WebClient } from "@slack/web-api";
-import type { SlackCommandConfig } from "orchestrator-config";
+import type { SlackCommandConfig } from "axiom-config";
 
 import type { WatcherStore } from "../persistence/store.ts";
 import { postSlackOperationError } from "./errors.ts";

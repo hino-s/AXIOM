@@ -1,4 +1,4 @@
-import type { InstanceConfig, LinearTeamConfig } from "orchestrator-config";
+import type { InstanceConfig, LinearTeamConfig } from "axiom-config";
 
 export function validateInstance(name: string, instance: InstanceConfig): void {
   if (!name.trim()) throw new Error("config.instances names must not be empty.");

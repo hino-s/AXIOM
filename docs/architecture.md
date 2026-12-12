@@ -1,6 +1,6 @@
 # Architecture
 
-Orchestrators runs two long-lived processes:
+AXIOM runs two long-lived processes:
 
 - **Symphony runner:** starts and supervises one Symphony instance per enabled project.
 - **Watcher:** observes Symphony, reconciles tasks with Linear and GitHub, and exposes their state in
@@ -18,7 +18,7 @@ flowchart LR
   Slack[Slack]
   DB[(Watcher database)]
 
-  subgraph Local[Orchestrators]
+  subgraph Local[AXIOM]
     Runner[Symphony runner]
     Symphony[Symphony instances]
     Watcher[Watcher]

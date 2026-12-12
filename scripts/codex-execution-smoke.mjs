@@ -35,7 +35,7 @@ try {
     }
   }
 
-  await request(1, "initialize", { clientInfo: { name: "orchestrators-smoke", version: "1" } });
+  await request(1, "initialize", { clientInfo: { name: "axiom-smoke", version: "1" } });
   send({ method: "initialized" });
   const account = await request(2, "account/read", { refreshToken: false });
   const registry = await request(3, "skills/list", { cwds: [workspace] });

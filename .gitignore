@@ -23,6 +23,13 @@
 /launchd/
 /hooks/*
 !/hooks/.gitkeep
+/auth.json
+/.codex/auth.json
+/.aws/
+id_rsa
+id_ed25519
+*.gguf
+*.bundle
 /commands/*
 !/commands/.gitkeep
 

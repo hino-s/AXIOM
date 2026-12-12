@@ -1,5 +1,5 @@
 import type { Task } from "../domain/task.ts";
-import type { SlackCommandConfig } from "orchestrator-config";
+import type { SlackCommandConfig } from "axiom-config";
 import { isLinearRateLimitError } from "../integrations/linear/client.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import { withQueue } from "./async-queue.ts";

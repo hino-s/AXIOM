@@ -16,7 +16,7 @@ import {
   TAKE_PR_SERVICE_ACTION_ID,
   type TakePrOptions,
 } from "./take-pr.ts";
-import type { SlackCommandConfig } from "orchestrator-config";
+import type { SlackCommandConfig } from "axiom-config";
 
 export interface SlackAppOptions {
   botToken: string;

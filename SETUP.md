@@ -1,4 +1,4 @@
-# Setup
+# AXIOM Setup
 
 This guide configures the Slack watcher and creates a local Symphony instance.
 Run all commands from the repository root unless noted otherwise.
@@ -21,6 +21,8 @@ curl https://mise.run | sh
 ```
 
 See the linked installation guide for shell activation and other platforms.
+
+See [migration and side-by-side operation](docs/migration.md) when AXIOM shares a host with Orchestrators.
 
 ## 1. Install dependencies
 
@@ -129,7 +131,7 @@ mise exec -- mix build
 cd ../../..
 ```
 
-## 6. Start Orchestrators
+## 6. Start AXIOM
 
 Run `codex login status` as the service account that will launch Codex. For a
 local worker, this is the account running `pnpm start:symphonies`. For an SSH

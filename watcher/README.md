@@ -1,4 +1,4 @@
-# Slack watcher
+# AXIOM Watcher
 
 The watcher brings Symphony tasks into Slack. It keeps one card and thread per task, lets you update
 Linear or send instructions from Slack, and notifies the right people when work needs attention.

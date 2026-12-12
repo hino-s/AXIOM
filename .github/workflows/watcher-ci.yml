@@ -1,4 +1,4 @@
-name: Watcher CI
+name: AXIOM Watcher CI
 
 on:
   push:
@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: watcher-ci-${{ github.workflow }}-${{ github.ref }}
+  group: axiom-watcher-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
