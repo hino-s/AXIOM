@@ -10,6 +10,8 @@ export const gitLabLinearMirroredEvent = "gitlab_linear_mirrored";
 export const gitLabRetryReservedEvent = "gitlab_retry_reserved";
 export const gitLabRetryDispatchedEvent = "gitlab_retry_dispatched";
 export const gitLabLaunchReservedEvent = "gitlab_launch_reserved";
+// Releases a launch reservation whose holder died with the host before it submitted a candidate.
+export const gitLabLaunchRecoveredEvent = "gitlab_launch_recovered";
 export const gitLabImplementationBudget = 2;
 
 export interface GitLabRevision {
