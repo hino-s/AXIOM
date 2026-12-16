@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { linkSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   createGate,
@@ -8,6 +9,8 @@ import {
   requireLab,
   requireMergeSettings,
 } from "./gitlab-trust-boundary/gate.mjs";
+import { publishReceipt } from "./verification/inbox.mjs";
+import { loadPolicy } from "./verification/policy.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const { projectId, iid, token, base, report, inbox } = input;
@@ -62,13 +65,17 @@ requireMergeSettings(
   (await api("/metadata")).version,
 );
 
-const policy = "codex-workflow-v1";
-const paths = ["watcher/src/symphonies/workflow.ts", "watcher/src/symphonies/workflow.test.ts"];
+// The policy file is trusted verifier data. Experiment 06B's workflow policy is the default.
+const policySpec = loadPolicy(
+  input.policyFile ?? fileURLToPath(new URL("./policies/codex-workflow-v1.json", import.meta.url)),
+);
+const policy = policySpec.id;
+const paths = policySpec.paths;
 const gate = createGate(projectId, request, {
   policy,
   paths,
-  preservedPaths: [".gitignore", "package.json"],
-  maxBytes: 16384,
+  preservedPaths: policySpec.preservedPaths,
+  maxBytes: policySpec.maxBytes,
   check(files, refs) {
     if (refs.head !== report.sha || refs.base !== base || report.policy !== policy) {
       return "report-mismatch";
@@ -79,35 +86,21 @@ const gate = createGate(projectId, request, {
     if (!matched) return "report-mismatch";
     return report.candidateTestsPassed === true &&
       Array.isArray(report.protectedAcceptance) &&
-      report.protectedAcceptance.length === 2 &&
+      report.protectedAcceptance.length === policySpec.acceptanceCount &&
       report.protectedAcceptance.every((pass) => pass === true)
       ? "passed"
       : "behavior-mismatch";
   },
 });
 
-function publish(name, value) {
-  const file = join(inbox, name + ".json");
-  const temporary = file + "." + randomUUID() + ".tmp";
-  const contents = JSON.stringify(value) + "\n";
-  writeFileSync(temporary, contents, { flag: "wx", mode: 0o640 });
-  try {
-    linkSync(temporary, file);
-  } catch (error) {
-    if (error.code !== "EEXIST" || readFileSync(file, "utf8") !== contents) {
-      throw new Error("The trusted inbox already contains a conflicting receipt");
-    }
-  } finally {
-    unlinkSync(temporary);
-  }
-}
+const publish = (name, value) => publishReceipt(inbox, name, value);
 
 const requirement = {
   kind: "requirement",
   instance: instance.origin,
   projectId,
   mrIid: iid,
-  target: "main",
+  target: policySpec.target,
   policyVersion: policy,
   taskId,
   generation,

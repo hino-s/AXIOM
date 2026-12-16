@@ -1,0 +1,8 @@
+{
+  "id": "codex-workflow-v1",
+  "target": "main",
+  "paths": ["watcher/src/symphonies/workflow.ts", "watcher/src/symphonies/workflow.test.ts"],
+  "preservedPaths": [".gitignore", "package.json"],
+  "maxBytes": 16384,
+  "acceptanceCount": 2
+}
