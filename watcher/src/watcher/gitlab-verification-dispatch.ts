@@ -11,6 +11,9 @@ import { linearRequest } from "../integrations/linear/client.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 
 export const gitLabVerificationDispatchedEvent = "gitlab_verification_dispatched";
+export const gitLabCandidateRebasedEvent = "gitlab_candidate_rebased";
+// Verification job exit code for a candidate whose parent is no longer the target head.
+const staleCandidateExit = 4;
 
 const ISSUE_STATE_QUERY = `
   query OrchestratorGitLabVerificationReady($id: String!) {
@@ -54,14 +57,21 @@ export function createGitLabVerificationDispatch(
 ): (() => Promise<void>) | undefined {
   const {
     WATCHER_GITLAB_VERIFIER_SCRIPT: script,
+    WATCHER_GITLAB_REBASE_SCRIPT: rebaseScript,
     WATCHER_GITLAB_LINEAR_VERIFY_STATUS: verifyStatus,
     WATCHER_GITLAB_LINEAR_MIRROR_TEAM: teamId,
     WATCHER_GITLAB_LINEAR_MIRROR_TOKEN: token,
   } = env;
   if (!script) return undefined;
-  if (!isAbsolute(script) || !verifyStatus?.trim() || !teamId || !token)
+  if (
+    !isAbsolute(script) ||
+    (rebaseScript !== undefined && !isAbsolute(rebaseScript)) ||
+    !verifyStatus?.trim() ||
+    !teamId ||
+    !token
+  )
     throw new Error(
-      "GitLab verification dispatch requires an absolute verifier script, a verification status, and the dedicated Linear team and token",
+      "GitLab verification dispatch requires absolute verifier (and rebase) scripts, a verification status, and the dedicated Linear team and token",
     );
   const childEnv: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(env).filter(
@@ -132,6 +142,22 @@ export function createGitLabVerificationDispatch(
         actor: "watcher",
         body: JSON.stringify({ slot: JSON.parse(slot), exitCode: code }),
       });
+      if (code === staleCandidateExit && rebaseScript) {
+        // The target advanced under a handed-off candidate; rebuild it on the new target. The
+        // rebased head is verified from scratch on the next cycle.
+        const rebaseCode = await runVerifier(rebaseScript, taskId, childEnv);
+        store.addEvent({
+          taskId,
+          type: gitLabCandidateRebasedEvent,
+          actor: "watcher",
+          body: JSON.stringify({ slot: JSON.parse(slot), exitCode: rebaseCode }),
+        });
+        if (rebaseCode === 0) {
+          retryAfter.set(key, clock() + 10_000);
+          return;
+        }
+        report(`GitLab candidate rebase for ${taskId} exited ${rebaseCode}`);
+      }
       if (code !== 0) {
         retryAfter.set(key, clock() + 60_000);
         report(`GitLab verification job for ${taskId} exited ${code}`);

@@ -10,6 +10,7 @@ import { reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import {
   createGitLabVerificationDispatch,
+  gitLabCandidateRebasedEvent,
   gitLabVerificationDispatchedEvent,
 } from "./gitlab-verification-dispatch.ts";
 import { linearTeams } from "./runner.test-support.ts";
@@ -17,7 +18,7 @@ import { linearTeams } from "./runner.test-support.ts";
 const taskId = "service-a:ENG-1";
 const instance = "http://127.0.0.1:8929";
 
-async function fixture(context: TestContext) {
+async function fixture(context: TestContext, extraEnv: Record<string, string> = {}) {
   const directory = await mkdtemp(join(tmpdir(), "watcher-gitlab-dispatch-"));
   const database = createDatabase(join(directory, "watcher.db"));
   const store = new WatcherStore(database.db);
@@ -47,7 +48,7 @@ async function fixture(context: TestContext) {
     generation: 1,
   });
   let linearState = "In Progress";
-  const runs: Array<{ taskId: string; env: NodeJS.ProcessEnv }> = [];
+  const runs: Array<{ taskId: string; env: NodeJS.ProcessEnv; script: string }> = [];
   let exitCode = 0;
   let now = 0;
   const env = {
@@ -58,16 +59,18 @@ async function fixture(context: TestContext) {
     SLACK_BOT_TOKEN: "xoxb-test",
     PATH: "/usr/bin",
     AXIOM_GITLAB_GATE_TOKEN_FILE: "/trusted/secrets/gate.token",
+    ...extraEnv,
   };
+  const exitCodes = new Map<string, number>();
   const dispatch = createGitLabVerificationDispatch(
     store,
     env,
     (async () => ({
       issue: { identifier: "ENG-1", state: { name: linearState }, team: { id: "team-1" } },
     })) as never,
-    async (_script, id, childEnv) => {
-      runs.push({ taskId: id, env: childEnv });
-      return exitCode;
+    async (script, id, childEnv) => {
+      runs.push({ taskId: id, env: childEnv, script });
+      return exitCodes.get(script) ?? exitCode;
     },
     () => now,
     () => {},
@@ -79,6 +82,7 @@ async function fixture(context: TestContext) {
     runs,
     setLinearState: (state: string) => (linearState = state),
     setExitCode: (code: number) => (exitCode = code),
+    setScriptExit: (script: string, code: number) => exitCodes.set(script, code),
     advance: (ms: number) => (now += ms),
   };
 }
@@ -142,6 +146,55 @@ test("a recorded receipt for the attempt stops dispatch; an unusable run waits b
   advance(61_000);
   await dispatch();
   assert.equal(runs.length, 2, "the attempt already has verification evidence");
+});
+
+// 07B: after AXL-2 merged, AXL-3's verified-ahead candidate sat on the old main and the gate could
+// never land it. A stale-candidate exit now triggers the trusted rebase, then verification again.
+test("a stale candidate is rebased and verified again on the next cycle", async (context) => {
+  const verifier = "/trusted/axiom/scripts/gitlab-verification-job.mjs";
+  const rebase = "/trusted/axiom/scripts/gitlab-rebase-candidate.mjs";
+  const { database, dispatch, runs, setLinearState, setScriptExit, advance, store } = await fixture(
+    context,
+    { WATCHER_GITLAB_REBASE_SCRIPT: rebase },
+  );
+  reserveGitLabLaunch(database.db, taskId);
+  setLinearState("In Review");
+  setScriptExit(verifier, 4);
+  setScriptExit(rebase, 0);
+  await dispatch();
+  assert.deepEqual(
+    runs.map((run) => run.script),
+    [verifier, rebase],
+  );
+  assert.deepEqual(Object.keys(runs[1].env).sort(), ["AXIOM_GITLAB_GATE_TOKEN_FILE", "PATH"]);
+  assert.equal(
+    store.countEventsWithBody(taskId, gitLabCandidateRebasedEvent, '{"slot":[1,1],"exitCode":0}'),
+    1,
+  );
+  await dispatch();
+  assert.equal(runs.length, 2, "short pause after a rebase");
+  advance(11_000);
+  setScriptExit(verifier, 0);
+  await dispatch();
+  assert.deepEqual(runs.at(-1)?.script, verifier, "the rebased head is verified");
+
+  setScriptExit(verifier, 4);
+  setScriptExit(rebase, 5);
+  advance(11_000);
+  await dispatch();
+  advance(30_000);
+  await dispatch();
+  assert.equal(runs.length, 5, "a refused rebase backs off like an unusable run");
+});
+
+test("without a rebase script a stale candidate only backs off", async (context) => {
+  const { database, dispatch, runs, setLinearState, setExitCode } = await fixture(context);
+  reserveGitLabLaunch(database.db, taskId);
+  setLinearState("In Review");
+  setExitCode(4);
+  await dispatch();
+  await dispatch();
+  assert.equal(runs.length, 1);
 });
 
 test("dispatch configuration must name an absolute verifier and the dedicated Linear identity", () => {

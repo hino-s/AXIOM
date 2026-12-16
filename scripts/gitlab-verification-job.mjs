@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 // slot from the Watcher DB (read-only), verifies the merge request head with the policy runner,
 // and hands the report to the Evidence Gate, which publishes receipts and merges only a passing,
 // still-current SHA. Exit 0: receipts published or nothing to do. Exit 3: no candidate yet.
+// Exit 4: the candidate's parent is not the current target head (re-base needed).
 const [taskId] = process.argv.slice(2);
 const env = process.env;
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
@@ -95,6 +96,14 @@ if (new URL(project.http_url_to_repo).origin !== instance.origin)
 if (mr.state !== "opened" || mr.sha === main.commit.id || verifiedHeads.includes(mr.sha)) {
   console.log(JSON.stringify({ taskId, attempt, candidate: false }));
   process.exit(3);
+}
+// The gate merges only a single commit on the current target head (fast-forward, no automatic
+// rebase). A candidate prepared on an older target is reported as stale (exit 4) without running
+// verification, so no verdict is formed for a head that cannot land; the Watcher re-bases it.
+const headCommit = await api(`/repository/commits/${mr.sha}`);
+if (headCommit.parent_ids?.length !== 1 || headCommit.parent_ids[0] !== main.commit.id) {
+  console.log(JSON.stringify({ taskId, attempt, head: mr.sha, base: main.commit.id, stale: true }));
+  process.exit(4);
 }
 
 const startedAt = new Date();
