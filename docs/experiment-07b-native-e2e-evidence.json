@@ -1,7 +1,7 @@
 {
   "experiment": "07B",
   "title": "Native End-to-End Execution",
-  "status": "integration-ready-blocked-on-host-trust",
+  "status": "resumed-after-power-loss; AXL-2 merged; AXL-3 waiting on stale base",
   "recordedAt": "2026-12-16T14:50:00+09:00",
   "repository": {
     "commit": "da599cf2e00e8d022dec672cff67e5ad7c7ee844",
@@ -394,5 +394,116 @@
   "acceptanceValidatedAgainstReference": {
     "cases": 21,
     "passed": 21
+  },
+  "crashRecovery": {
+    "recordedAt": "2026-12-17T08:40:00+09:00",
+    "interruption": {
+      "lastJournalWrite": "2026-12-16T16:18:23+09:00",
+      "bootStartedAt": "2026-12-17T08:06:15+09:00",
+      "bootId": "7c879f31-bb78-417d-9c3a-db820b9d263c"
+    },
+    "preservedSnapshot": "~/axiom-crash-snapshot-20261217T080824",
+    "journalIntegrity": "ok",
+    "stateAtInterruption": {
+      "AXL-1": {
+        "linear": "Canceled",
+        "slot": [1, 1],
+        "mr": 2,
+        "candidate": false
+      },
+      "AXL-2": {
+        "linear": "Todo",
+        "slot": [1, 1],
+        "mr": 3,
+        "candidate": false,
+        "workspace": "uncommitted edits to src/duration.ts, src/duration.test.ts"
+      },
+      "AXL-3": {
+        "linear": "Todo",
+        "started": false
+      }
+    },
+    "defects": [
+      {
+        "id": 1,
+        "symptom": "interrupted launch slot never released; resumed run fails before_run",
+        "fix": "watcher/scripts/recover-gitlab-launch.ts + recoverGitLabLaunch (reboot or observed-stop proof, once per reservation, no verdict, no candidate, open ticket)",
+        "test": "watcher/src/persistence/gitlab-launch-recovery.test.ts"
+      },
+      {
+        "id": 2,
+        "symptom": "Codex thread/start failed right after boot",
+        "cause": "deny_read glob enumeration of ~/.codex raced with a plugin install temp dir (ENOENT)",
+        "fix": null,
+        "status": "needs root change to /etc/codex/requirements.toml; transient"
+      },
+      {
+        "id": 3,
+        "symptom": "after_run of a failed launch pushed interrupted AXL-2 work as candidate 7fb6706",
+        "fix": "submit only when Linear state is the hand-off status; fail closed",
+        "test": ["scripts/gitlab-workspace-hook.test.mjs", "scripts/verification/handoff.test.mjs"]
+      },
+      {
+        "id": 4,
+        "symptom": "failed launches consumed AXL-2/AXL-3 slots again",
+        "fix": "released with observed-stop proof (events 36, 37)"
+      },
+      {
+        "id": 5,
+        "symptom": "correct AXL-2 candidate 2b97ddd judged 0/12 (0 reported)",
+        "cause": "Watcher unit UMask=0077 made staged files unreadable for container UID 65534; zero-result run treated as verdict",
+        "fix": "explicit modes; zero results => unusable (exit 2)",
+        "test": "scripts/verification/run-node-policy.test.mjs"
+      },
+      {
+        "id": 6,
+        "symptom": "identical tree after Rework would be reported unchanged, leaving no verifiable head",
+        "fix": "new commit when branch head already has a verdict",
+        "test": "scripts/verification/handoff.test.mjs"
+      }
+    ],
+    "operatorActions": [
+      "archived premature candidate 7fb6706 (bundle + diff, equal to crash-time workspace diff), reset lab-axl-2 to main with force-with-lease, restored workspace to uncommitted crash-time state",
+      "journal events 23, 36, 37: gitlab_launch_recovered (AXL-2 x2, AXL-3); AXL-1 refused (ticket closed)",
+      "kept false verdict verify-3-1 in journal; added operator note to AXL-2 in Linear",
+      "Symphony startup removed terminal AXL-1 workspace; content preserved in snapshot and AXL-1-lost-handoff.diff"
+    ],
+    "observedAfterResume": [
+      {
+        "at": "08:26:39",
+        "event": "Symphony stopped AXL-2 on In Review and ran after_run (lost-handoff fix observed live); head 2b97ddd"
+      },
+      {
+        "at": "08:27",
+        "event": "AXL-2 attempt 1 verdict failed (false negative, defect 5); Rework; retry slot [1,2]"
+      },
+      {
+        "at": "08:28",
+        "event": "AXL-3 handed off; after_run ran twice, one push (efffcd08)"
+      },
+      {
+        "at": "08:33",
+        "event": "AXL-2 attempt 2 6f49c797 passed 12/12; merge confirmed; Linear GitLab Merged"
+      },
+      {
+        "at": "08:33-",
+        "event": "AXL-3 efffcd08 passed 9/9 but gate refused unexpected-parent (main advanced); no receipt; waiting"
+      }
+    ],
+    "invariants": {
+      "doubleExecution": false,
+      "doubleMerge": false,
+      "staleEvidenceUsed": false
+    },
+    "checks": {
+      "watcherTests": "351/351",
+      "scriptTests": "24/24",
+      "symphonyCoreTest": "53/53",
+      "symphonyFullSuite": "297, 1 pre-existing timing flake (also 1/10 on baseline)",
+      "typecheck": "ok",
+      "lint": "ok",
+      "knip": "ok"
+    },
+    "codexSmokeAfterReboot": "turn completed, exact reply (2/2)"
   }
 }
