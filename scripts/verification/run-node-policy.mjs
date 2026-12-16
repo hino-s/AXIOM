@@ -140,23 +140,37 @@ function topLevelResults(tap) {
 }
 
 try {
+  // The container runs as UID 65534, so staged files must be world-readable whatever the
+  // caller's umask is (the Watcher unit runs with UMask=0077); set modes explicitly.
   chmodSync(stage, 0o755);
+  const stagedDirectory = (path) => {
+    mkdirSync(path, { recursive: true });
+    for (let directory = path; directory.startsWith(stage); directory = dirname(directory)) {
+      chmodSync(directory, 0o755);
+      if (directory === stage) break;
+    }
+  };
   const blobs = {};
   for (const path of [...policy.paths, ...policy.preservedPaths]) {
     const entry = git(["ls-tree", sha, "--", path]).toString();
     if (!/^100644 blob [0-9a-f]{40}\t/.test(entry)) throw new Error("Expected a regular file");
-    mkdirSync(join(stage, dirname(path)), { recursive: true, mode: 0o755 });
+    stagedDirectory(join(stage, dirname(path)));
     const bytes = git(["show", `${sha}:${path}`]);
-    writeFileSync(join(stage, path), bytes, { mode: 0o644 });
+    writeFileSync(join(stage, path), bytes);
+    chmodSync(join(stage, path), 0o644);
     if (policy.paths.includes(path)) blobs[path] = createHash("sha256").update(bytes).digest("hex");
   }
   const acceptanceName = ".acceptance/" + basename(policy.runner.acceptance);
-  mkdirSync(join(stage, ".acceptance"), { mode: 0o755 });
+  stagedDirectory(join(stage, ".acceptance"));
   copyFileSync(policy.runner.acceptance, join(stage, acceptanceName));
   chmodSync(join(stage, acceptanceName), 0o644);
 
   const acceptanceRun = execute(["--test", "--test-reporter=tap", acceptanceName]);
   const cases = topLevelResults(acceptanceRun.stdout);
+  // The acceptance file always holds at least one case, and even a candidate that fails to load
+  // is reported as a failing file. No TAP result at all means the runner itself did not work;
+  // that must never become a verdict about the candidate.
+  if (cases.length === 0) throw new Error("The acceptance run reported no results");
   const protectedAcceptance = cases.map(({ passed }) => passed);
   const testRun = execute(["--test", ...policy.runner.candidateTests]);
   const candidateTestsPassed = testRun.status === 0;
