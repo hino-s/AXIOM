@@ -1,7 +1,7 @@
 {
   "experiment": "07B",
   "title": "Native End-to-End Execution",
-  "status": "resumed-after-power-loss; AXL-2 merged; AXL-3 waiting on stale base",
+  "status": "resumed-after-power-loss; AXL-2 and AXL-3 merged",
   "recordedAt": "2026-12-16T14:50:00+09:00",
   "repository": {
     "commit": "da599cf2e00e8d022dec672cff67e5ad7c7ee844",
@@ -460,6 +460,16 @@
         "symptom": "identical tree after Rework would be reported unchanged, leaving no verifiable head",
         "fix": "new commit when branch head already has a verdict",
         "test": "scripts/verification/handoff.test.mjs"
+      },
+      {
+        "id": 7,
+        "symptom": "AXL-3 passing candidate never landed after AXL-2 merged (unexpected-parent, retried forever)",
+        "cause": "gate merges only a single commit on the current target; automatic rebase disabled; no resubmission path",
+        "fix": "verification job exits 4 for a stale parent (no verdict); Watcher runs scripts/gitlab-rebase-candidate.mjs (policy-path blobs onto new target, refuses conflict/out-of-scope/unexpected history, push with lease); new head verified from scratch",
+        "test": [
+          "scripts/verification/rebase.test.mjs",
+          "watcher/src/watcher/gitlab-verification-dispatch.test.ts"
+        ]
       }
     ],
     "operatorActions": [
@@ -487,7 +497,15 @@
       },
       {
         "at": "08:33-",
-        "event": "AXL-3 efffcd08 passed 9/9 but gate refused unexpected-parent (main advanced); no receipt; waiting"
+        "event": "AXL-3 efffcd08 passed 9/9 but gate refused unexpected-parent (main advanced); no receipt"
+      },
+      {
+        "at": "08:56",
+        "event": "verification job exit 4; Watcher rebased candidate to eb49523e (slug blobs identical to efffcd08, parent 6f49c797)"
+      },
+      {
+        "at": "08:57",
+        "event": "AXL-3 eb49523e passed 9/9; merge confirmed; Linear GitLab Merged"
       }
     ],
     "invariants": {
@@ -496,14 +514,22 @@
       "staleEvidenceUsed": false
     },
     "checks": {
-      "watcherTests": "351/351",
-      "scriptTests": "24/24",
+      "watcherTests": "353/353",
+      "scriptTests": "27/27",
       "symphonyCoreTest": "53/53",
       "symphonyFullSuite": "297, 1 pre-existing timing flake (also 1/10 on baseline)",
       "typecheck": "ok",
       "lint": "ok",
       "knip": "ok"
     },
-    "codexSmokeAfterReboot": "turn completed, exact reply (2/2)"
+    "codexSmokeAfterReboot": "turn completed, exact reply (2/2)",
+    "finalState": {
+      "main": ["7fb708df seed", "6f49c797 AXL-2", "eb49523e AXL-3"],
+      "linear": {
+        "AXL-1": "Canceled",
+        "AXL-2": "GitLab Merged",
+        "AXL-3": "GitLab Merged"
+      }
+    }
   }
 }
