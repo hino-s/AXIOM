@@ -231,6 +231,28 @@
   "gitlab": {
     "bootstrapTokenStoredOnVm": true,
     "scopes": ["api"],
-    "expiresAt": "2027-01-15"
+    "expiresAt": "2027-01-15",
+    "instanceVersion": "19.2.10",
+    "labProject": {
+      "id": 836,
+      "path": "hino-s/trust-boundary-lab-axiom-07b",
+      "visibility": "private",
+      "buildsAccessLevel": "disabled",
+      "mergeMethod": "ff",
+      "squashOption": "never",
+      "seeded": false,
+      "protected": false
+    },
+    "blocker": {
+      "automaticRebaseObservable": false,
+      "reason": "automatic_rebase_enabled is exposed in the Projects API from GitLab 19.4; existing gate rejects 19.x without the field",
+      "gateWeakened": false
+    }
+  },
+  "slack": {
+    "watcherBotAuth": true,
+    "botUser": "axiom_watcher",
+    "socketModeOpen": true,
+    "channelId": null
   }
 }
