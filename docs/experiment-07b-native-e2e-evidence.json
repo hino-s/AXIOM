@@ -1,0 +1,171 @@
+{
+  "experiment": "07B",
+  "title": "Native End-to-End Execution",
+  "status": "bootstrap-in-progress",
+  "recordedAt": "2026-12-16T11:55:38+09:00",
+  "repository": {
+    "commit": "da599cf2e00e8d022dec672cff67e5ad7c7ee844",
+    "remote": "http://192.168.0.24/hino-s/axiom.git",
+    "remoteVisibility": "public"
+  },
+  "environment": {
+    "os": "AlmaLinux 9.9",
+    "kernel": "5.14.0-741.34.1.el9_9.x86_64",
+    "vcpu": 8,
+    "memoryGiB": 30,
+    "swapGiB": 3.2,
+    "rootFreeGB": 20,
+    "user": { "name": "kenjiro", "uid": 1000, "passwordlessSudo": false },
+    "toolchain": {
+      "mise": "2026.12.8",
+      "node": "24.22.1",
+      "pnpm": "11.25.0",
+      "erlang": "28.5",
+      "elixir": "1.19.5-otp-28",
+      "git": "2.52.1",
+      "docker": null,
+      "podman": { "version": "5.8.2", "rootless": true },
+      "bubblewrap": "0.6.3",
+      "sqlite3Cli": null
+    },
+    "hermes": { "gatewayService": "active", "listen": ["127.0.0.1:56409"] },
+    "codex": {
+      "cli": "0.178.0",
+      "loginStatus": "chatgpt",
+      "appServerInitialized": true,
+      "accountPresent": true,
+      "modelTurn": {
+        "model": "gpt-6.3-astra",
+        "completed": true,
+        "exactReply": true,
+        "toolExecuted": false
+      },
+      "catalogModels": [
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ],
+      "pstack": {
+        "plugin": "pstack@cursor-plugins",
+        "enabled": true,
+        "skillDiscovered": "poteto-mode",
+        "usedInTurn": false
+      }
+    }
+  },
+  "bootstrap": {
+    "frozenInstall": "passed",
+    "watcherTests": { "total": 342, "passed": 342, "failed": 0 },
+    "experimentGateTests": { "total": 16, "passed": 16, "failed": 0 },
+    "typecheck": "passed",
+    "lint": "passed",
+    "knip": "passed",
+    "formatCheck": {
+      "result": "failed",
+      "files": ["docs/verification-prototype.md"],
+      "knownBeforeMigration": true
+    },
+    "symphonyInstance": {
+      "name": "axiom-lab",
+      "profile": "customize",
+      "build": "passed",
+      "binaryStarts": true,
+      "workflowConfigured": false
+    }
+  },
+  "trustBoundaryProbes": [
+    {
+      "id": "workspace-write-read",
+      "sandboxPolicy": { "type": "workspaceWrite", "networkAccess": true },
+      "workspaceCanaryReadable": true,
+      "codexHomeCanaryReadable": true
+    },
+    {
+      "id": "read-only-access-field",
+      "result": "rejected-by-app-server",
+      "message": "workspaceWrite.readOnlyAccess is no longer supported; use permissionProfile for restricted reads"
+    },
+    {
+      "id": "config-profile-deny",
+      "tool": "codex sandbox",
+      "canaryReadable": false,
+      "appliesToSymphonyTurns": false,
+      "reason": "Symphony sends sandboxPolicy on turn/start"
+    },
+    {
+      "id": "codex-home-requirements",
+      "path": "$CODEX_HOME/requirements.toml",
+      "loaded": false,
+      "codexHomeCanaryReadable": true,
+      "adminPath": "/etc/codex/requirements.toml"
+    }
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "name": "Linear task registration",
+      "status": "not-run",
+      "blocker": "isolated Linear team and API key"
+    },
+    { "step": 2, "name": "Task detection", "status": "not-run", "blocker": "Linear" },
+    {
+      "step": 3,
+      "name": "Launch slot reservation",
+      "status": "not-run",
+      "blocker": "requirement registration needs a GitLab MR binding"
+    },
+    {
+      "step": 4,
+      "name": "Symphony launches authenticated Codex",
+      "status": "not-run",
+      "prerequisiteObserved": "authenticated App Server turn on this VM"
+    },
+    {
+      "step": 5,
+      "name": "Implementation with pstack",
+      "status": "not-run",
+      "prerequisiteObserved": "pstack skill discovered"
+    },
+    { "step": 6, "name": "Direct workspace edits", "status": "not-run" },
+    {
+      "step": 7,
+      "name": "Candidate commit and MR",
+      "status": "not-run",
+      "blocker": "isolated GitLab project and scoped credentials"
+    },
+    {
+      "step": 8,
+      "name": "Independent verification starts automatically",
+      "status": "not-run",
+      "blocker": "no verification trigger job in the repository"
+    },
+    { "step": 9, "name": "Autonomous retry after failed verification", "status": "not-run" },
+    {
+      "step": 10,
+      "name": "Evidence Gate auto-merge",
+      "status": "not-run",
+      "blocker": "gate accepts only https or 127.0.0.1:8929 and a fixed 06B policy"
+    },
+    {
+      "step": 11,
+      "name": "Watcher confirms landing",
+      "status": "not-run",
+      "blocker": "Watcher read-only GitLab token"
+    },
+    {
+      "step": 12,
+      "name": "Linear and Slack sync",
+      "status": "not-run",
+      "blocker": "Watcher Slack app and Linear key"
+    }
+  ],
+  "mocksUsedAsSuccess": false
+}

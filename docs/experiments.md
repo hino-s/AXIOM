@@ -12,5 +12,6 @@ Reports and machine-readable evidence retain their original identifiers and expe
 | 06         | [Codex execution environment](codex-execution-environment.md)           | [Evidence JSON](codex-execution-environment-evidence.json) for auth availability and skill discovery                      |
 | 06B        | [Authenticated Codex integration](codex-production-like-integration.md) | [Evidence JSON](codex-production-like-integration-evidence.json) from Windows Codex and isolated GitLab                   |
 | 07         | [Native workflow integration](native-workflow-integration.md)           | [Evidence JSON](native-workflow-integration-evidence.json) for SQLite retry and launch tests with a Linear test transport |
+| 07B        | [Native end-to-end execution](experiment-07b-native-e2e.md)             | [Evidence JSON](experiment-07b-native-e2e-evidence.json) — VM bootstrap; end-to-end steps not yet run                     |
 
 Experiment 07B and subsequent work use the AXIOM repository. Historical reproduction paths and service names describe the environments used at the time.
