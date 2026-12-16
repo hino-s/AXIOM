@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fetchIssueState, isHandedOff } from "./handoff.mjs";
+import { fetchIssueState, headHasVerdict, isHandedOff } from "./handoff.mjs";
 
 const reply =
   (body, ok = true) =>
@@ -44,4 +44,59 @@ test("the ticket state is read from Linear and unobservable states fail closed",
   };
   assert.equal(await fetchIssueState("AXL-2", { apiKey, request: flaky }), "In Review");
   assert.equal(calls, 3);
+});
+
+// Regression for 07B: after a (false) failed verdict, resubmitting the same tree in Rework was
+// reported "unchanged" and left no new head to verify. The hook now asks whether the branch head
+// already has a verdict.
+test("a head with a recorded verdict is recognised from the Watcher journal", async (context) => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createDatabase } = await import("../../watcher/src/persistence/database.ts");
+  const { WatcherStore } = await import("../../watcher/src/persistence/store.ts");
+  const { linearTeams } = await import("../../watcher/src/watcher/runner.test-support.ts");
+  const root = mkdtempSync(join(tmpdir(), "axiom-handoff-verdict-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "watcher.db");
+  const database = createDatabase(path);
+  const store = new WatcherStore(database.db);
+  store.syncDefinitions(
+    [{ name: "service-a", url: "https://watcher.test/state", linearTeam: "workspace-a-eng" }],
+    linearTeams(),
+  );
+  store.replaceSnapshots({
+    "service-a": {
+      running: [{ issue_identifier: "ENG-1", state: "Rework" }],
+      retrying: [],
+      blocked: [],
+    },
+  });
+  const binding = {
+    kind: "requirement",
+    instance: "http://127.0.0.1:8929",
+    projectId: 1,
+    mrIid: 3,
+    target: "main",
+    policyVersion: "eng-1-v1",
+    taskId: "service-a:ENG-1",
+    generation: 1,
+  };
+  store.recordGitLabRequirement(binding);
+  const verified = "b".repeat(40);
+  store.recordGitLabReceipt({
+    ...binding,
+    kind: undefined,
+    head: verified,
+    base: "a".repeat(40),
+    verificationId: "verify-3-1",
+    attempt: 1,
+    verification: "failed",
+    failure: { expected: "e", observed: "o", reproduce: "r" },
+  });
+  database.close();
+  assert.equal(await headHasVerdict(path, verified), true);
+  assert.equal(await headHasVerdict(path, "c".repeat(40)), false);
+  assert.equal(await headHasVerdict(join(root, "missing.db"), verified), false);
+  assert.equal(await headHasVerdict(undefined, verified), false);
 });

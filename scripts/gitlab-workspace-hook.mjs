@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
-import { fetchIssueState, isHandedOff } from "./verification/handoff.mjs";
+import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 
 // Trusted Symphony workspace hook for GitLab-bound tickets.
@@ -74,9 +74,12 @@ const stagedTree = git(["write-tree"]).trim();
 if (
   previous !== base &&
   git(["rev-parse", `${previous}^`]).trim() === base &&
-  git(["rev-parse", `${previous}^{tree}`]).trim() === stagedTree
+  git(["rev-parse", `${previous}^{tree}`]).trim() === stagedTree &&
+  !(await headHasVerdict(env.AXIOM_WATCHER_DB, previous))
 ) {
-  // The branch already holds this exact candidate; a new SHA would only re-trigger verification.
+  // The branch already holds this exact candidate, still awaiting its verdict; a new SHA would
+  // only re-trigger verification. A head that already has a verdict cannot be verified for the
+  // next attempt, so resubmitting the same tree after Rework gets a fresh commit instead.
   git(["reset", "--quiet", "--soft", previous]);
   console.log(
     JSON.stringify({ submitted: false, identifier, reason: "unchanged", head: previous }),

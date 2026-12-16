@@ -38,3 +38,28 @@ export function isHandedOff(stateName, verifyStatus) {
     stateName.trim().toLowerCase() === verifyStatus.trim().toLowerCase()
   );
 }
+
+/**
+ * True when the Watcher journal holds a verification verdict for `head`. Read-only; an unreadable
+ * journal counts as "no verdict" so the hook never pushes a second head for an attempt by mistake.
+ */
+export async function headHasVerdict(watcherDb, head) {
+  if (typeof watcherDb !== "string" || !/^[0-9a-f]{40}$/.test(head ?? "")) return false;
+  try {
+    const { createDatabase } = await import("../../watcher/src/persistence/database.ts");
+    const { getGitLabTaskEvents } = await import("../../watcher/src/persistence/gitlab-journal.ts");
+    const { gitLabVerificationEvent } =
+      await import("../../watcher/src/domain/gitlab-reconciliation.ts");
+    const database = createDatabase(watcherDb, { readonly: true });
+    try {
+      return getGitLabTaskEvents(database.db).some(
+        (event) =>
+          event.type === gitLabVerificationEvent && JSON.parse(event.body ?? "null")?.head === head,
+      );
+    } finally {
+      database.close();
+    }
+  } catch {
+    return false;
+  }
+}
