@@ -2,12 +2,14 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
+import { fetchIssueState, isHandedOff } from "./verification/handoff.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 
 // Trusted Symphony workspace hook for GitLab-bound tickets.
 //   clone   (after_create): clone the lab project into the empty ticket workspace.
-//   submit  (after_run):    turn the agent's edits to policy-allowed files into exactly one commit
-//                           on top of the current main and push it to the ticket's MR branch.
+//   submit  (after_run):    once the ticket is in AXIOM_HANDOFF_STATUS, turn the agent's edits to
+//                           policy-allowed files into exactly one commit on top of the current main
+//                           and push it to the ticket's MR branch. Otherwise leave the workspace as is.
 // Codex's sandbox cannot write .git or read the implementer credential; only this hook pushes.
 const [action] = process.argv.slice(2);
 const env = process.env;
@@ -42,6 +44,20 @@ if (action === "clone") {
 }
 
 const policy = loadPolicy(join(policyDirectory, identifier + ".json"));
+// Publish only a handed-off candidate (see verification/handoff.mjs). Checked before touching git so
+// an interrupted or failed run leaves the workspace exactly as the agent left it.
+const handoffState = await fetchIssueState(identifier, { apiKey: env.LINEAR_API_KEY });
+if (!isHandedOff(handoffState, env.AXIOM_HANDOFF_STATUS)) {
+  console.log(
+    JSON.stringify({
+      submitted: false,
+      identifier,
+      reason: "not handed off",
+      state: handoffState ?? null,
+    }),
+  );
+  process.exit(0);
+}
 authenticated(["fetch", "--quiet", "origin", policy.target, branch]);
 const base = git(["rev-parse", `origin/${policy.target}`]).trim();
 // Stage only the files the verification policy allows the candidate to change.
