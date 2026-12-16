@@ -1,8 +1,8 @@
 {
   "experiment": "07B",
   "title": "Native End-to-End Execution",
-  "status": "bootstrap-in-progress",
-  "recordedAt": "2026-12-16T11:55:38+09:00",
+  "status": "integration-ready-blocked-on-host-trust",
+  "recordedAt": "2026-12-16T14:50:00+09:00",
   "repository": {
     "commit": "da599cf2e00e8d022dec672cff67e5ad7c7ee844",
     "remote": "http://192.168.0.24/hino-s/axiom.git",
@@ -127,6 +127,37 @@
       "loaded": false,
       "codexHomeCanaryReadable": true,
       "adminPath": "/etc/codex/requirements.toml"
+    },
+    {
+      "id": "managed-deny-v1",
+      "path": "/etc/codex/requirements.toml",
+      "codexHomeAuthReadable": false,
+      "configCanaryReadable": false,
+      "verifierDirReadable": false,
+      "sideEffect": "denying all of ~/.codex hides ~/.codex/tmp (arg0 helpers); every Codex start fails with a permissions.filesystem error",
+      "fix": "host-trust-update.sh v2 denies only credential/history/state files inside ~/.codex"
+    },
+    {
+      "id": "process-isolation",
+      "otherProcessEnvironReadable": false,
+      "reason": "sandbox PID namespace",
+      "inheritedEnvVisible": true,
+      "mitigation": "Symphony runs from a minimal env; Codex uses shell_environment_policy.inherit=core; Symphony unsets LINEAR_API_KEY before exec"
+    },
+    {
+      "id": "workspace-git-readonly",
+      "gitWritableFromSandbox": false,
+      "consequence": "trusted after_run hook creates the single candidate commit and pushes it; implementer token never enters the sandbox"
+    },
+    {
+      "id": "verification-container",
+      "runtime": "rootless podman",
+      "network": "none",
+      "rootfs": "read-only",
+      "user": "65534",
+      "capabilities": "none",
+      "cgroupControllers": ["memory", "pids"],
+      "cpuQuota": "unavailable (cpu controller not delegated); wall-clock timeouts apply"
     }
   ],
   "steps": [
@@ -134,71 +165,75 @@
       "step": 1,
       "name": "Linear task registration",
       "status": "not-run",
-      "blocker": "Symphony WORKFLOW.md and Watcher config not yet configured"
+      "blocker": "tickets AXL-1/AXL-2 created in Backlog; Watcher needs Slack channel ID"
     },
     {
       "step": 2,
       "name": "Task detection",
       "status": "not-run",
-      "blocker": "Symphony WORKFLOW.md and Watcher config not yet configured"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 3,
       "name": "Launch slot reservation",
       "status": "not-run",
-      "blocker": "requirement registration needs a GitLab MR binding"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 4,
       "name": "Symphony launches authenticated Codex",
       "status": "not-run",
-      "prerequisiteObserved": "authenticated App Server turn on this VM"
+      "prerequisiteObserved": "authenticated App Server turn on this VM",
+      "blocker": "Codex blocked by host deny-list v1 until v2 is applied"
     },
     {
       "step": 5,
       "name": "Implementation with pstack",
       "status": "not-run",
-      "prerequisiteObserved": "pstack skill discovered"
+      "prerequisiteObserved": "pstack skill discovered",
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 6,
       "name": "Direct workspace edits",
-      "status": "not-run"
+      "status": "not-run",
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 7,
       "name": "Candidate commit and MR",
       "status": "not-run",
-      "blocker": "isolated GitLab project and scoped credentials"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 8,
       "name": "Independent verification starts automatically",
       "status": "not-run",
-      "blocker": "no verification trigger job in the repository"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 9,
       "name": "Autonomous retry after failed verification",
-      "status": "not-run"
+      "status": "not-run",
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 10,
       "name": "Evidence Gate auto-merge",
       "status": "not-run",
-      "blocker": "gate accepts only https or 127.0.0.1:8929 and a fixed 06B policy"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 11,
       "name": "Watcher confirms landing",
       "status": "not-run",
-      "blocker": "Watcher read-only GitLab token"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     },
     {
       "step": 12,
       "name": "Linear and Slack sync",
       "status": "not-run",
-      "blocker": "Watcher Slack app and Linear key"
+      "blocker": "Codex host deny-list v2 and Slack channel ID"
     }
   ],
   "mocksUsedAsSuccess": false,
@@ -229,24 +264,72 @@
     }
   },
   "gitlab": {
-    "bootstrapTokenStoredOnVm": true,
-    "scopes": ["api"],
-    "expiresAt": "2027-01-15",
-    "instanceVersion": "19.2.10",
+    "sharedInstance": {
+      "url": "http://192.168.0.24",
+      "version": "19.2.10",
+      "https": false,
+      "automaticRebaseObservable": false,
+      "usedForExperiment": false,
+      "labProjectCreatedThenUnused": {
+        "id": 836,
+        "path": "hino-s/trust-boundary-lab-axiom-07b"
+      },
+      "bootstrapTokenNoLongerNeeded": true
+    },
+    "isolatedInstance": {
+      "url": "http://127.0.0.1:8929",
+      "listen": "loopback-only",
+      "image": "docker.io/gitlab/gitlab-ce@sha256:daf143372954629f0d7e440980a89285afb66aa69027f90a8dff853d1809af70",
+      "version": "19.6.4",
+      "revision": "f3356b5e693",
+      "runtime": "rootless podman quadlet axiom-gitlab.service"
+    },
     "labProject": {
-      "id": 836,
-      "path": "hino-s/trust-boundary-lab-axiom-07b",
+      "id": 1,
+      "path": "root/trust-boundary-lab-axl-07b",
       "visibility": "private",
       "buildsAccessLevel": "disabled",
       "mergeMethod": "ff",
       "squashOption": "never",
-      "seeded": false,
-      "protected": false
+      "automaticRebaseEnabled": false,
+      "seedCommit": "7fb708df5a3ccfd414a52818c99859fa9e2b1a17",
+      "protectedBranches": [
+        {
+          "name": "main",
+          "push": [0],
+          "merge": [40],
+          "allowForcePush": false
+        }
+      ],
+      "gateSettingsCheck": "accepted"
     },
-    "blocker": {
-      "automaticRebaseObservable": false,
-      "reason": "automatic_rebase_enabled is exposed in the Projects API from GitLab 19.4; existing gate rejects 19.x without the field",
-      "gateWeakened": false
+    "tokens": [
+      {
+        "name": "axiom-implementer",
+        "role": "Developer",
+        "scopes": ["read_repository", "write_repository"],
+        "holder": "Symphony after_create/after_run hooks only"
+      },
+      {
+        "name": "axiom-evidence-gate",
+        "role": "Maintainer",
+        "scopes": ["api"],
+        "holder": "verification job and binding hook"
+      },
+      {
+        "name": "axiom-watcher",
+        "role": "Reporter",
+        "scopes": ["read_api"],
+        "holder": "Watcher"
+      }
+    ],
+    "probes": {
+      "implementerApi": 403,
+      "implementerPushMain": "rejected (protected branch)",
+      "implementerPushLabBranch": "accepted",
+      "watcherReadMain": 200,
+      "watcherCreateBranch": 403,
+      "emptyMergeRequestBeforeCandidate": "accepted (probe MR !1, closed)"
     }
   },
   "slack": {
@@ -254,5 +337,62 @@
     "botUser": "axiom_watcher",
     "socketModeOpen": true,
     "channelId": null
+  },
+  "implementation": {
+    "commit": "f843f08",
+    "changes": [
+      "scripts/verification/policy.mjs: trusted JSON policy loader (paths, preserved paths, size, acceptance count, pinned runner image)",
+      "scripts/policies/codex-workflow-v1.json: 06B policy moved out of the gate",
+      "scripts/codex-workflow-gate.mjs: policy-driven; same tree, blob, parent, protected-branch and launch checks",
+      "watcher/src/domain/gitlab-reconciliation.ts: policy identifier format check instead of a hard-coded list",
+      "scripts/verification/run-node-policy.mjs: generic node-test runner in an isolated container",
+      "scripts/gitlab-workspace-hook.mjs: Symphony clone/submit hooks",
+      "scripts/gitlab-bind-task.mjs: binds a ticket to its MR and publishes the requirement before the first launch",
+      "scripts/gitlab-verification-job.mjs: verifies the current attempt's candidate and invokes the gate",
+      "watcher/src/watcher/gitlab-verification-dispatch.ts: starts verification when the current attempt hands off"
+    ],
+    "checks": {
+      "watcherTests": {
+        "total": 345,
+        "passed": 345
+      },
+      "scriptTests": {
+        "total": 18,
+        "passed": 18
+      },
+      "typecheck": "passed",
+      "lint": "passed",
+      "knip": "passed",
+      "formatCheck": "known docs/verification-prototype.md only"
+    },
+    "runnerSmoke": {
+      "correctCandidate": {
+        "acceptance": "9/9",
+        "exit": 0
+      },
+      "stubCandidate": {
+        "acceptance": "0/9",
+        "exit": 1,
+        "feedback": "per-case error lines"
+      }
+    }
+  },
+  "tasks": [
+    {
+      "identifier": "AXL-1",
+      "policy": "axl-1-slug-v1",
+      "acceptanceCount": 9,
+      "purpose": "first-pass success"
+    },
+    {
+      "identifier": "AXL-2",
+      "policy": "axl-2-duration-v1",
+      "acceptanceCount": 12,
+      "purpose": "verification failure then autonomous retry (not forced; recorded as observed)"
+    }
+  ],
+  "acceptanceValidatedAgainstReference": {
+    "cases": 21,
+    "passed": 21
   }
 }

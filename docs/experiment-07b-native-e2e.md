@@ -36,12 +36,41 @@ Symphony は `turn/start` で `sandboxPolicy` を送る。runbook の `workspace
 
 候補の独立検証は rootless Podman で、認証ストアやホームをマウントせずに実行できる。実装エージェントの読み取り制限には、`/etc/codex/requirements.toml` の `deny_read` か、別の Linux ユーザーが必要である。どちらも root 権限が要る。
 
-## 未実施（外部の前提が不足）
+## Phase 2 — 通常経路の接続（2026-12-16）
 
-Linear の隔離チームと API キー、Watcher 用 Slack アプリ、隔離 GitLab プロジェクトと権限を分けたトークンがまだない。そのため Experiment 07B の 1〜12 はすべて未実施である。モックや代替の応答で成功扱いにしていない。
+### GitLab
 
-現行のゲートスクリプトには、07B の前に解消が必要な制約がある。
+共有 GitLab（`192.168.0.24`、19.2.10）は HTTPS で待ち受けず、Projects API に `automatic_rebase_enabled` が現れない（19.4 で追加）。既存ゲートは自動リベース無効を確認できない 19.x を拒否するため、条件を緩めずに 06B と同じ構成を採用した。rootless Podman の GitLab CE 19.6.4（digest 固定）を `127.0.0.1:8929` だけで待ち受けさせ、平文がホスト外に出ないようにした。共有側に作成したプロジェクト 836 と bootstrap PAT は使用しない。
 
-- `scripts/codex-workflow-gate.mjs` は `https:` か `http://127.0.0.1:8929` 以外の GitLab を拒否する。この VM の GitLab は `http://192.168.0.24`。
-- ゲートのポリシー（`codex-workflow-v1`）は 06B の2ファイルに固定されている。
-- 最初の起動予約には、MR IID を含む要求の登録が必要。Linear チケットから MR を用意し要求を登録する主体と、候補 push 時に独立検証を起動するジョブは、まだリポジトリにない（07 の報告どおり）。
+隔離プロジェクト `root/trust-boundary-lab-axl-07b`（ID 1）は private、CI 無効、fast-forward、squash 禁止、`automatic_rebase_enabled: false`。`main` は push 0・merge 40 の保護ルール1件だけ。既存の `requireLab` と `requireMergeSettings` が設定を受理した。
+
+| 主体          | ロール・スコープ                   | 保持者                   | 観測                                                       |
+| ------------- | ---------------------------------- | ------------------------ | ---------------------------------------------------------- |
+| 実装          | Developer、`read/write_repository` | Symphony のフックだけ    | API は 403、`main` への push は保護ブランチで拒否          |
+| Evidence Gate | Maintainer、`api`                  | 検証ジョブと紐づけフック | 候補前の空 MR を作成できる（プローブ MR !1、クローズ済み） |
+| Watcher       | Reporter、`read_api`               | Watcher                  | 読み取り 200、ブランチ作成 403                             |
+
+### 信頼境界
+
+| 観測                               | 結果                                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `/etc/codex/requirements.toml` v1  | 認証ストア・`~/.config/axiom`・検証ディレクトリは読めない。ただし `~/.codex/tmp` も隠れ、Codex が起動しない |
+| 他プロセスの `/proc/<pid>/environ` | サンドボックスの PID 名前空間で見えない                                                                     |
+| 継承した環境変数                   | 見える。Symphony を最小環境で起動し、Codex は `inherit=core`、Symphony が `LINEAR_API_KEY` を unset         |
+| Workspace の `.git`                | サンドボックスから書けない。候補コミットと push は信頼された `after_run` フックが行う                       |
+| 検証コンテナ                       | ネットワークなし、読み取り専用 root、UID 65534、capability なし。cgroup は memory と pids のみ委譲          |
+
+v1 の副作用を直す v2（`~/.codex` の認証・履歴・状態ファイルだけを拒否）は root 権限の適用待ち。適用後にカナリアで再確認するまで候補コードは実行しない。
+
+### 実装した接続
+
+- 検証ポリシーを信頼側の JSON に分離した。ゲートは変更可能ファイル、不変ファイル、サイズ、受け入れケース数をポリシーから読む。06B のポリシーは `scripts/policies/codex-workflow-v1.json` に移し、Watcher はポリシー ID の形式だけを確認する。
+- `after_create` で clone し、チケットを MR に紐づけて要求を inbox に登録する。`before_run` は既存の起動枠予約を使う。`after_run` はポリシーが許すファイルだけを `main` の上の1コミットにして push する。
+- Watcher の定期処理が、現在の試行が `In Review` に引き渡された時点で検証ジョブを起動する。ジョブは SQLite の現行枠を読み、MR の head を隔離コンテナで検証し、ゲートに渡す。既存の status hook は GitLab 管理タスクでは抑止されるため使わない。
+- Watcher 345件、スクリプト18件、型チェック、Lint、Knip が成功。正しい候補は受け入れ 9/9 で終了コード0、スタブは 0/9 でケースごとの失敗内容を返した。
+
+タスクは AXL-1（初回合格を想定）と AXL-2（検証失敗からの再試行を観測する対象）。受け入れケースは検証側だけが保持し、参照実装で 21/21 の整合を確認した。AXL-2 の失敗は誘発しない。初回で合格した場合はその結果を記録する。
+
+## 未実施
+
+Experiment 07B の 1〜12 は未実施。Codex の読み取り境界 v2 の適用と Watcher の Slack チャンネル ID が残る。モックや代替の応答で成功扱いにしていない。
