@@ -563,6 +563,8 @@ defmodule SymphonyElixir.Orchestrator do
 
         if cleanup_workspace do
           cleanup_issue_workspace(Map.get(running_entry, :issue, identifier), running_entry)
+        else
+          run_stopped_after_run_hook(running_entry, identifier, state.task_supervisor)
         end
 
         %{
@@ -575,6 +577,23 @@ defmodule SymphonyElixir.Orchestrator do
 
       _ ->
         release_issue_claim(state, issue_id)
+    end
+  end
+
+  # Stopping the agent task skips the `after` block that normally runs `after_run`, so run the hook
+  # for the stopped run here. Terminal issues are cleaned up instead and skip the hook.
+  defp run_stopped_after_run_hook(running_entry, identifier, task_supervisor) do
+    case Map.get(running_entry, :workspace_path) do
+      workspace when is_binary(workspace) and workspace != "" ->
+        issue = Map.get(running_entry, :issue, identifier)
+        worker_host = Map.get(running_entry, :worker_host)
+
+        Task.Supervisor.start_child(task_supervisor, fn ->
+          Workspace.run_after_run_hook(workspace, issue, worker_host)
+        end)
+
+      _ ->
+        :ok
     end
   end
 
