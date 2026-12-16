@@ -52,8 +52,11 @@ async function fixture(context: TestContext) {
   });
   store.recordGitLabRequirement(requirement);
   const afterReboot = (heads: { mergeRequestHead?: string; targetHead?: string } = {}) => ({
-    bootStartedAt: new Date(Date.now() + 60_000),
-    bootId: "boot-2",
+    holder: {
+      proof: "rebooted" as const,
+      bootStartedAt: new Date(Date.now() + 60_000),
+      bootId: "boot-2",
+    },
     mergeRequestHead: main,
     targetHead: main,
     ...heads,
@@ -90,13 +93,40 @@ test("a reservation from the current boot is never released", async (context) =>
   reserveGitLabLaunch(database.db, taskId);
   const result = recoverGitLabLaunch(database.db, taskId, {
     ...afterReboot(),
-    bootStartedAt: new Date(Date.now() - 3_600_000),
+    holder: {
+      proof: "rebooted",
+      bootId: "boot-1",
+      bootStartedAt: new Date(Date.now() - 3_600_000),
+    },
   });
   assert.deepEqual(result, {
     recovered: false,
     reason: "reservation was made in the current boot",
   });
   assert.equal(count(gitLabLaunchRecoveredEvent), 0);
+  assert.equal(reserveGitLabLaunch(database.db, taskId), undefined);
+});
+
+test("a launch that failed in the current boot is released only on an observed stop", async (context) => {
+  const { database, afterReboot, count } = await fixture(context);
+  reserveGitLabLaunch(database.db, taskId);
+  const stopped = (observedAt: Date, detail = "symphony down; no process in workspace") => ({
+    ...afterReboot(),
+    holder: { proof: "stopped" as const, observedAt, detail },
+  });
+  assert.equal(
+    recoverGitLabLaunch(database.db, taskId, stopped(new Date(Date.now() - 60_000))).recovered,
+    false,
+    "an observation older than the reservation proves nothing",
+  );
+  assert.equal(
+    recoverGitLabLaunch(database.db, taskId, stopped(new Date(Date.now() + 1_000), " ")).recovered,
+    false,
+  );
+  assert.equal(count(gitLabLaunchRecoveredEvent), 0);
+  const result = recoverGitLabLaunch(database.db, taskId, stopped(new Date(Date.now() + 1_000)));
+  assert.equal(result.recovered, true);
+  assert.equal(reserveGitLabLaunch(database.db, taskId), 1);
   assert.equal(reserveGitLabLaunch(database.db, taskId), undefined);
 });
 

@@ -221,9 +221,13 @@ function countSlotEvents(events: TaskEvent[], type: string, generation: number, 
 }
 
 export interface GitLabLaunchRecoveryEvidence {
-  /** Start of the current host boot; the reservation must predate it so its holder is dead. */
-  bootStartedAt: Date;
-  bootId: string;
+  /**
+   * Why the reservation's holder cannot be alive: the host rebooted after the reservation, or the
+   * operator stopped Symphony and observed no process left in the ticket workspace.
+   */
+  holder:
+    | { proof: "rebooted"; bootId: string; bootStartedAt: Date }
+    | { proof: "stopped"; observedAt: Date; detail: string };
   /** Head of the task's merge request and of its target branch, read from GitLab just now. */
   mergeRequestHead: string;
   targetHead: string;
@@ -234,11 +238,12 @@ export type GitLabLaunchRecovery =
   | { recovered: false; reason: string };
 
 /**
- * Releases the current launch slot of a GitLab-bound task after a host crash so Symphony can
- * resume the same implementation attempt from its workspace. Only a reservation made before the
- * current boot (its holder cannot be alive), without a verification verdict and without a
- * submitted candidate can be released, and only once per reservation. Anything else is refused:
- * a submitted candidate belongs to verification, not to a second run of the attempt.
+ * Releases the current launch slot of a GitLab-bound task whose holder died (host crash, or a
+ * launch that failed after Symphony was stopped) so Symphony can resume the same implementation
+ * attempt from its workspace. Requires proof the holder is gone (a reboot after the reservation,
+ * or an operator observation that Symphony is stopped), no verification verdict and no submitted
+ * candidate; each reservation is released at most once. Anything else is refused: a submitted
+ * candidate belongs to verification, not to a second run of the attempt.
  */
 export function recoverGitLabLaunch(
   db: WatcherDatabase,
@@ -271,8 +276,14 @@ export function recoverGitLabLaunch(
       });
       if (verified) return { recovered: false, reason: "attempt already has a verdict" };
       const reservedAt = new Date(launch.createdAt);
-      if (!(reservedAt.getTime() < evidence.bootStartedAt.getTime()))
+      const { holder } = evidence;
+      if (holder.proof === "rebooted" && !(reservedAt.getTime() < holder.bootStartedAt.getTime()))
         return { recovered: false, reason: "reservation was made in the current boot" };
+      if (
+        holder.proof === "stopped" &&
+        (!(reservedAt.getTime() < holder.observedAt.getTime()) || !holder.detail.trim())
+      )
+        return { recovered: false, reason: "the holder was not observed stopped" };
       if (
         !/^[0-9a-f]{40}$/.test(evidence.mergeRequestHead) ||
         !/^[0-9a-f]{40}$/.test(evidence.targetHead)
@@ -288,8 +299,10 @@ export function recoverGitLabLaunch(
           slot: [generation, attempt],
           launchEventId: launch.id,
           reservedAt: reservedAt.toISOString(),
-          bootId: evidence.bootId,
-          bootStartedAt: evidence.bootStartedAt.toISOString(),
+          holder:
+            holder.proof === "rebooted"
+              ? { ...holder, bootStartedAt: holder.bootStartedAt.toISOString() }
+              : { ...holder, observedAt: holder.observedAt.toISOString() },
           mergeRequestHead: evidence.mergeRequestHead,
           targetHead: evidence.targetHead,
         }),

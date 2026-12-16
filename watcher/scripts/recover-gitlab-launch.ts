@@ -1,17 +1,25 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { isAbsolute, sep } from "node:path";
+import { eq } from "drizzle-orm";
 import { deriveGitLabTaskState } from "../src/domain/gitlab-task-state.ts";
 import { createDatabase } from "../src/persistence/database.ts";
-import { getGitLabTaskEvents, recoverGitLabLaunch } from "../src/persistence/gitlab-journal.ts";
+import {
+  getGitLabTaskEvents,
+  recoverGitLabLaunch,
+  type GitLabLaunchRecoveryEvidence,
+} from "../src/persistence/gitlab-journal.ts";
+import { services } from "../src/persistence/schema.ts";
 import { taskIdFor, WatcherStore } from "../src/persistence/store.ts";
 
-// Host-crash recovery for a GitLab-bound task. Releases the current launch reservation when the
-// host rebooted after it was made (so no holder survives) and GitLab shows no submitted candidate,
-// letting Symphony resume the same implementation attempt from the preserved workspace.
-//   node recover-gitlab-launch.ts <watcher-db> <service> <IDENTIFIER>
-// Reads GitLab with the read-only token in AXIOM_GITLAB_READ_TOKEN_FILE. Prints one JSON line;
-// exit 0 when released, 1 when refused (the reason says why).
-const [path, service, identifier] = process.argv.slice(2);
+// Crash recovery for a GitLab-bound task. Releases the current launch reservation when its holder
+// is provably gone and GitLab shows no submitted candidate, letting Symphony resume the same
+// implementation attempt from the preserved workspace.
+//   node recover-gitlab-launch.ts <watcher-db> <service> <IDENTIFIER> [<workspace>]
+// Holder proof: the host rebooted after the reservation; otherwise (reservation from this boot,
+// e.g. a launch that failed) Symphony's state API must be unreachable and no process may have its
+// working directory inside <workspace>. Reads GitLab with the read-only token in
+// AXIOM_GITLAB_READ_TOKEN_FILE. Prints one JSON line; exit 0 when released, 1 when refused.
+const [path, service, identifier, workspace] = process.argv.slice(2);
 const env = process.env;
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const projectId = Number(env.AXIOM_GITLAB_PROJECT_ID);
@@ -22,6 +30,7 @@ if (
   !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
   !/^[\w-]+$/.test(service ?? "") ||
   !/^[A-Z][A-Z0-9]*-[0-9]+$/.test(identifier ?? "") ||
+  (workspace !== undefined && (!isAbsolute(workspace) || !workspace.endsWith(sep + identifier))) ||
   (instance.protocol !== "https:" && instance.origin !== "http://127.0.0.1:8929") ||
   !Number.isSafeInteger(projectId) ||
   projectId < 1 ||
@@ -29,11 +38,38 @@ if (
 )
   throw new Error("Expected a Watcher DB path, service, Linear identifier and GitLab read config");
 
-function bootEvidence() {
+function rebootProof(): GitLabLaunchRecoveryEvidence["holder"] {
   const btime = /^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1];
   if (!btime) throw new Error("Host boot time is not observable");
   const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
-  return { bootStartedAt: new Date(Number(btime) * 1_000), bootId };
+  return { proof: "rebooted", bootStartedAt: new Date(Number(btime) * 1_000), bootId };
+}
+
+/** Undefined unless Symphony is down and nothing runs inside the ticket workspace. */
+async function stoppedProof(
+  stateUrl: string | undefined,
+): Promise<GitLabLaunchRecoveryEvidence["holder"] | undefined> {
+  if (!workspace || !stateUrl) return undefined;
+  const reachable = await fetch(stateUrl, { signal: AbortSignal.timeout(3_000) }).then(
+    () => true,
+    () => false,
+  );
+  if (reachable) return undefined;
+  const inside = readdirSync("/proc").filter((pid) => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      const cwd = readlinkSync(`/proc/${pid}/cwd`);
+      return cwd === workspace || cwd.startsWith(workspace + sep);
+    } catch {
+      return false;
+    }
+  });
+  if (inside.length > 0) return undefined;
+  return {
+    proof: "stopped",
+    observedAt: new Date(),
+    detail: `${stateUrl} unreachable; no process with cwd in ${workspace}`,
+  };
 }
 
 // A closed ticket keeps its reservation: its requirement may already be re-registered elsewhere,
@@ -76,11 +112,25 @@ try {
     api(`/repository/branches/${requirement.target}`),
   ]);
   if (mr.state !== "opened") throw new Error(`Merge request is ${String(mr.state)}`);
-  const result = recoverGitLabLaunch(database.db, taskId, {
-    ...bootEvidence(),
+  const heads = {
     mergeRequestHead: String(mr.sha),
     targetHead: String((target.commit as { id?: unknown } | undefined)?.id),
-  });
+  };
+  let result = recoverGitLabLaunch(database.db, taskId, { holder: rebootProof(), ...heads });
+  if (!result.recovered && result.reason === "reservation was made in the current boot") {
+    const stateUrl = database.db
+      .select({ url: services.url })
+      .from(services)
+      .where(eq(services.name, service))
+      .get()?.url;
+    const holder = await stoppedProof(stateUrl);
+    if (holder) result = recoverGitLabLaunch(database.db, taskId, { holder, ...heads });
+    else
+      result = {
+        recovered: false,
+        reason: "reservation was made in the current boot and its holder may still be running",
+      };
+  }
   console.log(JSON.stringify({ taskId, mrIid: requirement.mrIid, ...result }));
   if (!result.recovered) process.exitCode = 1;
 } finally {
