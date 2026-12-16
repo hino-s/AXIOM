@@ -15,7 +15,11 @@
     "memoryGiB": 30,
     "swapGiB": 3.2,
     "rootFreeGB": 20,
-    "user": { "name": "kenjiro", "uid": 1000, "passwordlessSudo": false },
+    "user": {
+      "name": "kenjiro",
+      "uid": 1000,
+      "passwordlessSudo": false
+    },
     "toolchain": {
       "mise": "2026.12.8",
       "node": "24.22.1",
@@ -24,11 +28,17 @@
       "elixir": "1.19.5-otp-28",
       "git": "2.52.1",
       "docker": null,
-      "podman": { "version": "5.8.2", "rootless": true },
+      "podman": {
+        "version": "5.8.2",
+        "rootless": true
+      },
       "bubblewrap": "0.6.3",
       "sqlite3Cli": null
     },
-    "hermes": { "gatewayService": "active", "listen": ["127.0.0.1:56409"] },
+    "hermes": {
+      "gatewayService": "active",
+      "listen": ["127.0.0.1:56409"]
+    },
     "codex": {
       "cli": "0.178.0",
       "loginStatus": "chatgpt",
@@ -63,8 +73,16 @@
   },
   "bootstrap": {
     "frozenInstall": "passed",
-    "watcherTests": { "total": 342, "passed": 342, "failed": 0 },
-    "experimentGateTests": { "total": 16, "passed": 16, "failed": 0 },
+    "watcherTests": {
+      "total": 342,
+      "passed": 342,
+      "failed": 0
+    },
+    "experimentGateTests": {
+      "total": 16,
+      "passed": 16,
+      "failed": 0
+    },
     "typecheck": "passed",
     "lint": "passed",
     "knip": "passed",
@@ -84,7 +102,10 @@
   "trustBoundaryProbes": [
     {
       "id": "workspace-write-read",
-      "sandboxPolicy": { "type": "workspaceWrite", "networkAccess": true },
+      "sandboxPolicy": {
+        "type": "workspaceWrite",
+        "networkAccess": true
+      },
       "workspaceCanaryReadable": true,
       "codexHomeCanaryReadable": true
     },
@@ -113,9 +134,14 @@
       "step": 1,
       "name": "Linear task registration",
       "status": "not-run",
-      "blocker": "isolated Linear team and API key"
+      "blocker": "Symphony WORKFLOW.md and Watcher config not yet configured"
     },
-    { "step": 2, "name": "Task detection", "status": "not-run", "blocker": "Linear" },
+    {
+      "step": 2,
+      "name": "Task detection",
+      "status": "not-run",
+      "blocker": "Symphony WORKFLOW.md and Watcher config not yet configured"
+    },
     {
       "step": 3,
       "name": "Launch slot reservation",
@@ -134,7 +160,11 @@
       "status": "not-run",
       "prerequisiteObserved": "pstack skill discovered"
     },
-    { "step": 6, "name": "Direct workspace edits", "status": "not-run" },
+    {
+      "step": 6,
+      "name": "Direct workspace edits",
+      "status": "not-run"
+    },
     {
       "step": 7,
       "name": "Candidate commit and MR",
@@ -147,7 +177,11 @@
       "status": "not-run",
       "blocker": "no verification trigger job in the repository"
     },
-    { "step": 9, "name": "Autonomous retry after failed verification", "status": "not-run" },
+    {
+      "step": 9,
+      "name": "Autonomous retry after failed verification",
+      "status": "not-run"
+    },
     {
       "step": 10,
       "name": "Evidence Gate auto-merge",
@@ -167,5 +201,36 @@
       "blocker": "Watcher Slack app and Linear key"
     }
   ],
-  "mocksUsedAsSuccess": false
+  "mocksUsedAsSuccess": false,
+  "humanDecisions": [
+    {
+      "at": "2026-12-16",
+      "decision": "GitLab repository stays public and HTTP (http://192.168.0.24) is accepted; instance is local-only"
+    }
+  ],
+  "linear": {
+    "workspace": "hino-s",
+    "team": "AXL",
+    "project": {
+      "name": "AXIOM Experiment 07B",
+      "slugId": "c50ba1512fa5",
+      "url": "https://linear.app/hino-s/project/axiom-experiment-07b-c50ba1512fa5"
+    },
+    "statuses": {
+      "active": ["Todo", "In Progress", "Rework"],
+      "verificationWait": "In Review",
+      "retryTarget": "Rework",
+      "mergeMirror": "GitLab Merged",
+      "terminal": ["Done", "Canceled", "Duplicate"],
+      "created": ["Rework", "GitLab Merged"],
+      "notCreated": {
+        "Merging": "Evidence Gate merges; land skill is not used"
+      }
+    }
+  },
+  "gitlab": {
+    "bootstrapTokenStoredOnVm": true,
+    "scopes": ["api"],
+    "expiresAt": "2027-01-15"
+  }
 }
