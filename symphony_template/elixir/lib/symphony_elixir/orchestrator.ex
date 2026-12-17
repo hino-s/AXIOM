@@ -39,6 +39,8 @@ defmodule SymphonyElixir.Orchestrator do
       claimed: MapSet.new(),
       blocked: %{},
       retry_attempts: %{},
+      # Monitor ref => issue id of running hand-off after_run hooks (see terminate_running_issue/3).
+      hand_off_hooks: %{},
       codex_totals: nil,
       codex_rate_limits: nil
     ]
@@ -131,7 +133,7 @@ defmodule SymphonyElixir.Orchestrator do
       ) do
     case find_issue_id_for_ref(running, ref) do
       nil ->
-        {:noreply, state}
+        {:noreply, release_hand_off_hook(state, ref, reason)}
 
       issue_id ->
         {running_entry, state} = pop_running_entry(state, issue_id)
@@ -186,14 +188,6 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   def handle_info({:codex_worker_update, _issue_id, _update}, state), do: {:noreply, state}
-
-  def handle_info({:hand_off_hook_finished, issue_id}, %State{} = state) do
-    if Map.has_key?(state.running, issue_id) do
-      {:noreply, state}
-    else
-      {:noreply, %{state | claimed: MapSet.delete(state.claimed, issue_id)}}
-    end
-  end
 
   def handle_info({:retry_issue, issue_id, retry_token}, state) do
     result =
@@ -573,25 +567,30 @@ defmodule SymphonyElixir.Orchestrator do
 
         stop_running_task(pid, ref, state.task_supervisor)
 
-        hook_started =
+        hook_ref =
           case mode do
             :cleanup ->
               cleanup_issue_workspace(Map.get(running_entry, :issue, identifier), running_entry)
-              false
+              nil
 
             :keep ->
-              false
+              nil
 
             :hand_off ->
-              run_hand_off_after_run_hook(running_entry, identifier, issue_id, state.task_supervisor)
+              run_hand_off_after_run_hook(running_entry, identifier, state.task_supervisor)
           end
 
         %{
           state
           | running: Map.delete(state.running, issue_id),
-            # The claim is held until the hand-off hook finishes, so no new run of the issue can
-            # start in the same workspace while the hook is still submitting from it.
-            claimed: if(hook_started, do: state.claimed, else: MapSet.delete(state.claimed, issue_id)),
+            # The claim is held until the hand-off hook process exits (for any reason), so no new
+            # run of the issue can start in the same workspace while the hook is still submitting.
+            claimed: if(hook_ref, do: state.claimed, else: MapSet.delete(state.claimed, issue_id)),
+            hand_off_hooks:
+              if(hook_ref,
+                do: Map.put(state.hand_off_hooks, hook_ref, issue_id),
+                else: state.hand_off_hooks
+              ),
             blocked: Map.delete(state.blocked, issue_id),
             retry_attempts: Map.delete(state.retry_attempts, issue_id)
         }
@@ -602,27 +601,47 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   # Stopping the agent task skips the `after` block that normally runs `after_run`, so run the hook
-  # for a run that handed its work off. Returns true when the hook was started; the hook task reports
-  # back so the orchestrator can release the claim.
-  defp run_hand_off_after_run_hook(running_entry, identifier, issue_id, task_supervisor) do
+  # for a run that handed its work off. The hook process is monitored and its monitor ref returned;
+  # the claim is released on its :DOWN, whether it finished, crashed or was killed.
+  defp run_hand_off_after_run_hook(running_entry, identifier, task_supervisor) do
     case Map.get(running_entry, :workspace_path) do
       workspace when is_binary(workspace) and workspace != "" ->
         issue = Map.get(running_entry, :issue, identifier)
         worker_host = Map.get(running_entry, :worker_host)
-        orchestrator = self()
 
-        hook = fn ->
-          try do
-            Workspace.run_after_run_hook(workspace, issue, worker_host)
-          after
-            send(orchestrator, {:hand_off_hook_finished, issue_id})
-          end
+        case Task.Supervisor.start_child(task_supervisor, fn ->
+               Workspace.run_after_run_hook(workspace, issue, worker_host)
+             end) do
+          {:ok, pid} ->
+            Process.monitor(pid)
+
+          other ->
+            Logger.warning("Could not start the hand-off after_run hook for #{identifier}: #{inspect(other)}")
+
+            nil
         end
 
-        match?({:ok, _pid}, Task.Supervisor.start_child(task_supervisor, hook))
-
       _ ->
-        false
+        nil
+    end
+  end
+
+  defp release_hand_off_hook(%State{} = state, ref, reason) do
+    case Map.pop(state.hand_off_hooks, ref) do
+      {nil, _hooks} ->
+        state
+
+      {issue_id, hooks} ->
+        if reason != :normal do
+          Logger.warning("Hand-off after_run hook for issue_id=#{issue_id} exited: #{inspect(reason)}")
+        end
+
+        claimed =
+          if Map.has_key?(state.running, issue_id),
+            do: state.claimed,
+            else: MapSet.delete(state.claimed, issue_id)
+
+        %{state | hand_off_hooks: hooks, claimed: claimed}
     end
   end
 

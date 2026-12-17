@@ -590,13 +590,88 @@ defmodule SymphonyElixir.CoreTest do
       assert MapSet.member?(updated_state.claimed, issue_id), "claim held while the hook runs"
       marker = Path.join(workspace, "after_run.txt")
 
-      assert_receive {:hand_off_hook_finished, ^issue_id}, 2_000
+      assert [{hook_ref, ^issue_id}] = Map.to_list(updated_state.hand_off_hooks)
+      assert_receive {:DOWN, ^hook_ref, :process, hook_pid, :normal}, 2_000
       assert File.read!(marker) == "submitted\n"
 
       assert {:noreply, released} =
-               Orchestrator.handle_info({:hand_off_hook_finished, issue_id}, updated_state)
+               Orchestrator.handle_info(
+                 {:DOWN, hook_ref, :process, hook_pid, :normal},
+                 updated_state
+               )
 
       refute MapSet.member?(released.claimed, issue_id)
+      assert released.hand_off_hooks == %{}
+    after
+      File.rm_rf(test_root)
+    end
+  end
+
+  test "a crashed hand-off hook still releases the claim" do
+    test_root =
+      Path.join(
+        System.tmp_dir!(),
+        "symphony-elixir-crashed-after-run-#{System.unique_integer([:positive])}"
+      )
+
+    issue_id = "issue-3"
+    issue_identifier = "MT-558"
+    workspace = Path.join(test_root, issue_identifier)
+
+    try do
+      write_workflow_file!(Workflow.workflow_file_path(),
+        workspace_root: test_root,
+        tracker_active_states: ["Todo", "In Progress"],
+        tracker_terminal_states: ["Closed", "Cancelled", "Canceled", "Duplicate"],
+        hook_after_run: "sleep 5"
+      )
+
+      File.mkdir_p!(workspace)
+      agent_pid = spawn(fn -> receive do: (:stop -> :ok) end)
+      before = MapSet.new(Task.Supervisor.children(SymphonyElixir.TaskSupervisor))
+
+      state = %Orchestrator.State{
+        running: %{
+          issue_id => %{
+            pid: agent_pid,
+            ref: nil,
+            identifier: issue_identifier,
+            issue: %Issue{id: issue_id, state: "In Progress", identifier: issue_identifier},
+            workspace_path: workspace,
+            started_at: DateTime.utc_now()
+          }
+        },
+        claimed: MapSet.new([issue_id]),
+        codex_totals: %{input_tokens: 0, output_tokens: 0, total_tokens: 0, seconds_running: 0},
+        retry_attempts: %{}
+      }
+
+      issue = %Issue{
+        id: issue_id,
+        identifier: issue_identifier,
+        state: "In Review",
+        labels: [],
+        dispatchable: true
+      }
+
+      updated_state = Orchestrator.reconcile_issue_states_for_test([issue], state)
+      assert MapSet.member?(updated_state.claimed, issue_id)
+      assert [{hook_ref, ^issue_id}] = Map.to_list(updated_state.hand_off_hooks)
+
+      # Kill the running hook process: no code in it gets to report back.
+      [hook_pid] =
+        SymphonyElixir.TaskSupervisor
+        |> Task.Supervisor.children()
+        |> Enum.reject(&MapSet.member?(before, &1))
+
+      Process.exit(hook_pid, :kill)
+      assert_receive {:DOWN, ^hook_ref, :process, ^hook_pid, :killed}, 2_000
+
+      assert {:noreply, released} =
+               Orchestrator.handle_info({:DOWN, hook_ref, :process, hook_pid, :killed}, updated_state)
+
+      refute MapSet.member?(released.claimed, issue_id)
+      assert released.hand_off_hooks == %{}
     after
       File.rm_rf(test_root)
     end
@@ -655,7 +730,8 @@ defmodule SymphonyElixir.CoreTest do
 
       refute Map.has_key?(updated_state.running, issue_id)
       refute MapSet.member?(updated_state.claimed, issue_id)
-      refute_receive {:hand_off_hook_finished, _}, 300
+      assert updated_state.hand_off_hooks == %{}
+      Process.sleep(300)
       refute File.exists?(Path.join(workspace, "after_run.txt"))
       assert File.dir?(workspace)
     after
