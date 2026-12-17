@@ -86,6 +86,21 @@ test("a launch slot orphaned by a host crash is resumable exactly once", async (
   assert.equal(count(gitLabLaunchRecoveredEvent), 1);
   assert.equal(gitLabLaunchIsCurrent(database.db, requirement, 1), true);
   assert.equal(gitLabLaunchIsCurrent(database.db, requirement, 2), false);
+
+  // A second crash releases the new reservation once more, and only once.
+  const secondBoot = {
+    ...afterReboot(),
+    holder: {
+      proof: "rebooted" as const,
+      bootId: "boot-3",
+      bootStartedAt: new Date(Date.now() + 120_000),
+    },
+  };
+  assert.equal(recoverGitLabLaunch(database.db, taskId, secondBoot).recovered, true);
+  assert.equal(recoverGitLabLaunch(database.db, taskId, secondBoot).recovered, false);
+  assert.equal(reserveGitLabLaunch(database.db, taskId), 1);
+  assert.equal(reserveGitLabLaunch(database.db, taskId), undefined);
+  assert.equal(count(gitLabLaunchRecoveredEvent), 2);
 });
 
 test("a reservation from the current boot is never released", async (context) => {

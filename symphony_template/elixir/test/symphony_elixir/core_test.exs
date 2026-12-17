@@ -576,17 +576,88 @@ defmodule SymphonyElixir.CoreTest do
         retry_attempts: %{}
       }
 
-      issue = %Issue{id: issue_id, identifier: issue_identifier, state: "In Review", labels: []}
+      issue = %Issue{
+        id: issue_id,
+        identifier: issue_identifier,
+        state: "In Review",
+        labels: [],
+        dispatchable: true
+      }
+
       updated_state = Orchestrator.reconcile_issue_states_for_test([issue], state)
 
       refute Map.has_key?(updated_state.running, issue_id)
+      assert MapSet.member?(updated_state.claimed, issue_id), "claim held while the hook runs"
       marker = Path.join(workspace, "after_run.txt")
 
-      assert Enum.any?(1..50, fn _ ->
-               File.exists?(marker) || (Process.sleep(20) && false)
-             end)
-
+      assert_receive {:hand_off_hook_finished, ^issue_id}, 2_000
       assert File.read!(marker) == "submitted\n"
+
+      assert {:noreply, released} =
+               Orchestrator.handle_info({:hand_off_hook_finished, issue_id}, updated_state)
+
+      refute MapSet.member?(released.claimed, issue_id)
+    after
+      File.rm_rf(test_root)
+    end
+  end
+
+  test "an agent stopped without a hand-off does not run the after_run hook" do
+    test_root =
+      Path.join(
+        System.tmp_dir!(),
+        "symphony-elixir-unrouted-no-after-run-#{System.unique_integer([:positive])}"
+      )
+
+    issue_id = "issue-2"
+    issue_identifier = "MT-557"
+    workspace = Path.join(test_root, issue_identifier)
+
+    try do
+      write_workflow_file!(Workflow.workflow_file_path(),
+        workspace_root: test_root,
+        tracker_active_states: ["Todo", "In Progress"],
+        tracker_terminal_states: ["Closed", "Cancelled", "Canceled", "Duplicate"],
+        tracker_required_labels: ["symphony"],
+        hook_after_run: "echo submitted > after_run.txt"
+      )
+
+      File.mkdir_p!(workspace)
+      agent_pid = spawn(fn -> receive do: (:stop -> :ok) end)
+
+      state = %Orchestrator.State{
+        running: %{
+          issue_id => %{
+            pid: agent_pid,
+            ref: nil,
+            identifier: issue_identifier,
+            issue: %Issue{id: issue_id, state: "In Progress", identifier: issue_identifier},
+            workspace_path: workspace,
+            started_at: DateTime.utc_now()
+          }
+        },
+        claimed: MapSet.new([issue_id]),
+        codex_totals: %{input_tokens: 0, output_tokens: 0, total_tokens: 0, seconds_running: 0},
+        retry_attempts: %{}
+      }
+
+      # Still active and dispatchable, but no longer routed to this worker (required label
+      # missing): not a hand-off.
+      issue = %Issue{
+        id: issue_id,
+        identifier: issue_identifier,
+        state: "In Progress",
+        labels: [],
+        dispatchable: true
+      }
+
+      updated_state = Orchestrator.reconcile_issue_states_for_test([issue], state)
+
+      refute Map.has_key?(updated_state.running, issue_id)
+      refute MapSet.member?(updated_state.claimed, issue_id)
+      refute_receive {:hand_off_hook_finished, _}, 300
+      refute File.exists?(Path.join(workspace, "after_run.txt"))
+      assert File.dir?(workspace)
     after
       File.rm_rf(test_root)
     end

@@ -187,6 +187,14 @@ defmodule SymphonyElixir.Orchestrator do
 
   def handle_info({:codex_worker_update, _issue_id, _update}, state), do: {:noreply, state}
 
+  def handle_info({:hand_off_hook_finished, issue_id}, %State{} = state) do
+    if Map.has_key?(state.running, issue_id) do
+      {:noreply, state}
+    else
+      {:noreply, %{state | claimed: MapSet.delete(state.claimed, issue_id)}}
+    end
+  end
+
   def handle_info({:retry_issue, issue_id, retry_token}, state) do
     result =
       case pop_retry_attempt_state(state, issue_id, retry_token) do
@@ -423,12 +431,12 @@ defmodule SymphonyElixir.Orchestrator do
       terminal_issue_state?(issue.state, terminal_states) ->
         Logger.info("Issue moved to terminal state: #{issue_context(issue)} state=#{issue.state}; stopping active agent")
 
-        terminate_running_issue(state, issue.id, true)
+        terminate_running_issue(state, issue.id, :cleanup)
 
       !issue_routable?(issue) ->
         Logger.info("Issue no longer routed to this worker: #{issue_context(issue)} assignee=#{inspect(issue.assignee_id)}; stopping active agent")
 
-        terminate_running_issue(state, issue.id, false)
+        terminate_running_issue(state, issue.id, :keep)
 
       active_issue_state?(issue.state, active_states) ->
         refresh_running_issue_state(state, issue)
@@ -436,7 +444,7 @@ defmodule SymphonyElixir.Orchestrator do
       true ->
         Logger.info("Issue moved to non-active state: #{issue_context(issue)} state=#{issue.state}; stopping active agent")
 
-        terminate_running_issue(state, issue.id, false)
+        terminate_running_issue(state, issue.id, :hand_off)
     end
   end
 
@@ -490,7 +498,7 @@ defmodule SymphonyElixir.Orchestrator do
         state_acc
       else
         log_missing_running_issue(state_acc, issue_id)
-        terminate_running_issue(state_acc, issue_id, false)
+        terminate_running_issue(state_acc, issue_id, :keep)
       end
     end)
   end
@@ -551,7 +559,11 @@ defmodule SymphonyElixir.Orchestrator do
     end
   end
 
-  defp terminate_running_issue(%State{} = state, issue_id, cleanup_workspace) do
+  # mode: :cleanup removes the workspace (terminal issue); :keep leaves it for a later run (stall
+  # restart, unrouted or missing issue); :hand_off is an issue moved to a non-active, non-terminal
+  # state, i.e. the agent handed its work off.
+  defp terminate_running_issue(%State{} = state, issue_id, mode)
+       when mode in [:cleanup, :keep, :hand_off] do
     case Map.get(state.running, issue_id) do
       nil ->
         release_issue_claim(state, issue_id)
@@ -561,16 +573,25 @@ defmodule SymphonyElixir.Orchestrator do
 
         stop_running_task(pid, ref, state.task_supervisor)
 
-        if cleanup_workspace do
-          cleanup_issue_workspace(Map.get(running_entry, :issue, identifier), running_entry)
-        else
-          run_stopped_after_run_hook(running_entry, identifier, state.task_supervisor)
-        end
+        hook_started =
+          case mode do
+            :cleanup ->
+              cleanup_issue_workspace(Map.get(running_entry, :issue, identifier), running_entry)
+              false
+
+            :keep ->
+              false
+
+            :hand_off ->
+              run_hand_off_after_run_hook(running_entry, identifier, issue_id, state.task_supervisor)
+          end
 
         %{
           state
           | running: Map.delete(state.running, issue_id),
-            claimed: MapSet.delete(state.claimed, issue_id),
+            # The claim is held until the hand-off hook finishes, so no new run of the issue can
+            # start in the same workspace while the hook is still submitting from it.
+            claimed: if(hook_started, do: state.claimed, else: MapSet.delete(state.claimed, issue_id)),
             blocked: Map.delete(state.blocked, issue_id),
             retry_attempts: Map.delete(state.retry_attempts, issue_id)
         }
@@ -581,19 +602,27 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   # Stopping the agent task skips the `after` block that normally runs `after_run`, so run the hook
-  # for the stopped run here. Terminal issues are cleaned up instead and skip the hook.
-  defp run_stopped_after_run_hook(running_entry, identifier, task_supervisor) do
+  # for a run that handed its work off. Returns true when the hook was started; the hook task reports
+  # back so the orchestrator can release the claim.
+  defp run_hand_off_after_run_hook(running_entry, identifier, issue_id, task_supervisor) do
     case Map.get(running_entry, :workspace_path) do
       workspace when is_binary(workspace) and workspace != "" ->
         issue = Map.get(running_entry, :issue, identifier)
         worker_host = Map.get(running_entry, :worker_host)
+        orchestrator = self()
 
-        Task.Supervisor.start_child(task_supervisor, fn ->
-          Workspace.run_after_run_hook(workspace, issue, worker_host)
-        end)
+        hook = fn ->
+          try do
+            Workspace.run_after_run_hook(workspace, issue, worker_host)
+          after
+            send(orchestrator, {:hand_off_hook_finished, issue_id})
+          end
+        end
+
+        match?({:ok, _pid}, Task.Supervisor.start_child(task_supervisor, hook))
 
       _ ->
-        :ok
+        false
     end
   end
 
@@ -645,7 +674,7 @@ defmodule SymphonyElixir.Orchestrator do
         next_attempt = next_retry_attempt_from_running(running_entry)
 
         state
-        |> terminate_running_issue(issue_id, false)
+        |> terminate_running_issue(issue_id, :keep)
         |> schedule_issue_retry(issue_id, next_attempt, %{
           identifier: identifier,
           issue_url: running_entry.issue.url,
