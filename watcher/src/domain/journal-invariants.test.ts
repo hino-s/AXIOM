@@ -101,4 +101,64 @@ test("a launch slot reserved twice is a violation unless a recovery was recorded
     ev("gitlab_launch_reserved", "[1,1]"),
   ];
   assert.deepEqual(checkTaskInvariants(recovered), []);
+  // Counting alone would accept this: the second reservation happened while the slot was held.
+  id = 0;
+  const late = [
+    ev("gitlab_launch_reserved", "[1,1]"),
+    ev("gitlab_launch_reserved", "[1,1]"),
+    ev("gitlab_launch_recovered", { slot: [1, 1], holder: { proof: "rebooted", bootId: "b" } }),
+  ];
+  assert.deepEqual(
+    checkTaskInvariants(late).map((x) => [x.invariant, x.eventIds]),
+    [["launch-slot-unique", [2]]],
+  );
+  id = 0;
+  assert.deepEqual(
+    checkTaskInvariants([ev("gitlab_launch_recovered", { slot: [1, 1] })]).map((x) => x.invariant),
+    ["launch-slot-unique"],
+  );
+});
+
+test("an intent before its verdict, or bound to another verification or MR, is a violation", () => {
+  id = 0;
+  const early = intent(h2);
+  const v = verdict(2, h2, "passed");
+  assert.deepEqual(
+    checkTaskInvariants([early, v]).map((x) => x.invariant),
+    ["intent-head-verified"],
+  );
+  id = 0;
+  const v2 = verdict(2, h2, "passed");
+  const otherGeneration = ev("gitlab_merge_intent", {
+    ...JSON.parse(intent(h2).body!),
+    generation: 2,
+  });
+  const otherMr = ev("gitlab_merge_intent", { ...JSON.parse(intent(h2).body!), mrIid: 9 });
+  const found = checkTaskInvariants([v2, otherGeneration, otherMr])
+    .filter((x) => x.invariant === "intent-head-verified")
+    .map((x) => x.eventIds[0]);
+  assert.deepEqual(found, [otherGeneration.id, otherMr.id]);
+});
+
+test("a confirmed merge must name an earlier intent of this task and merge exactly its head", () => {
+  id = 0;
+  const v = verdict(2, h2, "passed");
+  const i = intent(h2);
+  const unknownIntent = merged(999, h2);
+  const otherHead = merged(i.id, h1);
+  const found = checkTaskInvariants([v, i, unknownIntent, otherHead])
+    .filter((x) => x.invariant === "merged-head-verified")
+    .map((x) => x.eventIds[0]);
+  assert.deepEqual(found, [unknownIntent.id, otherHead.id]);
+});
+
+test("re-verifying the same head in a new generation is not a duplicate verdict", () => {
+  id = 0;
+  const g1 = verdict(1, h1, "failed");
+  const g2 = ev("gitlab_verification", {
+    ...JSON.parse(g1.body!),
+    generation: 2,
+    verificationId: "verify-4-3",
+  });
+  assert.deepEqual(checkTaskInvariants([g1, g2]), []);
 });
