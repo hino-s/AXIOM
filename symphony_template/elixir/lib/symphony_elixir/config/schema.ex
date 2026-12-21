@@ -56,6 +56,8 @@ defmodule SymphonyElixir.Config.Schema do
       field(:provider, :map, default: %{})
       field(:secret_environment_names, {:array, :string}, default: [])
       field(:required_labels, {:array, :string}, default: [])
+      # An issue carrying any of these labels is never dispatched, whatever else it carries.
+      field(:excluded_labels, {:array, :string}, default: [])
       field(:active_states, {:array, :string})
       field(:terminal_states, {:array, :string})
     end
@@ -73,16 +75,34 @@ defmodule SymphonyElixir.Config.Schema do
           :assignee,
           :provider,
           :required_labels,
+          :excluded_labels,
           :active_states,
           :terminal_states
         ],
         empty_values: []
       )
-      |> update_change(:required_labels, fn labels ->
-        labels
-        |> Enum.map(&(String.trim(&1) |> String.downcase()))
-        |> Enum.uniq()
+      |> update_change(:required_labels, &normalize_labels/1)
+      |> update_change(:excluded_labels, &normalize_labels/1)
+      |> validate_change(:excluded_labels, fn :excluded_labels, excluded ->
+        required = get_field_labels(attrs, "required_labels")
+
+        if Enum.any?(excluded, &(&1 in required)),
+          do: [excluded_labels: "must not overlap tracker.required_labels"],
+          else: []
       end)
+    end
+
+    defp normalize_labels(labels) do
+      labels
+      |> Enum.map(&(String.trim(&1) |> String.downcase()))
+      |> Enum.uniq()
+    end
+
+    defp get_field_labels(attrs, key) do
+      case Map.get(attrs, key) || Map.get(attrs, String.to_atom(key)) do
+        labels when is_list(labels) -> normalize_labels(Enum.filter(labels, &is_binary/1))
+        _ -> []
+      end
     end
   end
 

@@ -1048,6 +1048,85 @@ defmodule SymphonyElixir.CoreTest do
     refute Process.alive?(agent_pid)
   end
 
+  test "only issues carrying the execution label and no excluded label are dispatched" do
+    # AXIOM keeps incident records, observations and ordinary requests in the same Linear team as
+    # runnable work; only an explicit execution label makes a ticket runnable, and an excluded
+    # kind label vetoes it even if the execution label is added later.
+    write_workflow_file!(Workflow.workflow_file_path(),
+      tracker_active_states: ["Todo", "In Progress"],
+      tracker_required_labels: ["axiom:run"],
+      tracker_excluded_labels: ["kind:incident", "kind:observation"]
+    )
+
+    state = %Orchestrator.State{
+      running: %{},
+      claimed: MapSet.new(),
+      codex_totals: %{input_tokens: 0, output_tokens: 0, total_tokens: 0, seconds_running: 0},
+      retry_attempts: %{},
+      max_concurrent_agents: 3
+    }
+
+    issue = fn id, labels ->
+      %Issue{id: id, identifier: id, title: id, state: "Todo", labels: labels, dispatchable: true}
+    end
+
+    assert Orchestrator.should_dispatch_issue_for_test(issue.("AXL-90", ["axiom:run"]), state)
+    assert Orchestrator.should_dispatch_issue_for_test(issue.("AXL-91", ["AXIOM:Run", "kind:request"]), state)
+    refute Orchestrator.should_dispatch_issue_for_test(issue.("AXL-92", []), state)
+    refute Orchestrator.should_dispatch_issue_for_test(issue.("AXL-93", ["kind:request"]), state)
+    refute Orchestrator.should_dispatch_issue_for_test(issue.("AXL-94", ["axiom:run", "kind:incident"]), state)
+    refute Orchestrator.should_dispatch_issue_for_test(issue.("AXL-95", ["axiom:run", "Kind:Observation"]), state)
+  end
+
+  test "an execution label overlapping an excluded label is a configuration error" do
+    write_workflow_file!(Workflow.workflow_file_path(),
+      tracker_required_labels: ["axiom:run"],
+      tracker_excluded_labels: ["AXIOM:RUN"]
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "tracker.excluded_labels"
+  end
+
+  test "reconcile stops a running issue that gains an excluded label" do
+    write_workflow_file!(Workflow.workflow_file_path(),
+      tracker_required_labels: ["axiom:run"],
+      tracker_excluded_labels: ["kind:incident"]
+    )
+
+    issue_id = "issue-vetoed"
+    agent_pid = spawn(fn -> receive do: (:stop -> :ok) end)
+
+    state = %Orchestrator.State{
+      running: %{
+        issue_id => %{
+          pid: agent_pid,
+          ref: nil,
+          identifier: "MT-563",
+          issue: %Issue{id: issue_id, identifier: "MT-563", state: "In Progress", labels: ["axiom:run"]},
+          started_at: DateTime.utc_now()
+        }
+      },
+      claimed: MapSet.new([issue_id]),
+      codex_totals: %{input_tokens: 0, output_tokens: 0, total_tokens: 0, seconds_running: 0},
+      retry_attempts: %{}
+    }
+
+    issue = %Issue{
+      id: issue_id,
+      identifier: "MT-563",
+      state: "In Progress",
+      title: "Reclassified as an incident record",
+      labels: ["axiom:run", "kind:incident"],
+      dispatchable: true
+    }
+
+    updated_state = Orchestrator.reconcile_issue_states_for_test([issue], state)
+
+    refute Map.has_key?(updated_state.running, issue_id)
+    refute MapSet.member?(updated_state.claimed, issue_id)
+  end
+
   test "reconcile stops running issue when a required label is removed" do
     write_workflow_file!(Workflow.workflow_file_path(), tracker_required_labels: ["symphony"])
 
