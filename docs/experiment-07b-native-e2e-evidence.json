@@ -1,7 +1,7 @@
 {
   "experiment": "07B",
   "title": "Native End-to-End Execution",
-  "status": "steps-passed-integration-pending-review",
+  "status": "steps-passed-reviewed-integrated",
   "recordedAt": "2026-12-16T14:50:00+09:00",
   "repository": {
     "commit": "da599cf2e00e8d022dec672cff67e5ad7c7ee844",
