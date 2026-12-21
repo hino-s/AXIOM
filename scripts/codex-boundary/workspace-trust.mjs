@@ -82,6 +82,13 @@ export function trustAudit(text, root) {
   lines.forEach((raw, index) => {
     const line = raw.replace(/\r$/, "");
     const trimmed = line.trim();
+    // Multi-line strings are the only TOML syntax that carries arbitrary lines; a line-based reader
+    // could take their contents for tables, so any of them makes the audit fail.
+    if (line.includes('"""') || line.includes("'''")) {
+      unparsed.push({ line: index + 1, text: `multi-line string: ${trimmed}` });
+      inCanonical = false;
+      return;
+    }
     if (!trimmed || trimmed.startsWith("#")) return;
     if (trimmed.startsWith("[")) {
       const m = canonicalHeader.exec(trimmed);
@@ -96,6 +103,9 @@ export function trustAudit(text, root) {
           return;
         }
         if (seen.has(ws)) unparsed.push({ line: index + 1, text: `duplicate ${trimmed}` });
+        // A non-normalised spelling of a path under the root (//, /./, trailing slash, ..).
+        if (ws.includes(root) && (ws !== path.normalize(ws) || (ws.length > 1 && ws.endsWith("/"))))
+          unparsed.push({ line: index + 1, text: `non-normalised path ${trimmed}` });
         seen.add(ws);
         return;
       }
@@ -149,7 +159,12 @@ export function fingerprintText(text, roots) {
     .filter((t) => {
       const m = /^\[projects\.("(?:[^"\\]|\\.)*")\]$/.exec(t.header ?? "");
       if (!m) return true;
-      const ws = JSON.parse(m[1]);
+      let ws;
+      try {
+        ws = JSON.parse(m[1]);
+      } catch {
+        return true; // kept in the fingerprint; the trust audit reports it
+      }
       const b = body(t);
       return !(
         roots.includes(path.dirname(ws)) &&
@@ -196,8 +211,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === new URL(import.meta.url
   if (command === "register" && target) {
     const ws = realpathSync(target);
     register(ws);
-    const level = workspaceTrust(readFileSync(userConfigPath(), "utf8"), path.dirname(ws))[ws];
-    if (level !== "untrusted") {
+    const audit = trustAudit(readFileSync(userConfigPath(), "utf8"), path.dirname(ws));
+    for (const u of audit.unparsed) console.error(`UNPARSED line ${u.line}: ${u.text}`);
+    const level = audit.workspaces[ws];
+    if (level !== "untrusted" || audit.unparsed.length) {
       console.error(`workspace trust is ${level ?? "missing"} after registration`);
       process.exit(1);
     }

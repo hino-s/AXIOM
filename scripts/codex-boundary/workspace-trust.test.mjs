@@ -63,6 +63,14 @@ test("any non-canonical way of registering a workspace fails the check (fail clo
     `"\\u0070rojects" = { x = 1 }`,
     `[projects.${JSON.stringify(`${root}/AXL-1`)}]\ntrust_level = "trusted"`, // duplicate table
     `[other]\nnote = "${root}/AXL-9"`, // the root path anywhere else
+    // Multi-line strings can hide or fake table headers for a line-based reader (review of cfec68d).
+    `foo = """\n[projects."${root}/AXL-1"]\ntrust_level = "untrusted"\n[projects."/var/tmp/z"]\n"""\nprojects."${root}/AXL-1".trust_level = "trusted"`,
+    `foo = '''\n[x]\n'''`,
+    `bar = """x"""`,
+    // Non-normalised spellings of a ticket workspace path.
+    `[projects."${root}//AXL-1"]\ntrust_level = "trusted"`,
+    `[projects."${root}/./AXL-1"]\ntrust_level = "trusted"`,
+    `[projects."${root}/AXL-1/"]\ntrust_level = "trusted"`,
   ]) {
     const problems = trustProblems(`${clean}\n${extra}\n`, root, [
       `${root}/AXL-1`,
@@ -70,6 +78,12 @@ test("any non-canonical way of registering a workspace fails the check (fail clo
     ]);
     assert.ok(problems.length > 0, extra);
   }
+});
+
+test("a multi-line string faking a registration cannot make a workspace look registered", () => {
+  // TOML has no [projects] here; AXL-1 is unregistered, but a line reader sees an untrusted table.
+  const fake = `${base.replace(/\[projects."\/w[^\n]*\ntrust_level = "trusted"\n/, "")}foo = """\n[projects."${root}/AXL-1"]\ntrust_level = "untrusted"\n[x]"""\n`;
+  assert.ok(trustProblems(fake, root, [`${root}/AXL-1`]).length > 0);
 });
 
 test("an existing workspace directory without a registration fails the check", () => {
