@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { opsAlertEvent } from "../domain/ops-alerts.ts";
+import { opsAlertEvent, type BoundaryGateState } from "../domain/ops-alerts.ts";
 import { createDatabase } from "../persistence/database.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "../slack/client-types.ts";
@@ -77,6 +77,7 @@ async function fixture(context: TestContext) {
   } as unknown as SlackClient;
   let now = new Date("2026-12-21T09:00:00Z");
   let boot = { bootId: "boot-1", bootStartedAt: "2026-12-21T00:00:00Z" };
+  let gate: BoundaryGateState | undefined;
   const reports: string[] = [];
   const delivery = createOpsAlertDelivery(store, slack, {
     serviceName: service,
@@ -87,6 +88,7 @@ async function fixture(context: TestContext) {
     mergeRequestUrl: (iid) => `http://gitlab.test/p/-/merge_requests/${iid}`,
     clock: () => now,
     hostBoot: () => boot,
+    boundaryGateState: () => gate,
     report: (message) => reports.push(message),
   });
   return {
@@ -97,6 +99,7 @@ async function fixture(context: TestContext) {
     failSlackOnce: () => (failNext = true),
     setNow: (iso: string) => (now = new Date(iso)),
     setBoot: (value: typeof boot) => (boot = value),
+    setGate: (value: BoundaryGateState | undefined) => (gate = value),
   };
 }
 
@@ -186,6 +189,35 @@ test("an integration is reported after consecutive failures and again on recover
   await delivery.integration("GitLab reconciliation", true);
   assert.equal(posts.length, 2);
   assert.match(String(posts[1]!.text), /接続が回復しました/);
+});
+
+test("a failed trust-boundary gate run is broadcast once per run; passing runs are silent", async (t) => {
+  const { delivery, posts, setGate } = await fixture(t);
+  setGate({ ok: true, at: "2026-12-21T10:00:00Z" });
+  await delivery.cycle();
+  assert.equal(posts.length, 0);
+  const failed: BoundaryGateState = {
+    ok: false,
+    at: "2026-12-21T11:00:00Z",
+    codexVersion: "codex-cli 9.9.9",
+    steps: [
+      { name: "instance-check w", ok: true, exit: 0, expectExit: 0 },
+      { name: "app-server probe w", ok: false, exit: 1, expectExit: 0 },
+    ],
+  };
+  setGate(failed);
+  await delivery.cycle();
+  await delivery.cycle();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]!.channel, "C-ops");
+  assert.match(
+    String(posts[0]!.text),
+    /信頼境界の検査が不合格です\*（2026-12-21T11:00:00Z、codex-cli 9.9.9）/,
+  );
+  assert.match(String(posts[0]!.text), /`app-server probe w`（終了コード 1、期待 0）/);
+  setGate({ ...failed, at: "2026-12-21T12:00:00Z" });
+  await delivery.cycle();
+  assert.equal(posts.length, 2, "a later failing run is a new alert");
 });
 
 test("the host boot reader parses boot_id and btime", () => {

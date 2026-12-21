@@ -31,7 +31,8 @@ export type OpsAlertKind =
   | "candidate-rebase-refused"
   | "retry-budget-exhausted"
   | "stalled"
-  | "merged";
+  | "merged"
+  | "boundary-check-failed";
 
 export interface OpsAlert {
   key: string;
@@ -261,5 +262,33 @@ export function createIntegrationHealth(threshold: number) {
       taskId: serviceTaskId,
       text: `:red_circle: *${name} への接続に ${failures} 回連続で失敗しています*。該当する処理は回復まで進みません（journal と枠の状態は保持されます）。`,
     };
+  };
+}
+
+export interface BoundaryGateState {
+  ok: boolean;
+  at: string;
+  codexVersion?: string;
+  steps?: Array<{ name: string; ok: boolean; exit: number | null; expectExit: number }>;
+}
+
+/**
+ * Reports a failed trust-boundary gate run (scripts/codex-boundary/gate.mjs), once per run.
+ * A failed gate means candidate code must not run: Symphony refuses to start until it passes.
+ */
+export function deriveBoundaryGateAlert(
+  serviceTaskId: string,
+  state: BoundaryGateState | undefined,
+): OpsAlert | undefined {
+  if (!state || state.ok !== false || typeof state.at !== "string") return undefined;
+  const failed = state.steps?.find((step) => !step.ok);
+  const step = failed
+    ? `失敗した段階: \`${failed.name}\`（終了コード ${String(failed.exit)}、期待 ${failed.expectExit}）。`
+    : "どの段階も完了していません。";
+  return {
+    kind: "boundary-check-failed",
+    key: `boundary-check-failed:${serviceTaskId}:${state.at}`,
+    taskId: serviceTaskId,
+    text: `:rotating_light: *信頼境界の検査が不合格です*（${state.at}、${state.codexVersion ?? "Codex のバージョン不明"}）。${step}合格するまで Symphony は起動しません。Codex の更新か Symphony の設定変更を確認してください。`,
   };
 }

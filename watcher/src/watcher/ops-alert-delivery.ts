@@ -14,11 +14,13 @@ import {
 import {
   candidateRebasedEvent,
   createIntegrationHealth,
+  deriveBoundaryGateAlert,
   deriveHostRestartAlert,
   deriveTaskOpsAlerts,
   hostBootEvent,
   opsAlertEvent,
   verificationDispatchedEvent,
+  type BoundaryGateState,
   type HostBoot,
   type OpsAlert,
   type OpsAlertKind,
@@ -44,6 +46,7 @@ const journalTypes = [
 
 // Alerts that need someone to look; posted to the channel as well as the task thread.
 const broadcastKinds = new Set<OpsAlertKind>([
+  "boundary-check-failed",
   "host-restarted",
   "integration-down",
   "verification-unusable",
@@ -75,6 +78,8 @@ export interface OpsAlertDeliveryOptions {
   mergeRequestUrl?: (mrIid: number) => string | undefined;
   clock?: () => Date;
   hostBoot?: () => HostBoot | undefined;
+  /** Reads the trust-boundary gate state file; undefined when absent or unreadable. */
+  boundaryGateState?: () => BoundaryGateState | undefined;
   report?: (message: string) => void;
 }
 
@@ -176,6 +181,8 @@ export function createOpsAlertDelivery(
     /** Derives and posts task alerts for every GitLab-bound task. */
     async cycle(): Promise<void> {
       const since = baseline();
+      const gate = deriveBoundaryGateAlert(serviceTaskId, options.boundaryGateState?.());
+      if (gate && store.getTask(serviceTaskId)) await deliver([gate]);
       const taskIds = new Set(
         store
           .getGitLabTaskEvents()
@@ -227,9 +234,19 @@ export function opsAlertOptionsFromEnv(
     instance && projectPath && /^[\w.-]+(\/[\w.-]+)+$/.test(projectPath)
       ? `${instance}/${projectPath}`
       : undefined;
+  const gateFile = env.WATCHER_BOUNDARY_GATE_STATE;
   return {
     serviceName,
     channelId,
+    boundaryGateState: gateFile
+      ? () => {
+          try {
+            return JSON.parse(readFileSync(gateFile, "utf8")) as BoundaryGateState;
+          } catch {
+            return undefined;
+          }
+        }
+      : undefined,
     stallAfterMs: minutes(env.WATCHER_OPS_STALL_MINUTES, 45) * 60_000,
     nonConcludingDispatchLimit: Math.floor(minutes(env.WATCHER_OPS_NON_CONCLUDING_LIMIT, 3)),
     integrationFailureThreshold: Math.floor(minutes(env.WATCHER_OPS_INTEGRATION_FAILURES, 3)),
