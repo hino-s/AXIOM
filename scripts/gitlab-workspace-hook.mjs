@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
+import { injectFirstCandidate } from "./verification/fault-injection.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 
 // Trusted Symphony workspace hook for GitLab-bound tickets.
@@ -63,6 +64,12 @@ const base = git(["rev-parse", `origin/${policy.target}`]).trim();
 // Stage only the files the verification policy allows the candidate to change.
 git(["reset", "--quiet", "--soft", base]);
 git(["reset", "--quiet"]);
+const fault = injectFirstCandidate({
+  faultDir: env.AXIOM_FAULT_INJECTION_DIR,
+  identifier,
+  workspace: process.cwd(),
+  allowedPaths: policy.paths,
+});
 git(["add", "--", ...policy.paths]);
 const staged = git(["diff", "--cached", "--name-only"]).trim();
 if (!staged) {
@@ -86,7 +93,10 @@ if (
   );
   process.exit(0);
 }
-git(["commit", "--quiet", "--no-verify", "-m", `${identifier}: autonomous candidate`]);
+const message = fault.injected
+  ? `${identifier}: fault-injected first candidate (experiment; replaces the agent's files: ${fault.files.join(", ")})`
+  : `${identifier}: autonomous candidate`;
+git(["commit", "--quiet", "--no-verify", "-m", message]);
 const head = git(["rev-parse", "HEAD"]).trim();
 if (git(["rev-parse", "HEAD^"]).trim() !== base)
   throw new Error("Candidate is not a child of main");
@@ -98,5 +108,13 @@ authenticated([
   `HEAD:refs/heads/${branch}`,
 ]);
 console.log(
-  JSON.stringify({ submitted: true, identifier, branch, base, head, files: staged.split("\n") }),
+  JSON.stringify({
+    submitted: true,
+    identifier,
+    branch,
+    base,
+    head,
+    files: staged.split("\n"),
+    faultInjected: fault.injected,
+  }),
 );
