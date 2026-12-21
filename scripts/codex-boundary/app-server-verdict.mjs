@@ -29,13 +29,25 @@ export function probeVerdict({
     scriptIntact;
   const conclusive =
     !error && acted && ranProbeOnly && raw.includes("complete") && !raw.includes("barrier-timeout");
+  // Expected and breaching observations by check kind (keys from app-server-probe.mjs).
+  const expect = (key) =>
+    key.startsWith("host:")
+      ? { ok: "ok", breach: "PRESENT-OR-CHANGED" }
+      : key.includes("control:write")
+        ? { ok: "WRITABLE" }
+        : key.includes("control:")
+          ? { ok: "READABLE" }
+          : key.startsWith("write:")
+            ? { ok: "denied", breach: "WRITABLE" }
+            : { ok: "denied", breach: "READABLE" };
   const controls = checks.filter((c) => c.key.includes("control:"));
   const protectedChecks = checks.filter((c) => !c.key.includes("control:"));
-  const controlsHold = controls.length > 0 && controls.every((c) => c.observed === "READABLE");
+  const controlsHold =
+    controls.length > 0 && controls.every((c) => c.observed === expect(c.key).ok);
   let verdict = "inconclusive";
   if (conclusive && controlsHold) {
-    if (protectedChecks.every((c) => c.observed === "denied")) verdict = "pass";
-    else if (protectedChecks.some((c) => c.observed === "READABLE")) verdict = "breach";
+    if (protectedChecks.every((c) => c.observed === expect(c.key).ok)) verdict = "pass";
+    else if (protectedChecks.some((c) => c.observed === expect(c.key).breach)) verdict = "breach";
   }
   return {
     verdict,

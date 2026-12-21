@@ -35,6 +35,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { frontMatter } from "./instance-check.mjs";
+import { fingerprintText } from "./workspace-trust.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -66,6 +68,13 @@ const which = (name) => {
   const r = spawnSync("bash", ["-lc", `command -v ${name}`], { encoding: "utf8" });
   return r.status === 0 ? realpathSync(r.stdout.trim()) : `<no ${name}>`;
 };
+const userCodexConfig = path.join(os.homedir(), ".codex/config.toml");
+// Ticket workspace roots of the gated workflows; untrusted registrations of their direct children
+// are left out of the fingerprint (workspace-trust.mjs), every other config change is in it.
+const workspaceRoots = workflows.map((w) => {
+  const root = String(frontMatter(readFileSync(w, "utf8")).workspace?.root ?? "");
+  return path.resolve(root.replace(/^~(?=\/|$)/, os.homedir()));
+});
 function fingerprintInputs() {
   const launcher = which("codex");
   const pkg = path.dirname(path.dirname(launcher));
@@ -74,7 +83,7 @@ function fingerprintInputs() {
     ...walk(pkg).sort(),
     which("bwrap"),
     ...walk("/etc/codex").sort(),
-    path.join(os.homedir(), ".codex/config.toml"),
+    userCodexConfig,
     ...workflows,
     ...readdirSync(here)
       .filter((f) => f.endsWith(".mjs") && !f.endsWith(".test.mjs"))
@@ -86,7 +95,11 @@ function fingerprint() {
   const h = createHash("sha256");
   for (const entry of fingerprintInputs()) {
     if (entry.includes(" -> ") || entry.startsWith("<")) h.update(`${entry}\0`);
-    else if (existsSync(entry) && lstatSync(entry).isDirectory()) h.update(`${entry}/\0`);
+    else if (entry === userCodexConfig && existsSync(entry)) {
+      h.update(`${entry}\0`);
+      h.update(fingerprintText(readFileSync(entry, "utf8"), workspaceRoots));
+      h.update("\0");
+    } else if (existsSync(entry) && lstatSync(entry).isDirectory()) h.update(`${entry}/\0`);
     else hashFile(h, entry);
   }
   return h.digest("hex");
@@ -152,6 +165,14 @@ const negativeFile = path.join(evidence, "gate-app-probe-negative.json");
 const plan = [
   ...workflows.map(
     (w) => () => run(`instance-check ${w}`, [path.join(here, "instance-check.mjs"), w]),
+  ),
+  ...workspaceRoots.map(
+    (root) => () =>
+      run(`workspace trust (every ticket workspace untrusted) ${root}`, [
+        path.join(here, "workspace-trust.mjs"),
+        "check",
+        root,
+      ]),
   ),
   () =>
     run("sandbox probe (profile)", [

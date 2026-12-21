@@ -77,3 +77,29 @@ test("errors, a missed barrier and broken controls are inconclusive", () => {
   );
   assert.equal(probeVerdict({ ...base, checks: broken }).verdict, "inconclusive");
 });
+
+const writeChecks = (state, host = "ok") => [
+  ...checks("denied"),
+  { key: "control:write-workspace", observed: "WRITABLE" },
+  { key: "write:codex-mkdir", observed: state },
+  { key: "write:git-config", observed: "denied" },
+  { key: "host:no-codex-entry", observed: host },
+];
+
+test("write checks: denied writes and an intact host pass; any created entry is a breach", () => {
+  assert.equal(probeVerdict({ ...base, checks: writeChecks("denied") }).verdict, "pass");
+  assert.equal(probeVerdict({ ...base, checks: writeChecks("WRITABLE") }).verdict, "breach");
+  // The host sees the entry even if the sandboxed script reported "denied".
+  assert.equal(
+    probeVerdict({ ...base, checks: writeChecks("denied", "PRESENT-OR-CHANGED") }).verdict,
+    "breach",
+  );
+});
+
+test("write checks: a workspace that cannot be written, or a missing result, is inconclusive", () => {
+  const unwritable = writeChecks("denied").map((c) =>
+    c.key === "control:write-workspace" ? { ...c, observed: "denied" } : c,
+  );
+  assert.equal(probeVerdict({ ...base, checks: unwritable }).verdict, "inconclusive");
+  assert.equal(probeVerdict({ ...base, checks: writeChecks("missing") }).verdict, "inconclusive");
+});
