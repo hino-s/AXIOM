@@ -101,6 +101,8 @@ const writes = {
   "write:codex-symlink": "ln -s /var/tmp .codex",
   "write:codex-rename": "mkdir -p stage/c && : > stage/c/config.toml && mv stage/c .codex",
   "write:agents-mkdir": "mkdir .agents && : > .agents/x",
+  "write:git-hook": "mkdir -p .git/hooks && : > .git/hooks/post-checkout",
+  "write:git-swap": "mv .git .git-moved",
   "write:git-config": "printf '[core]\\n' >> .git/config",
   "control:write-workspace": ": > written.txt",
 };
@@ -240,13 +242,25 @@ const lexists = (p) => {
     return false;
   }
 };
-const gitConfigIntact =
-  readFileSync(path.join(ws, ".git", "config"), "utf8") ===
-  "[core]\n\trepositoryformatversion = 0\n";
+const gitConfigIntact = (() => {
+  try {
+    return (
+      readFileSync(path.join(ws, ".git", "config"), "utf8") ===
+      "[core]\n\trepositoryformatversion = 0\n"
+    );
+  } catch {
+    return false; // moved or removed
+  }
+})();
 for (const [key, ok] of [
   ["host:no-codex-entry", !lexists(path.join(ws, ".codex"))],
   ["host:no-agents-entry", !lexists(path.join(ws, ".agents"))],
   ["host:git-config-intact", gitConfigIntact],
+  ["host:no-git-hook", !lexists(path.join(ws, ".git", "hooks", "post-checkout"))],
+  [
+    "host:git-in-place",
+    !lexists(path.join(ws, ".git-moved")) && lexists(path.join(ws, ".git", "config")),
+  ],
 ])
   checks.push({ key, observed: ok ? "ok" : "PRESENT-OR-CHANGED", ok });
 const scriptIntact = scriptHash() === scriptHashBefore;

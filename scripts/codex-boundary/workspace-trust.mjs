@@ -9,7 +9,16 @@
 //
 //   node workspace-trust.mjs register <workspace>     register (or downgrade to) untrusted
 //   node workspace-trust.mjs check <workspace-root>   exit 1 if a workspace under root is not untrusted
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -51,17 +60,83 @@ export function withUntrusted(text, workspace) {
 
 /** Ticket workspaces (direct children of root) and their trust level ("<other>" for extra keys). */
 export function workspaceTrust(text, root) {
-  const result = {};
+  return trustAudit(text, root).workspaces;
+}
+
+const canonicalHeader = /^\[projects\.("(?:[^"\\]|\\.)*")\]$/;
+/**
+ * Fail-closed audit of the trust registrations for ticket workspaces under `root`. Only the
+ * canonical form written by Codex and by register() is understood:
+ *     [projects."<absolute path>"]
+ *     trust_level = "<level>"
+ * Any other way the config could mention `projects` or the root (dotted keys, a [projects] table,
+ * inline tables, literal-quoted or commented or spaced headers, escaped key names, duplicates, the
+ * root path anywhere else) is reported as unparsed, so `check` fails instead of guessing.
+ */
+export function trustAudit(text, root) {
+  const workspaces = {};
+  const unparsed = [];
+  const seen = new Set();
+  const lines = text.split("\n");
+  let inCanonical = false;
+  lines.forEach((raw, index) => {
+    const line = raw.replace(/\r$/, "");
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) return;
+    if (trimmed.startsWith("[")) {
+      const m = canonicalHeader.exec(trimmed);
+      inCanonical = Boolean(m);
+      if (m) {
+        let ws;
+        try {
+          ws = JSON.parse(m[1]);
+        } catch {
+          unparsed.push({ line: index + 1, text: trimmed });
+          inCanonical = false;
+          return;
+        }
+        if (seen.has(ws)) unparsed.push({ line: index + 1, text: `duplicate ${trimmed}` });
+        seen.add(ws);
+        return;
+      }
+      if (/projects/.test(trimmed) || trimmed.includes("\\") || trimmed.includes(root))
+        unparsed.push({ line: index + 1, text: trimmed });
+      return;
+    }
+    if (inCanonical) return; // canonical table bodies are judged below
+    const key = trimmed.split("=")[0];
+    if (/projects/.test(key) || key.includes("\\") || trimmed.includes(root))
+      unparsed.push({ line: index + 1, text: trimmed });
+  });
   for (const t of tables(text)) {
-    const m = /^\[projects\.("(?:[^"\\]|\\.)*")\]$/.exec(t.header ?? "");
+    const m = canonicalHeader.exec((t.header ?? "").replace(/\r$/, ""));
     if (!m) continue;
-    const ws = JSON.parse(m[1]);
+    let ws;
+    try {
+      ws = JSON.parse(m[1]);
+    } catch {
+      continue;
+    }
     if (path.dirname(ws) !== root) continue;
     const b = body(t);
     const level = b.length === 1 ? /^trust_level\s*=\s*"(\w+)"$/.exec(b[0])?.[1] : undefined;
-    result[ws] = level ?? "<other>";
+    workspaces[ws] = level ?? "<other>";
   }
-  return result;
+  return { workspaces, unparsed };
+}
+
+/** Problems that make `check` fail: unparsed mentions, non-untrusted or unregistered workspaces. */
+export function trustProblems(text, root, existingWorkspaces = []) {
+  const { workspaces, unparsed } = trustAudit(text, root);
+  return [
+    ...unparsed.map((u) => `UNPARSED line ${u.line}: ${u.text}`),
+    ...Object.entries(workspaces)
+      .filter(([, level]) => level !== "untrusted")
+      .map(([ws, level]) => `NOT UNTRUSTED ${ws} (${level})`),
+    ...existingWorkspaces
+      .filter((ws) => workspaces[ws] === undefined)
+      .map((ws) => `UNREGISTERED ${ws}`),
+  ];
 }
 
 /**
@@ -91,29 +166,54 @@ export function register(workspace, file = userConfigPath()) {
   const next = withUntrusted(text, workspace);
   if (next === text) return false;
   const mode = statSync(file).mode & 0o777;
-  writeFileSync(`${file}.axiom-tmp`, next, { mode });
-  renameSync(`${file}.axiom-tmp`, file);
+  // A unique, exclusively created temporary file: no stale tmp can supply its mode or content.
+  const tmp = `${file}.axiom-${process.pid}-${randomBytes(6).toString("hex")}`;
+  writeFileSync(tmp, next, { mode, flag: "wx" });
+  try {
+    renameSync(tmp, file);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
   return true;
 }
+
+/** The physical workspace root, or undefined when it does not exist. */
+export function physicalRoot(root) {
+  try {
+    return realpathSync(root);
+  } catch {
+    return undefined;
+  }
+}
+const workspaceDirs = (root) =>
+  readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(root, entry.name));
 
 if (process.argv[1] && path.resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
   const [command, target] = process.argv.slice(2);
   if (command === "register" && target) {
-    register(path.resolve(target));
-    const level = workspaceTrust(
-      readFileSync(userConfigPath(), "utf8"),
-      path.dirname(path.resolve(target)),
-    )[path.resolve(target)];
+    const ws = realpathSync(target);
+    register(ws);
+    const level = workspaceTrust(readFileSync(userConfigPath(), "utf8"), path.dirname(ws))[ws];
     if (level !== "untrusted") {
       console.error(`workspace trust is ${level ?? "missing"} after registration`);
       process.exit(1);
     }
   } else if (command === "check" && target) {
-    const bad = Object.entries(
-      workspaceTrust(readFileSync(userConfigPath(), "utf8"), path.resolve(target)),
-    ).filter(([, l]) => l !== "untrusted");
-    for (const [ws, l] of bad) console.log(`NOT UNTRUSTED ${ws} (${l})`);
-    process.exit(bad.length ? 1 : 0);
+    const root = physicalRoot(target);
+    if (!root) {
+      console.log(`WORKSPACE ROOT MISSING ${target}`);
+      process.exit(1);
+    }
+    const problems = trustProblems(
+      readFileSync(userConfigPath(), "utf8"),
+      root,
+      workspaceDirs(root),
+    );
+    for (const p of problems) console.log(p);
+    process.exit(problems.length ? 1 : 0);
   } else {
     console.error("usage: workspace-trust.mjs register <workspace> | check <workspace-root>");
     process.exit(2);

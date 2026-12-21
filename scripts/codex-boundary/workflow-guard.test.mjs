@@ -34,6 +34,10 @@ test("the guard precedes the launch reservation", () => {
     hook,
     /if ! node "\$AXIOM_ROOT\/scripts\/codex-boundary\/workspace-trust\.mjs" register "\$PWD"; then\n[^\n]*\n\s*exit 1/,
   );
+  // ...and again after a successful reservation, right before the hook lets Codex start.
+  const success = hook.slice(hook.indexOf("reserve-gitlab-launch"));
+  assert.ok(success.indexOf('workspace-trust.mjs" register') < success.indexOf("exit 0"));
+  assert.ok(success.indexOf('workspace-trust.mjs" register') > 0);
 });
 
 test("a clean workspace passes the guard", () => {

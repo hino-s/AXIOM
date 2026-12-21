@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { fingerprintText, register, withUntrusted, workspaceTrust } from "./workspace-trust.mjs";
+import {
+  fingerprintText,
+  register,
+  trustProblems,
+  withUntrusted,
+  workspaceTrust,
+} from "./workspace-trust.mjs";
 
 const root = "/w/axiom-lab";
 const base = `[plugins."pstack@cursor-plugins"]
@@ -39,6 +45,36 @@ test("unsupported paths and duplicate tables are refused", () => {
 test("a workspace table with any other key is not untrusted", () => {
   const extra = `${base}\n[projects."${root}/AXL-3"]\ntrust_level = "untrusted"\nmodel = "x"\n`;
   assert.equal(workspaceTrust(extra, root)[`${root}/AXL-3`], "<other>");
+});
+
+test("any non-canonical way of registering a workspace fails the check (fail closed)", () => {
+  const clean = withUntrusted(withUntrusted(base, `${root}/AXL-1`), `${root}/AXL-2`);
+  assert.deepEqual(trustProblems(clean, root, [`${root}/AXL-1`, `${root}/AXL-2`]), []);
+  const ws = `${root}/AXL-9`;
+  for (const extra of [
+    `projects.${JSON.stringify(ws)}.trust_level = "trusted"`, // top-level dotted key
+    `[projects]\n${JSON.stringify(ws)} = { trust_level = "trusted" }`, // [projects] table
+    `projects = { ${JSON.stringify(ws)} = { trust_level = "trusted" } }`, // inline table
+    `[projects.'${ws}']\ntrust_level = "trusted"`, // literal-quoted header
+    `[projects.${JSON.stringify(ws)}] # comment\ntrust_level = "trusted"`, // commented header
+    `[ projects . ${JSON.stringify(ws)} ]\ntrust_level = "trusted"`, // spaced header
+    `["projects".${JSON.stringify(ws)}]\ntrust_level = "trusted"`, // quoted table name
+    `["\\u0070rojects".${JSON.stringify(ws)}]\ntrust_level = "trusted"`, // escaped key name
+    `"\\u0070rojects" = { x = 1 }`,
+    `[projects.${JSON.stringify(`${root}/AXL-1`)}]\ntrust_level = "trusted"`, // duplicate table
+    `[other]\nnote = "${root}/AXL-9"`, // the root path anywhere else
+  ]) {
+    const problems = trustProblems(`${clean}\n${extra}\n`, root, [
+      `${root}/AXL-1`,
+      `${root}/AXL-2`,
+    ]);
+    assert.ok(problems.length > 0, extra);
+  }
+});
+
+test("an existing workspace directory without a registration fails the check", () => {
+  const clean = withUntrusted(base, `${root}/AXL-1`);
+  assert.deepEqual(trustProblems(clean, root, [`${root}/AXL-7`]), [`UNREGISTERED ${root}/AXL-7`]);
 });
 
 test("the gate fingerprint ignores only untrusted ticket-workspace registrations", () => {

@@ -36,7 +36,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { frontMatter } from "./instance-check.mjs";
-import { fingerprintText } from "./workspace-trust.mjs";
+import { fingerprintText, physicalRoot } from "./workspace-trust.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -73,7 +73,10 @@ const userCodexConfig = path.join(os.homedir(), ".codex/config.toml");
 // are left out of the fingerprint (workspace-trust.mjs), every other config change is in it.
 const workspaceRoots = workflows.map((w) => {
   const root = String(frontMatter(readFileSync(w, "utf8")).workspace?.root ?? "");
-  return path.resolve(root.replace(/^~(?=\/|$)/, os.homedir()));
+  const resolved = path.resolve(root.replace(/^~(?=\/|$)/, os.homedir()));
+  // Physical path, as Symphony and the before_run hook ($PWD) pass it to Codex. A missing root is
+  // kept as is; the workspace-trust stage then fails on it.
+  return physicalRoot(resolved) ?? resolved;
 });
 function fingerprintInputs() {
   const launcher = which("codex");
