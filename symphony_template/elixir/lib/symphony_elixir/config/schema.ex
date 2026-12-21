@@ -192,6 +192,10 @@ defmodule SymphonyElixir.Config.Schema do
 
       field(:thread_sandbox, :string, default: "workspace-write")
       field(:turn_sandbox_policy, :map)
+      # Name of a Codex `[permissions.<name>]` profile selected by `command`
+      # (`--config default_permissions="<name>"`). When set, no `sandbox` / `sandboxPolicy` is sent,
+      # because Codex lets either one silently replace the selected profile.
+      field(:permission_profile, :string)
       field(:turn_timeout_ms, :integer, default: 3_600_000)
       field(:read_timeout_ms, :integer, default: 5_000)
       field(:stall_timeout_ms, :integer, default: 300_000)
@@ -207,6 +211,7 @@ defmodule SymphonyElixir.Config.Schema do
           :approval_policy,
           :thread_sandbox,
           :turn_sandbox_policy,
+          :permission_profile,
           :turn_timeout_ms,
           :read_timeout_ms,
           :stall_timeout_ms
@@ -221,9 +226,37 @@ defmodule SymphonyElixir.Config.Schema do
           []
         end
       end)
+      |> validate_permission_profile()
       |> validate_number(:turn_timeout_ms, greater_than: 0)
       |> validate_number(:read_timeout_ms, greater_than: 0)
       |> validate_number(:stall_timeout_ms, greater_than_or_equal_to: 0)
+    end
+
+    defp validate_permission_profile(changeset) do
+      case get_field(changeset, :permission_profile) do
+        nil ->
+          changeset
+
+        profile ->
+          command = get_field(changeset, :command) || ""
+          selected = Regex.compile!("default_permissions=[\\\\'\"]*" <> Regex.escape(profile) <> "[\\\\'\"]*(\\s|$)")
+
+          changeset
+          |> then(fn cs ->
+            if Regex.match?(~r/^[A-Za-z0-9_-]+$/, profile) and Regex.match?(selected, command) do
+              cs
+            else
+              add_error(cs, :permission_profile, "must be a profile name selected by codex.command via default_permissions")
+            end
+          end)
+          |> then(fn cs ->
+            if is_nil(get_field(cs, :turn_sandbox_policy)) do
+              cs
+            else
+              add_error(cs, :turn_sandbox_policy, "must not be set with codex.permission_profile")
+            end
+          end)
+      end
     end
   end
 

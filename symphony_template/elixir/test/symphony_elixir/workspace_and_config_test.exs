@@ -1415,6 +1415,58 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert settings.workspace.root == Path.join(System.tmp_dir!(), "symphony_workspaces")
   end
 
+  test "a permission profile must be selected by the codex command and excludes a turn sandbox policy" do
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.permission_profile"
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config default_permissions=\"other\" app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.permission_profile"
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config default_permissions=\"axiom-candidate\" app-server",
+      codex_permission_profile: "axiom-candidate",
+      codex_turn_sandbox_policy: %{type: "workspaceWrite"}
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.turn_sandbox_policy"
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config default_permissions=\"axiom-candidate\" app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert :ok = Config.validate!()
+
+    assert {:ok, %{thread_sandbox: nil, turn_sandbox_policy: nil, permission_profile: "axiom-candidate"}} =
+             Config.codex_runtime_settings()
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config 'default_permissions=\"axiom-candidate\"' app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert :ok = Config.validate!()
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config 'default_permissions=\"axiom-candidate-wide\"' app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.permission_profile"
+  end
+
   test "schema resolves sandbox policies from explicit and default workspaces" do
     explicit_policy = %{"type" => "workspaceWrite", "writableRoots" => ["/tmp/explicit"]}
 

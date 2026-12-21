@@ -22,8 +22,9 @@ defmodule SymphonyElixir.Config do
 
   @type codex_runtime_settings :: %{
           approval_policy: String.t() | map(),
-          thread_sandbox: String.t(),
-          turn_sandbox_policy: map()
+          thread_sandbox: String.t() | nil,
+          turn_sandbox_policy: map() | nil,
+          permission_profile: String.t() | nil
         }
 
   @spec settings() :: {:ok, Schema.t()} | {:error, term()}
@@ -101,14 +102,27 @@ defmodule SymphonyElixir.Config do
           {:ok, codex_runtime_settings()} | {:error, term()}
   def codex_runtime_settings(workspace \\ nil, opts \\ []) do
     with {:ok, settings} <- settings() do
-      with {:ok, turn_sandbox_policy} <-
-             Schema.resolve_runtime_turn_sandbox_policy(settings, workspace, opts) do
-        {:ok,
-         %{
-           approval_policy: settings.codex.approval_policy,
-           thread_sandbox: settings.codex.thread_sandbox,
-           turn_sandbox_policy: turn_sandbox_policy
-         }}
+      case settings.codex.permission_profile do
+        profile when is_binary(profile) ->
+          {:ok,
+           %{
+             approval_policy: settings.codex.approval_policy,
+             thread_sandbox: nil,
+             turn_sandbox_policy: nil,
+             permission_profile: profile
+           }}
+
+        nil ->
+          with {:ok, turn_sandbox_policy} <-
+                 Schema.resolve_runtime_turn_sandbox_policy(settings, workspace, opts) do
+            {:ok,
+             %{
+               approval_policy: settings.codex.approval_policy,
+               thread_sandbox: settings.codex.thread_sandbox,
+               turn_sandbox_policy: turn_sandbox_policy,
+               permission_profile: nil
+             }}
+          end
       end
     end
   end
