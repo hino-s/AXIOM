@@ -143,4 +143,4 @@ Slack（Watcher の専用チャンネル）では、AXL-1、AXL-2、AXL-3 のタ
 
 ## 未実施
 
-AXL-2 と AXL-3 は Linear 登録から自動マージまで到達した。Codex 読み取り境界の glob 競合（不具合 2）は root 権限での修正待ち。Slack に出ない項目への対応は未実施。修正版の Symphony はビルド済みで、サービスの再起動待ち。モックや代替の応答で成功扱いにしていない。
+AXL-2 と AXL-3 は Linear 登録から自動マージまで到達した。Codex 読み取り境界の glob 競合（不具合 2）は root 権限での修正待ち。修正スクリプトは `~/.config/axiom/host-trust-update-v3.sh`、適用後の確認は `check-codex-deny-read.sh` で行う。Slack に出ない項目への対応は未実施。修正版の Symphony は 2026-12-21 16:58 JST に再起動して稼働を確認した。モックや代替の応答で成功扱いにしていない。
