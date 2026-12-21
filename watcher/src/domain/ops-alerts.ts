@@ -173,7 +173,9 @@ export function deriveTaskOpsAlerts(
       const rebooted = body?.holder ? body.holder.proof === "rebooted" : Boolean(body?.bootId);
       const proof = rebooted
         ? `ホスト再起動（boot ${body?.holder?.bootId ?? body?.bootId ?? "?"}）`
-        : `Symphony 停止の観測（${body?.holder?.detail ?? "詳細なし"}）`;
+        : body?.holder?.proof === "superseded"
+          ? `保持していた実行の終了（${body.holder.detail ?? "詳細なし"}）`
+          : `Symphony 停止の観測（${body?.holder?.detail ?? "詳細なし"}）`;
       add(
         "launch-slot-recovered",
         event.id,

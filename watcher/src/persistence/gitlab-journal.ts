@@ -227,7 +227,9 @@ export interface GitLabLaunchRecoveryEvidence {
    */
   holder:
     | { proof: "rebooted"; bootId: string; bootStartedAt: Date }
-    | { proof: "stopped"; observedAt: Date; detail: string };
+    | { proof: "stopped"; observedAt: Date; detail: string }
+    /** The recorded holder run was superseded or its Symphony process exited (gitlab-launch-holder.ts). */
+    | { proof: "superseded"; observedAt: Date; detail: string };
   /** Head of the task's merge request and of its target branch, read from GitLab just now. */
   mergeRequestHead: string;
   targetHead: string;
@@ -280,7 +282,7 @@ export function recoverGitLabLaunch(
       if (holder.proof === "rebooted" && !(reservedAt.getTime() < holder.bootStartedAt.getTime()))
         return { recovered: false, reason: "reservation was made in the current boot" };
       if (
-        holder.proof === "stopped" &&
+        holder.proof !== "rebooted" &&
         (!(reservedAt.getTime() < holder.observedAt.getTime()) || !holder.detail.trim())
       )
         return { recovered: false, reason: "the holder was not observed stopped" };

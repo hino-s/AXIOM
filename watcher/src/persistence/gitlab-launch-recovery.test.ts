@@ -145,6 +145,44 @@ test("a launch that failed in the current boot is released only on an observed s
   assert.equal(reserveGitLabLaunch(database.db, taskId), undefined);
 });
 
+test("a superseded holder releases the slot under the same conditions as an observed stop", async (context) => {
+  const { database, afterReboot, count } = await fixture(context);
+  reserveGitLabLaunch(database.db, taskId);
+  const superseded = (
+    observedAt: Date,
+    detail = "run a superseded by run b; no process in workspace",
+    heads = {},
+  ) => ({
+    ...afterReboot(heads),
+    holder: { proof: "superseded" as const, observedAt, detail },
+  });
+  assert.equal(
+    recoverGitLabLaunch(database.db, taskId, superseded(new Date(Date.now() - 60_000))).recovered,
+    false,
+  );
+  assert.equal(
+    recoverGitLabLaunch(database.db, taskId, superseded(new Date(Date.now() + 1_000), ""))
+      .recovered,
+    false,
+  );
+  // A submitted candidate is still left to verification.
+  assert.deepEqual(
+    recoverGitLabLaunch(
+      database.db,
+      taskId,
+      superseded(new Date(Date.now() + 1_000), undefined, { mergeRequestHead: candidate }),
+    ),
+    { recovered: false, reason: "a candidate was submitted; verify it instead" },
+  );
+  assert.equal(count(gitLabLaunchRecoveredEvent), 0);
+  assert.equal(
+    recoverGitLabLaunch(database.db, taskId, superseded(new Date(Date.now() + 1_000))).recovered,
+    true,
+  );
+  assert.equal(reserveGitLabLaunch(database.db, taskId), 1);
+  assert.equal(reserveGitLabLaunch(database.db, taskId), undefined);
+});
+
 test("a submitted candidate is left to verification instead of a second run", async (context) => {
   const { database, afterReboot, count } = await fixture(context);
   reserveGitLabLaunch(database.db, taskId);

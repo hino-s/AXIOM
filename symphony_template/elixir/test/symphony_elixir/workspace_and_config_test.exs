@@ -862,6 +862,43 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert {:ok, []} = Workspace.remove(random_path)
   end
 
+  test "run hooks receive the agent run id so a later run can tell it superseded an earlier one" do
+    test_root =
+      Path.join(System.tmp_dir!(), "symphony-elixir-run-id-#{System.unique_integer([:positive])}")
+
+    try do
+      workspace_root = Path.join(test_root, "workspaces")
+      File.mkdir_p!(workspace_root)
+
+      write_workflow_file!(Workflow.workflow_file_path(),
+        workspace_root: workspace_root,
+        hook_before_run: "printf '%s' \"${SYMPHONY_RUN_ID-unset}\" > run-id"
+      )
+
+      assert {:ok, workspace} = Workspace.create_for_issue("MT-RUNID")
+      read = fn -> File.read!(Path.join(workspace, "run-id")) end
+
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert read.() == "unset"
+
+      first = AgentRunner.new_run_id()
+      second = AgentRunner.new_run_id()
+      assert first =~ ~r/^[0-9a-f]{32}$/
+      refute first == second
+
+      Process.put(:symphony_run_id, first)
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert read.() == first
+
+      Process.put(:symphony_run_id, second)
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert read.() == second
+    after
+      Process.delete(:symphony_run_id)
+      File.rm_rf(test_root)
+    end
+  end
+
   test "workspace hooks support multiline YAML scripts and run at lifecycle boundaries" do
     test_root =
       Path.join(

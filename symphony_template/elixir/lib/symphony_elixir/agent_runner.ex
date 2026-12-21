@@ -18,6 +18,10 @@ defmodule SymphonyElixir.AgentRunner do
     continue_with_issue?(issue, issue_state_fetcher)
   end
 
+  @doc "A fresh identifier for one agent run (passed to its hooks as SYMPHONY_RUN_ID)."
+  @spec new_run_id() :: String.t()
+  def new_run_id, do: :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
+
   @spec run(map(), pid() | nil, keyword()) :: :ok | no_return()
   def run(issue, codex_update_recipient \\ nil, opts \\ []) do
     # The orchestrator owns host retries so one worker lifetime never hops machines.
@@ -37,6 +41,10 @@ defmodule SymphonyElixir.AgentRunner do
 
   defp run_on_worker_host(issue, codex_update_recipient, opts, worker_host) do
     Logger.info("Starting worker attempt for #{issue_context(issue)} worker_host=#{worker_host_for_log(worker_host)}")
+
+    # Hooks of this agent run see SYMPHONY_RUN_ID (Workspace.run_hook): an external launch-slot
+    # holder can tell that a later run of the same issue superseded this one.
+    Process.put(:symphony_run_id, new_run_id())
 
     case Workspace.create_for_issue(issue, worker_host) do
       {:ok, workspace} ->
