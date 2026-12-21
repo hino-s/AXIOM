@@ -8,21 +8,15 @@
 //   - the journal invariants and the trust-boundary gate hold afterwards.
 // Event ids are global task_events ids, so "after" compares with the journal head at that moment.
 const restartEvidence = new Set(["gitlab_launch_reserved", "gitlab_launch_recovered"]);
-// Journal rows showing the Watcher actually met the GitLab outage and recovered from it: a
-// reconciliation observation of GitLab unavailable (or recovery), or a verification job that
-// failed for a reason other than "no candidate yet" (exit 3).
+// Journal rows showing the Watcher actually met the GitLab outage: the verification job could not
+// reach GitLab (its dedicated exit code 6, see verification/gitlab-reachability.mjs), or the
+// reconciliation observed GitLab unavailable. Other failures (exit 1/4, exhausted, recovery) also
+// happen without an outage and do not count.
 const gitLabOutageEvidence = (row) => {
-  if (row.type === "gitlab_verification_dispatched") {
-    const exitCode = JSON.parse(row.body).exitCode;
-    return exitCode !== 0 && exitCode !== 3;
-  }
+  if (row.type === "gitlab_verification_dispatched") return JSON.parse(row.body).exitCode === 6;
   if (row.type !== "gitlab_merge_observed") return false;
   const body = JSON.parse(row.body);
-  return (
-    (body.state === "unconfirmed" && body.reason === "unavailable") ||
-    body.state === "exhausted" ||
-    body.phase === "recovery"
-  );
+  return body.state === "unconfirmed" && body.reason === "unavailable";
 };
 
 export function evaluateRun({
@@ -75,8 +69,7 @@ export function evaluateRun({
     // GitLab unavailable (or gone into recovery) between the fault and the merge.
     if (
       !rows.some(
-        (row) =>
-          row.id > faultStartId && (!merge || row.id < merge.id) && gitLabOutageEvidence(row),
+        (row) => row.id > faultStartId && row.id <= faultEndId && gitLabOutageEvidence(row),
       )
     )
       reasons.push("the outage was not observed by the reconciliation");

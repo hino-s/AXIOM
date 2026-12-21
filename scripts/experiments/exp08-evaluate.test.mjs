@@ -113,46 +113,33 @@ test("gitlab-outage needs the reconciliation to have met the outage before the m
   assert.deepEqual(evaluateRun(quiet).reasons, [
     "the outage was not observed by the reconciliation",
   ]);
-  for (const body of [
-    { state: "unconfirmed", reason: "unavailable" },
-    { state: "exhausted" },
-    { state: "unconfirmed", phase: "recovery" },
-  ]) {
-    assert.equal(
-      evaluateRun({ ...quiet, rows: [...quiet.rows.slice(0, 2), observed(113, body), merged(116)] })
-        .ok,
-      true,
-      JSON.stringify(body),
-    );
-  }
   const dispatched = (id, exitCode) => ({
     id,
     type: "gitlab_verification_dispatched",
     body: JSON.stringify({ slot: [1, 1], exitCode }),
     createdAt: "2026-12-21T11:10:00Z",
   });
+  const withRow = (extra) => ({ ...quiet, rows: [...quiet.rows.slice(0, 2), extra, merged(116)] });
+  // Inside the outage window (faultStartId 106 < id <= faultEndId 110): only "unreachable" counts.
+  assert.equal(evaluateRun(withRow(dispatched(108, 6))).ok, true);
   assert.equal(
-    evaluateRun({ ...quiet, rows: [...quiet.rows.slice(0, 2), dispatched(112, 1), merged(116)] })
-      .ok,
+    evaluateRun(withRow(observed(109, { state: "unconfirmed", reason: "unavailable" }))).ok,
     true,
   );
-  for (const code of [0, 3])
-    assert.equal(
-      evaluateRun({
-        ...quiet,
-        rows: [...quiet.rows.slice(0, 2), dispatched(112, code), merged(116)],
-      }).ok,
-      false,
-      String(code),
-    );
-  // An unavailable observation from before the fault does not count.
-  assert.equal(
-    evaluateRun({
-      ...quiet,
-      rows: [observed(104, { state: "unconfirmed", reason: "unavailable" }), ...quiet.rows],
-    }).ok,
-    false,
-  );
+  // Exit 4 needs a live GitLab; exit 1/-1, exhausted and recovery happen without an outage.
+  for (const extra of [
+    dispatched(108, 4),
+    dispatched(108, 1),
+    dispatched(108, -1),
+    dispatched(108, 0),
+    dispatched(108, 3),
+    observed(109, { state: "exhausted" }),
+    observed(109, { state: "unconfirmed", phase: "recovery" }),
+  ])
+    assert.equal(evaluateRun(withRow(extra)).ok, false, extra.body);
+  // Unreachable rows outside the window (before the fault, after GitLab answered again) do not count.
+  for (const id of [104, 112])
+    assert.equal(evaluateRun(withRow(dispatched(id, 6))).ok, false, String(id));
 });
 
 test("a Symphony 'started' row alone is not relaunch evidence", () => {

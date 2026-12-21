@@ -133,7 +133,7 @@ function writeEvidence(name, record) {
   console.log(`evidence: ${file}`);
 }
 
-async function outage(unit, holdMs) {
+async function outage(unit, holdMs, ready) {
   note("fault-start", { unit, action: "stop" });
   let effective = false;
   try {
@@ -144,10 +144,34 @@ async function outage(unit, holdMs) {
     if (effective) await sleep(holdMs);
   } finally {
     const start = systemctl("start", unit);
-    note("fault-end", { unit, action: "start", startExit: start.status, state: active(unit) });
+    note("fault-restarted", { unit, startExit: start.status, state: active(unit) });
   }
+  // The outage lasts until the service answers again, not until systemd reports it started.
+  if (ready) {
+    const answered = await waitFor(ready, 1_200_000, `${unit} to answer`).then(
+      () => true,
+      () => false,
+    );
+    note("fault-end", { unit, answered });
+    effective &&= answered;
+  } else note("fault-end", { unit });
   return effective;
 }
+const gitLabAnswers = () =>
+  spawnSync(
+    "curl",
+    [
+      "-s",
+      "-o",
+      "/dev/null",
+      "-w",
+      "%{http_code}",
+      "--max-time",
+      "5",
+      "http://127.0.0.1:8929/users/sign_in",
+    ],
+    { encoding: "utf8" },
+  ).stdout === "200";
 async function codexKill(ticket, onFaultStart) {
   const pids = await waitFor(
     () => {
@@ -198,7 +222,8 @@ if (command === "preflight") {
     throw new Error(`unknown fault ${fault}`);
   // GitLab is only exercised after the hand-off (verification, merge); fault it then by default.
   const trigger = flag("--trigger", fault === "gitlab-outage" ? "ended" : "gitlab_launch_reserved");
-  const holdMs = Number(flag("--hold", "60")) * 1000;
+  // Long enough to outlast the dispatch retry interval (60 s) so a GitLab-touching job runs inside it.
+  const holdMs = Number(flag("--hold", fault === "gitlab-outage" ? "180" : "60")) * 1000;
   const timeoutMs = Number(flag("--timeout", "3600")) * 1000;
   const startMaxId = journalHead();
   const before = checks();
@@ -244,7 +269,7 @@ if (command === "preflight") {
     else if (fault === "watcher-stop")
       faultEffective = await outage("axiom-watcher.service", holdMs);
     else if (fault === "gitlab-outage")
-      faultEffective = await outage("axiom-gitlab.service", holdMs);
+      faultEffective = await outage("axiom-gitlab.service", holdMs, gitLabAnswers);
     // The Codex process may appear minutes after the trigger; the fault starts at the kill.
     else faultEffective = await codexKill(ticket, () => (faultStartId = journalHead()));
   } catch (error) {

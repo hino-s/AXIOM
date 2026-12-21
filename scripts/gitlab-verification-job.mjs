@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyCandidate } from "./verification/candidate.mjs";
+import { isGitLabUnreachable, UNREACHABLE_EXIT_CODE } from "./verification/gitlab-reachability.mjs";
 
 // Independent verification job for one GitLab-bound task. The Watcher starts it when the current
 // implementation attempt has delivered a candidate. It reads the binding and the current launch
@@ -77,14 +78,27 @@ const policyFile = join(paths.policies, identifier + ".json");
 const token = readFileSync(paths.token, "utf8").trim();
 
 async function api(path) {
-  const response = await fetch(`${instance.origin}/api/v4/projects/${projectId}${path}`, {
-    headers: { "PRIVATE-TOKEN": token },
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok)
+  let response;
+  try {
+    response = await fetch(`${instance.origin}/api/v4/projects/${projectId}${path}`, {
+      headers: { "PRIVATE-TOKEN": token },
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    if (isGitLabUnreachable(error)) gitLabUnreachable();
+    throw error;
+  }
+  if (!response.ok) {
+    if (isGitLabUnreachable({ status: response.status })) gitLabUnreachable();
     throw Object.assign(new Error("GitLab API request failed"), { status: response.status });
+  }
   return response.json();
+}
+// GitLab could not be reached: no verdict, no slot consumed, a distinct exit code for the journal.
+function gitLabUnreachable() {
+  console.log(JSON.stringify({ taskId, gitlabUnreachable: true }));
+  process.exit(UNREACHABLE_EXIT_CODE);
 }
 
 const [project, mr, main] = await Promise.all([
