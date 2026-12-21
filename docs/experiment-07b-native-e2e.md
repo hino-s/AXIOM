@@ -143,4 +143,12 @@ Slack（Watcher の専用チャンネル）では、AXL-1、AXL-2、AXL-3 のタ
 
 ## 未実施
 
-AXL-2 と AXL-3 は Linear 登録から自動マージまで到達した。Codex 読み取り境界の glob 競合（不具合 2）は root 権限での修正待ち。修正スクリプトは `~/.config/axiom/host-trust-update-v3.sh`、適用後の確認は `check-codex-deny-read.sh` で行う。Slack に出ない項目への対応は未実施。修正版の Symphony は 2026-12-21 16:58 JST に再起動して稼働を確認した。モックや代替の応答で成功扱いにしていない。
+AXL-2 と AXL-3 は Linear 登録から自動マージまで到達した。Codex 読み取り境界の glob 競合（不具合 2）は、2026-12-21 に root で `host-trust-update-v3.sh` を適用して解消した。`~/.codex` 配下の glob をやめ、状態 DB とその `-wal`/`-shm` を明示的に列挙している。v2 は `/etc/codex/requirements.toml.v2.bak` に保存した。確認結果は次のとおり。
+
+- `check-codex-deny-read.sh` は合格。
+- `~/.codex/plugins/cache` 配下で一時ディレクトリの作成と削除を繰り返しながら Codex の起動確認テストを4回実行し、4/4 で thread/start が成功してモデルの応答も完了した。
+- `codex sandbox` で直接確認すると、作業ディレクトリと `plugins/cache` のカナリアは読めた。`archived_sessions` と `~/.config/axiom` のカナリア、`state_5.sqlite`、`auth.json` は「許可がありません」で拒否された。
+
+残る制約がある。deny_read の対象パスでも、サンドボックス起動時に存在せず、コマンド実行中に作られたファイルは読める（`archived_sessions` で実測）。`-wal`/`-shm` がこれに当たりうる。glob も起動時に存在するファイルしか展開しないため v2 でも同じはずだが、v2 は未検証。v3 で生じた後退ではない。Codex 更新で DB 名が変わった場合は `check-codex-deny-read.sh` で検出する。
+
+Slack に出ない項目への対応は未実施。修正版の Symphony は 2026-12-21 16:58 JST に再起動して稼働を確認した。共有 GitLab には `exp/07b-bootstrap` を push し、MR !1 を作成した（main への直接 push はしていない）。モックや代替の応答で成功扱いにしていない。
