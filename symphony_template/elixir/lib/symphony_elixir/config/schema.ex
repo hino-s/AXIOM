@@ -259,11 +259,22 @@ defmodule SymphonyElixir.Config.Schema do
 
         profile ->
           command = get_field(changeset, :command) || ""
-          selected = Regex.compile!("default_permissions=[\\\\'\"]*" <> Regex.escape(profile) <> "[\\\\'\"]*(\\s|$)")
+          # Exactly one top-level `--config`/`-c default_permissions=<profile>` (Codex applies the
+          # last one, so a second selection or a nested key containing the name must not pass),
+          # and nothing that bypasses or replaces the sandbox.
+          selected =
+            Regex.compile!(
+              "(^|\\s)(--config|-c)[= ]['\"]?default_permissions=[\\\\'\"]*" <>
+                Regex.escape(profile) <> "[\\\\'\"]*(\\s|$)"
+            )
+
+          single = length(Regex.scan(~r/default_permissions/, command)) == 1
+          overrides = Regex.match?(~r/sandbox|dangerously/, command)
 
           changeset
           |> then(fn cs ->
-            if Regex.match?(~r/^[A-Za-z0-9_-]+$/, profile) and Regex.match?(selected, command) do
+            if Regex.match?(~r/^[A-Za-z0-9_-]+$/, profile) and single and not overrides and
+                 Regex.match?(selected, command) do
               cs
             else
               add_error(cs, :permission_profile, "must be a profile name selected by codex.command via default_permissions")

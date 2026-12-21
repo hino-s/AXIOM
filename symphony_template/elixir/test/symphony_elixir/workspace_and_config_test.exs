@@ -1465,6 +1465,31 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
 
     assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
     assert message =~ "codex.permission_profile"
+
+    # Codex applies the last --config; a second selection, a nested key that merely contains the
+    # profile name, or a flag that bypasses or replaces the sandbox must all be rejected.
+    for command <- [
+          "codex --config 'default_permissions=\"axiom-candidate\"' --config default_permissions=wide app-server",
+          "codex --config 'profiles.x.default_permissions=\"axiom-candidate\"' app-server",
+          "codex --config 'default_permissions=\"axiom-candidate\"' --dangerously-bypass-approvals-and-sandbox app-server",
+          "codex --config 'default_permissions=\"axiom-candidate\"' --config sandbox_mode=danger-full-access app-server",
+          "codex --config 'default_permissions=\"axiom-candidate\"' --sandbox workspace-write app-server"
+        ] do
+      write_workflow_file!(Workflow.workflow_file_path(),
+        codex_command: command,
+        codex_permission_profile: "axiom-candidate"
+      )
+
+      assert {:error, {:invalid_workflow_config, message}} = Config.validate!(), command
+      assert message =~ "codex.permission_profile"
+    end
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex -c default_permissions=axiom-candidate app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert :ok = Config.validate!()
   end
 
   test "schema resolves sandbox policies from explicit and default workspaces" do
