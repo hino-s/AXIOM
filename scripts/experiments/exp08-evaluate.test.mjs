@@ -98,6 +98,71 @@ test("vm-reboot needs a reservation before the boot, a recovery and a merge afte
   );
 });
 
+test("gitlab-outage needs the reconciliation to have met the outage before the merge", () => {
+  const observed = (id, body) => ({
+    id,
+    type: "gitlab_merge_observed",
+    body: JSON.stringify(body),
+    createdAt: "2026-12-21T11:10:00Z",
+  });
+  const quiet = {
+    ...base,
+    fault: "gitlab-outage",
+    rows: [row(105, "gitlab_launch_reserved"), row(115, "gitlab_merge_intent"), merged(116)],
+  };
+  assert.deepEqual(evaluateRun(quiet).reasons, [
+    "the outage was not observed by the reconciliation",
+  ]);
+  for (const body of [
+    { state: "unconfirmed", reason: "unavailable" },
+    { state: "exhausted" },
+    { state: "unconfirmed", phase: "recovery" },
+  ]) {
+    assert.equal(
+      evaluateRun({ ...quiet, rows: [...quiet.rows.slice(0, 2), observed(113, body), merged(116)] })
+        .ok,
+      true,
+      JSON.stringify(body),
+    );
+  }
+  const dispatched = (id, exitCode) => ({
+    id,
+    type: "gitlab_verification_dispatched",
+    body: JSON.stringify({ slot: [1, 1], exitCode }),
+    createdAt: "2026-12-21T11:10:00Z",
+  });
+  assert.equal(
+    evaluateRun({ ...quiet, rows: [...quiet.rows.slice(0, 2), dispatched(112, 1), merged(116)] })
+      .ok,
+    true,
+  );
+  for (const code of [0, 3])
+    assert.equal(
+      evaluateRun({
+        ...quiet,
+        rows: [...quiet.rows.slice(0, 2), dispatched(112, code), merged(116)],
+      }).ok,
+      false,
+      String(code),
+    );
+  // An unavailable observation from before the fault does not count.
+  assert.equal(
+    evaluateRun({
+      ...quiet,
+      rows: [observed(104, { state: "unconfirmed", reason: "unavailable" }), ...quiet.rows],
+    }).ok,
+    false,
+  );
+});
+
+test("a Symphony 'started' row alone is not relaunch evidence", () => {
+  const v = evaluateRun({
+    ...base,
+    rows: [row(105, "gitlab_launch_reserved"), row(111, "started"), merged(116)],
+  });
+  assert.deepEqual(v.reasons, ["no relaunch or slot recovery after the fault"]);
+});
+
 test("broken invariants or a failed gate fail an otherwise recovered run", () => {
   assert.deepEqual(evaluateRun({ ...base, invariantsOk: false, gateOk: false }).reasons, [
     "journal invariants violated",

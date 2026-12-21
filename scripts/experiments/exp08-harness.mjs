@@ -148,7 +148,7 @@ async function outage(unit, holdMs) {
   }
   return effective;
 }
-async function codexKill(ticket) {
+async function codexKill(ticket, onFaultStart) {
   const pids = await waitFor(
     () => {
       const p = codexPidsFor(ticket);
@@ -157,6 +157,7 @@ async function codexKill(ticket) {
     600_000,
     "the Codex process",
   );
+  onFaultStart();
   note("fault-start", { action: "SIGKILL", pids });
   for (const pid of pids) process.kill(pid, "SIGKILL");
   const gone = await waitFor(
@@ -195,7 +196,8 @@ if (command === "preflight") {
   }
   if (!["symphony-stop", "watcher-stop", "gitlab-outage", "codex-kill"].includes(fault))
     throw new Error(`unknown fault ${fault}`);
-  const trigger = flag("--trigger", "gitlab_launch_reserved");
+  // GitLab is only exercised after the hand-off (verification, merge); fault it then by default.
+  const trigger = flag("--trigger", fault === "gitlab-outage" ? "ended" : "gitlab_launch_reserved");
   const holdMs = Number(flag("--hold", "60")) * 1000;
   const timeoutMs = Number(flag("--timeout", "3600")) * 1000;
   const startMaxId = journalHead();
@@ -234,7 +236,7 @@ if (command === "preflight") {
     process.exit(1);
   }
   note("trigger", { type: trigger, eventId: triggerRow.id });
-  const faultStartId = journalHead();
+  let faultStartId = journalHead();
   let faultEffective = false;
   try {
     if (fault === "symphony-stop")
@@ -243,7 +245,8 @@ if (command === "preflight") {
       faultEffective = await outage("axiom-watcher.service", holdMs);
     else if (fault === "gitlab-outage")
       faultEffective = await outage("axiom-gitlab.service", holdMs);
-    else faultEffective = await codexKill(ticket);
+    // The Codex process may appear minutes after the trigger; the fault starts at the kill.
+    else faultEffective = await codexKill(ticket, () => (faultStartId = journalHead()));
   } catch (error) {
     note("fault-error", { error: error.message });
   }

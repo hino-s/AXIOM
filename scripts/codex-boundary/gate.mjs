@@ -28,6 +28,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -201,6 +202,8 @@ const state = {
   workflows,
   steps: steps.map(({ tail, ...s }) => s),
 };
-writeFileSync(stateFile, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+// Atomic replace: readers (--check-only, the Watcher) never see a partially written state.
+writeFileSync(`${stateFile}.tmp`, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+renameSync(`${stateFile}.tmp`, stateFile);
 console.log(ok ? "boundary gate passed" : "BOUNDARY GATE FAILED");
 process.exitCode = ok ? 0 : 1;

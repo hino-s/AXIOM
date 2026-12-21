@@ -7,7 +7,23 @@
 //   - there is fault-specific evidence of recovery (below),
 //   - the journal invariants and the trust-boundary gate hold afterwards.
 // Event ids are global task_events ids, so "after" compares with the journal head at that moment.
-const restartEvidence = new Set(["gitlab_launch_reserved", "gitlab_launch_recovered", "started"]);
+const restartEvidence = new Set(["gitlab_launch_reserved", "gitlab_launch_recovered"]);
+// Journal rows showing the Watcher actually met the GitLab outage and recovered from it: a
+// reconciliation observation of GitLab unavailable (or recovery), or a verification job that
+// failed for a reason other than "no candidate yet" (exit 3).
+const gitLabOutageEvidence = (row) => {
+  if (row.type === "gitlab_verification_dispatched") {
+    const exitCode = JSON.parse(row.body).exitCode;
+    return exitCode !== 0 && exitCode !== 3;
+  }
+  if (row.type !== "gitlab_merge_observed") return false;
+  const body = JSON.parse(row.body);
+  return (
+    (body.state === "unconfirmed" && body.reason === "unavailable") ||
+    body.state === "exhausted" ||
+    body.phase === "recovery"
+  );
+};
 
 export function evaluateRun({
   fault,
@@ -49,7 +65,22 @@ export function evaluateRun({
     )
       reasons.push("no launch slot recovered after the reboot");
     if (!merge || !(Date.parse(merge.createdAt) > boot)) reasons.push("no merge after the reboot");
-  } else if (fault !== "gitlab-outage") {
+    const recovered = rows.find(
+      (row) => row.type === "gitlab_launch_recovered" && Date.parse(row.createdAt) > boot,
+    );
+    if (merge && recovered && !(merge.id > recovered.id))
+      reasons.push("merge precedes the slot recovery");
+  } else if (fault === "gitlab-outage") {
+    // Stopping GitLab while nothing talks to it proves nothing: the Watcher must have observed
+    // GitLab unavailable (or gone into recovery) between the fault and the merge.
+    if (
+      !rows.some(
+        (row) =>
+          row.id > faultStartId && (!merge || row.id < merge.id) && gitLabOutageEvidence(row),
+      )
+    )
+      reasons.push("the outage was not observed by the reconciliation");
+  } else {
     reasons.push(`unknown fault ${fault}`);
   }
   if (!invariantsOk) reasons.push("journal invariants violated");
