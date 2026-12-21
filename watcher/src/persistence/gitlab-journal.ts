@@ -3,6 +3,7 @@ import {
   gitLabIntentEvent,
   gitLabLinearMirroredEvent,
   gitLabLaunchReservedEvent,
+  gitLabLaunchRecoveredEvent,
   gitLabObservationEvent,
   gitLabRecoveryAttemptEvent,
   gitLabRecoveryFinishedEvent,
@@ -172,6 +173,10 @@ export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number
             event.type === gitLabLaunchReservedEvent &&
             event.body === JSON.stringify([generation, attempt]),
         );
+      // A slot stays held until its reservation is released by a recorded host-crash recovery.
+      const held = (attempt: number) =>
+        countSlotEvents(events, gitLabLaunchReservedEvent, generation, attempt) >
+        countSlotEvents(events, gitLabLaunchRecoveredEvent, generation, attempt);
       const retry = pendingGitLabRetry(events);
       let attempt = 1;
       if (retry) {
@@ -191,7 +196,7 @@ export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number
         )
       )
         return undefined;
-      if (used(attempt)) return undefined;
+      if (held(attempt)) return undefined;
       insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchReservedEvent,
@@ -199,6 +204,110 @@ export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number
         body: JSON.stringify([generation, attempt]),
       });
       return attempt;
+    },
+    { behavior: "immediate" },
+  );
+}
+
+function countSlotEvents(events: TaskEvent[], type: string, generation: number, attempt: number) {
+  const slot = JSON.stringify([generation, attempt]);
+  return events.filter((event) => {
+    if (event.type !== type) return false;
+    if (type === gitLabLaunchReservedEvent) return event.body === slot;
+    return (
+      JSON.stringify((JSON.parse(event.body ?? "null") as { slot?: unknown } | null)?.slot) === slot
+    );
+  }).length;
+}
+
+export interface GitLabLaunchRecoveryEvidence {
+  /**
+   * Why the reservation's holder cannot be alive: the host rebooted after the reservation, or the
+   * operator stopped Symphony and observed no process left in the ticket workspace.
+   */
+  holder:
+    | { proof: "rebooted"; bootId: string; bootStartedAt: Date }
+    | { proof: "stopped"; observedAt: Date; detail: string };
+  /** Head of the task's merge request and of its target branch, read from GitLab just now. */
+  mergeRequestHead: string;
+  targetHead: string;
+}
+
+export type GitLabLaunchRecovery =
+  | { recovered: true; slot: [number, number]; eventId: number }
+  | { recovered: false; reason: string };
+
+/**
+ * Releases the current launch slot of a GitLab-bound task whose holder died (host crash, or a
+ * launch that failed after Symphony was stopped) so Symphony can resume the same implementation
+ * attempt from its workspace. Requires proof the holder is gone (a reboot after the reservation,
+ * or an operator observation that Symphony is stopped), no verification verdict and no submitted
+ * candidate; each reservation is released at most once. Anything else is refused: a submitted
+ * candidate belongs to verification, not to a second run of the attempt.
+ */
+export function recoverGitLabLaunch(
+  db: WatcherDatabase,
+  taskId: string,
+  evidence: GitLabLaunchRecoveryEvidence,
+): GitLabLaunchRecovery {
+  return db.transaction(
+    (tx) => {
+      const events = getGitLabTaskEvents(tx, taskId);
+      const state = deriveGitLabTaskState(events);
+      if (state?.state !== "awaiting-verification")
+        return { recovered: false, reason: `task state is ${state?.state ?? "unbound"}` };
+      const { generation } = state.requirement;
+      const launch = events.findLast(
+        (event) =>
+          event.type === gitLabLaunchReservedEvent &&
+          (JSON.parse(event.body ?? "null") as [number, number] | null)?.[0] === generation,
+      );
+      if (!launch) return { recovered: false, reason: "no launch reservation" };
+      const attempt = (JSON.parse(launch.body ?? "null") as [number, number])[1];
+      if (
+        countSlotEvents(events, gitLabLaunchReservedEvent, generation, attempt) <=
+        countSlotEvents(events, gitLabLaunchRecoveredEvent, generation, attempt)
+      )
+        return { recovered: false, reason: "reservation already released" };
+      const verified = events.some((event) => {
+        if (event.type !== gitLabVerificationEvent) return false;
+        const receipt = JSON.parse(event.body ?? "null") as GitLabReceipt | null;
+        return receipt?.generation === generation && receipt?.attempt === attempt;
+      });
+      if (verified) return { recovered: false, reason: "attempt already has a verdict" };
+      const reservedAt = new Date(launch.createdAt);
+      const { holder } = evidence;
+      if (holder.proof === "rebooted" && !(reservedAt.getTime() < holder.bootStartedAt.getTime()))
+        return { recovered: false, reason: "reservation was made in the current boot" };
+      if (
+        holder.proof === "stopped" &&
+        (!(reservedAt.getTime() < holder.observedAt.getTime()) || !holder.detail.trim())
+      )
+        return { recovered: false, reason: "the holder was not observed stopped" };
+      if (
+        !/^[0-9a-f]{40}$/.test(evidence.mergeRequestHead) ||
+        !/^[0-9a-f]{40}$/.test(evidence.targetHead)
+      )
+        return { recovered: false, reason: "GitLab heads are not observed" };
+      if (evidence.mergeRequestHead !== evidence.targetHead)
+        return { recovered: false, reason: "a candidate was submitted; verify it instead" };
+      const event = insertTaskEvent(tx, {
+        taskId,
+        type: gitLabLaunchRecoveredEvent,
+        actor: "operator",
+        body: JSON.stringify({
+          slot: [generation, attempt],
+          launchEventId: launch.id,
+          reservedAt: reservedAt.toISOString(),
+          holder:
+            holder.proof === "rebooted"
+              ? { ...holder, bootStartedAt: holder.bootStartedAt.toISOString() }
+              : { ...holder, observedAt: holder.observedAt.toISOString() },
+          mergeRequestHead: evidence.mergeRequestHead,
+          targetHead: evidence.targetHead,
+        }),
+      });
+      return { recovered: true, slot: [generation, attempt], eventId: event.id };
     },
     { behavior: "immediate" },
   );
@@ -272,6 +381,7 @@ export function getGitLabTaskEvents(
           gitLabLinearMirroredEvent,
           gitLabRetryReservedEvent,
           gitLabLaunchReservedEvent,
+          gitLabLaunchRecoveredEvent,
         ]),
       ),
     )

@@ -10,6 +10,8 @@ export const gitLabLinearMirroredEvent = "gitlab_linear_mirrored";
 export const gitLabRetryReservedEvent = "gitlab_retry_reserved";
 export const gitLabRetryDispatchedEvent = "gitlab_retry_dispatched";
 export const gitLabLaunchReservedEvent = "gitlab_launch_reserved";
+// Releases a launch reservation whose holder died with the host before it submitted a candidate.
+export const gitLabLaunchRecoveredEvent = "gitlab_launch_recovered";
 export const gitLabImplementationBudget = 2;
 
 export interface GitLabRevision {
@@ -19,11 +21,7 @@ export interface GitLabRevision {
   target: "main";
   head: string;
   base: string;
-  policyVersion:
-    | "calculator-fast-forward-v1"
-    | "duration-cli-v1"
-    | "duration-cli-v2"
-    | "codex-workflow-v1";
+  policyVersion: string;
 }
 
 export type GitLabReceipt = GitLabRevision & {
@@ -79,6 +77,10 @@ export function gitLabInstance(value: string): string {
   return url.href.replace(/\/+$/, "");
 }
 
+// Policy contents are trusted verifier data enforced by the Evidence Gate. The Watcher only
+// checks the identifier shape so that receipts stay comparable across policies.
+const gitLabPolicyVersionPattern = /^[a-z0-9][a-z0-9.-]{0,62}-v[0-9]+$/;
+
 export function isGitLabSha(value: unknown): value is string {
   return typeof value === "string" && value.length === 40 && !/[^0-9a-f]/.test(value);
 }
@@ -94,10 +96,8 @@ function parseBinding(value: Record<string, unknown>) {
     !positiveInteger(projectId) ||
     !positiveInteger(mrIid) ||
     target !== "main" ||
-    (policyVersion !== "calculator-fast-forward-v1" &&
-      policyVersion !== "duration-cli-v1" &&
-      policyVersion !== "duration-cli-v2" &&
-      policyVersion !== "codex-workflow-v1") ||
+    typeof policyVersion !== "string" ||
+    !gitLabPolicyVersionPattern.test(policyVersion) ||
     typeof taskId !== "string" ||
     taskId.length < 1 ||
     taskId.length > 200 ||

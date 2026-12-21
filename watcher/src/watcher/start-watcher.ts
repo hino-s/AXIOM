@@ -24,6 +24,7 @@ import type { PullRequestMonitorState } from "./pull-request-monitors.ts";
 import { runOnce } from "./run-once.ts";
 import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
 import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
+import { createGitLabVerificationDispatch } from "./gitlab-verification-dispatch.ts";
 
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const PERIODIC_MAINTENANCE_INTERVAL_MS = 30_000;
@@ -142,6 +143,7 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
   try {
     const reconcileGitLab = createGitLabReconciliation(store);
     const mirrorGitLab = reconcileGitLab ? createGitLabLinearMirror(store) : undefined;
+    const verifyGitLab = reconcileGitLab ? createGitLabVerificationDispatch(store) : undefined;
     await app.start();
     await runWatcherPollingLoop(
       async () => {
@@ -149,6 +151,7 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
         if (runPeriodicMaintenance && reconcileGitLab) {
           await reconcileGitLab().catch(() => console.error("GitLab reconciliation cycle failed"));
           await mirrorGitLab?.().catch(() => console.error("GitLab Linear mirror cycle failed"));
+          void verifyGitLab?.();
         }
         const result = await runOnce({
           config: runtimeConfig,

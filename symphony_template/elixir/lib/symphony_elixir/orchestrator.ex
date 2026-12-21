@@ -39,6 +39,8 @@ defmodule SymphonyElixir.Orchestrator do
       claimed: MapSet.new(),
       blocked: %{},
       retry_attempts: %{},
+      # Monitor ref => issue id of running hand-off after_run hooks (see terminate_running_issue/3).
+      hand_off_hooks: %{},
       codex_totals: nil,
       codex_rate_limits: nil
     ]
@@ -131,7 +133,7 @@ defmodule SymphonyElixir.Orchestrator do
       ) do
     case find_issue_id_for_ref(running, ref) do
       nil ->
-        {:noreply, state}
+        {:noreply, release_hand_off_hook(state, ref, reason)}
 
       issue_id ->
         {running_entry, state} = pop_running_entry(state, issue_id)
@@ -423,12 +425,12 @@ defmodule SymphonyElixir.Orchestrator do
       terminal_issue_state?(issue.state, terminal_states) ->
         Logger.info("Issue moved to terminal state: #{issue_context(issue)} state=#{issue.state}; stopping active agent")
 
-        terminate_running_issue(state, issue.id, true)
+        terminate_running_issue(state, issue.id, :cleanup)
 
       !issue_routable?(issue) ->
         Logger.info("Issue no longer routed to this worker: #{issue_context(issue)} assignee=#{inspect(issue.assignee_id)}; stopping active agent")
 
-        terminate_running_issue(state, issue.id, false)
+        terminate_running_issue(state, issue.id, :keep)
 
       active_issue_state?(issue.state, active_states) ->
         refresh_running_issue_state(state, issue)
@@ -436,7 +438,7 @@ defmodule SymphonyElixir.Orchestrator do
       true ->
         Logger.info("Issue moved to non-active state: #{issue_context(issue)} state=#{issue.state}; stopping active agent")
 
-        terminate_running_issue(state, issue.id, false)
+        terminate_running_issue(state, issue.id, :hand_off)
     end
   end
 
@@ -490,7 +492,7 @@ defmodule SymphonyElixir.Orchestrator do
         state_acc
       else
         log_missing_running_issue(state_acc, issue_id)
-        terminate_running_issue(state_acc, issue_id, false)
+        terminate_running_issue(state_acc, issue_id, :keep)
       end
     end)
   end
@@ -551,7 +553,11 @@ defmodule SymphonyElixir.Orchestrator do
     end
   end
 
-  defp terminate_running_issue(%State{} = state, issue_id, cleanup_workspace) do
+  # mode: :cleanup removes the workspace (terminal issue); :keep leaves it for a later run (stall
+  # restart, unrouted or missing issue); :hand_off is an issue moved to a non-active, non-terminal
+  # state, i.e. the agent handed its work off.
+  defp terminate_running_issue(%State{} = state, issue_id, mode)
+       when mode in [:cleanup, :keep, :hand_off] do
     case Map.get(state.running, issue_id) do
       nil ->
         release_issue_claim(state, issue_id)
@@ -561,20 +567,81 @@ defmodule SymphonyElixir.Orchestrator do
 
         stop_running_task(pid, ref, state.task_supervisor)
 
-        if cleanup_workspace do
-          cleanup_issue_workspace(Map.get(running_entry, :issue, identifier), running_entry)
-        end
+        hook_ref =
+          case mode do
+            :cleanup ->
+              cleanup_issue_workspace(Map.get(running_entry, :issue, identifier), running_entry)
+              nil
+
+            :keep ->
+              nil
+
+            :hand_off ->
+              run_hand_off_after_run_hook(running_entry, identifier, state.task_supervisor)
+          end
 
         %{
           state
           | running: Map.delete(state.running, issue_id),
-            claimed: MapSet.delete(state.claimed, issue_id),
+            # The claim is held until the hand-off hook process exits (for any reason), so no new
+            # run of the issue can start in the same workspace while the hook is still submitting.
+            claimed: if(hook_ref, do: state.claimed, else: MapSet.delete(state.claimed, issue_id)),
+            hand_off_hooks:
+              if(hook_ref,
+                do: Map.put(state.hand_off_hooks, hook_ref, issue_id),
+                else: state.hand_off_hooks
+              ),
             blocked: Map.delete(state.blocked, issue_id),
             retry_attempts: Map.delete(state.retry_attempts, issue_id)
         }
 
       _ ->
         release_issue_claim(state, issue_id)
+    end
+  end
+
+  # Stopping the agent task skips the `after` block that normally runs `after_run`, so run the hook
+  # for a run that handed its work off. The hook process is monitored and its monitor ref returned;
+  # the claim is released on its :DOWN, whether it finished, crashed or was killed.
+  defp run_hand_off_after_run_hook(running_entry, identifier, task_supervisor) do
+    case Map.get(running_entry, :workspace_path) do
+      workspace when is_binary(workspace) and workspace != "" ->
+        issue = Map.get(running_entry, :issue, identifier)
+        worker_host = Map.get(running_entry, :worker_host)
+
+        case Task.Supervisor.start_child(task_supervisor, fn ->
+               Workspace.run_after_run_hook(workspace, issue, worker_host)
+             end) do
+          {:ok, pid} ->
+            Process.monitor(pid)
+
+          other ->
+            Logger.warning("Could not start the hand-off after_run hook for #{identifier}: #{inspect(other)}")
+
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp release_hand_off_hook(%State{} = state, ref, reason) do
+    case Map.pop(state.hand_off_hooks, ref) do
+      {nil, _hooks} ->
+        state
+
+      {issue_id, hooks} ->
+        if reason != :normal do
+          Logger.warning("Hand-off after_run hook for issue_id=#{issue_id} exited: #{inspect(reason)}")
+        end
+
+        claimed =
+          if Map.has_key?(state.running, issue_id),
+            do: state.claimed,
+            else: MapSet.delete(state.claimed, issue_id)
+
+        %{state | hand_off_hooks: hooks, claimed: claimed}
     end
   end
 
@@ -626,7 +693,7 @@ defmodule SymphonyElixir.Orchestrator do
         next_attempt = next_retry_attempt_from_running(running_entry)
 
         state
-        |> terminate_running_issue(issue_id, false)
+        |> terminate_running_issue(issue_id, :keep)
         |> schedule_issue_retry(issue_id, next_attempt, %{
           identifier: identifier,
           issue_url: running_entry.issue.url,
