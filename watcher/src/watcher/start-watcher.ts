@@ -25,6 +25,7 @@ import { runOnce } from "./run-once.ts";
 import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
 import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
 import { createGitLabVerificationDispatch } from "./gitlab-verification-dispatch.ts";
+import { createOpsAlertDelivery, opsAlertOptionsFromEnv } from "./ops-alert-delivery.ts";
 
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const PERIODIC_MAINTENANCE_INTERVAL_MS = 30_000;
@@ -144,14 +145,37 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
     const reconcileGitLab = createGitLabReconciliation(store);
     const mirrorGitLab = reconcileGitLab ? createGitLabLinearMirror(store) : undefined;
     const verifyGitLab = reconcileGitLab ? createGitLabVerificationDispatch(store) : undefined;
+    const opsServiceName = process.env.AXIOM_SERVICE ?? runtimeConfig.services[0]?.name;
+    const opsAlertOptions =
+      reconcileGitLab && opsServiceName
+        ? opsAlertOptionsFromEnv(process.env, opsServiceName, slackConfig.channelId)
+        : undefined;
+    const opsAlerts = opsAlertOptions
+      ? createOpsAlertDelivery(store, client, opsAlertOptions)
+      : undefined;
+    const tracked = async (name: string, cycle: () => Promise<void>, failure: string) => {
+      const ok = await cycle().then(
+        () => true,
+        () => {
+          console.error(failure);
+          return false;
+        },
+      );
+      await opsAlerts?.integration(name, ok);
+    };
     await app.start();
+    await opsAlerts
+      ?.checkHostBoot()
+      .catch(() => console.error("Host boot check for operational alerts failed"));
     await runWatcherPollingLoop(
       async () => {
         const runPeriodicMaintenance = performance.now() >= nextPeriodicMaintenanceAt;
         if (runPeriodicMaintenance && reconcileGitLab) {
-          await reconcileGitLab().catch(() => console.error("GitLab reconciliation cycle failed"));
-          await mirrorGitLab?.().catch(() => console.error("GitLab Linear mirror cycle failed"));
+          await tracked("GitLab", reconcileGitLab, "GitLab reconciliation cycle failed");
+          if (mirrorGitLab)
+            await tracked("Linear", mirrorGitLab, "GitLab Linear mirror cycle failed");
           void verifyGitLab?.();
+          await opsAlerts?.cycle().catch(() => console.error("Operational alert cycle failed"));
         }
         const result = await runOnce({
           config: runtimeConfig,

@@ -1,0 +1,265 @@
+import type { TaskEvent } from "./task.ts";
+import {
+  gitLabLaunchRecoveredEvent,
+  gitLabObservationEvent,
+  gitLabRequirementEvent,
+  gitLabVerificationEvent,
+  observedIntent,
+  parseGitLabReceipt,
+  parseGitLabRequirement,
+} from "./gitlab-reconciliation.ts";
+import { deriveGitLabTaskState } from "./gitlab-task-state.ts";
+
+// Operational alerts derived only from the journal. Every alert has a stable key built from the
+// journal rows it describes, so delivery can be made idempotent by recording the key once posted.
+// No model or heuristic text generation is involved: the same journal always yields the same alerts.
+
+export const opsAlertEvent = "ops_alert";
+export const hostBootEvent = "host_boot";
+export const verificationDispatchedEvent = "gitlab_verification_dispatched";
+export const candidateRebasedEvent = "gitlab_candidate_rebased";
+
+export type OpsAlertKind =
+  | "host-restarted"
+  | "integration-down"
+  | "integration-recovered"
+  | "launch-slot-recovered"
+  | "verification-failed"
+  | "verification-unusable"
+  | "verification-not-concluding"
+  | "candidate-rebased"
+  | "candidate-rebase-refused"
+  | "retry-budget-exhausted"
+  | "stalled"
+  | "merged";
+
+export interface OpsAlert {
+  key: string;
+  kind: OpsAlertKind;
+  taskId: string;
+  /** Slack mrkdwn, Japanese, built from journal fields only. */
+  text: string;
+  /** Journal row the alert describes (absent for host and integration alerts). */
+  sourceEventId?: number;
+}
+
+export interface OpsAlertTask {
+  id: string;
+  issueIdentifier: string;
+  terminal: boolean;
+}
+
+export interface OpsAlertOptions {
+  now: Date;
+  /** A bound, unfinished task with no journal activity for this long is reported as stalled. */
+  stallAfterMs: number;
+  /** Consecutive verification dispatches without a verdict before reporting. */
+  nonConcludingDispatchLimit: number;
+  /** Web URL of a merge request, when the project URL is known. */
+  mergeRequestUrl?: (mrIid: number) => string | undefined;
+}
+
+const short = (sha: string) => sha.slice(0, 12);
+const parse = (body: string | undefined): unknown => {
+  try {
+    return JSON.parse(body ?? "null");
+  } catch {
+    return null;
+  }
+};
+const quote = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+
+function mrLabel(mrIid: number, options: OpsAlertOptions) {
+  const url = options.mergeRequestUrl?.(mrIid);
+  return url ? `<${url}|MR !${mrIid}>` : `MR !${mrIid}`;
+}
+
+function minutes(ms: number) {
+  return Math.round(ms / 60_000);
+}
+
+export function deriveTaskOpsAlerts(
+  task: OpsAlertTask,
+  events: TaskEvent[],
+  options: OpsAlertOptions,
+): OpsAlert[] {
+  const alerts: OpsAlert[] = [];
+  const id = task.issueIdentifier;
+  const add = (kind: OpsAlertKind, sourceEventId: number, text: string) =>
+    alerts.push({
+      kind,
+      key: `${kind}:${task.id}:${sourceEventId}`,
+      taskId: task.id,
+      text,
+      sourceEventId,
+    });
+  const ordered = [...events].sort((a, b) => a.id - b.id);
+
+  let mrIid: number | undefined;
+  let nonConcluding: TaskEvent[] = [];
+  for (const event of ordered) {
+    if (event.type === gitLabRequirementEvent) {
+      mrIid = parseGitLabRequirement(parse(event.body)).mrIid;
+    } else if (event.type === gitLabVerificationEvent) {
+      nonConcluding = [];
+      const receipt = parseGitLabReceipt(parse(event.body));
+      mrIid = receipt.mrIid;
+      if (receipt.verification === "failed") {
+        const attempt = receipt.attempt === undefined ? "" : `（試行 ${receipt.attempt}）`;
+        const detail = receipt.failure
+          ? `\n*期待:*\n${quote(receipt.failure.expected)}\n*実際:*\n${quote(receipt.failure.observed)}\n*再現:*\n${quote(receipt.failure.reproduce)}`
+          : "";
+        add(
+          "verification-failed",
+          event.id,
+          `:x: *${id} 検証不合格*${attempt} — ${mrLabel(receipt.mrIid, options)} head \`${short(receipt.head)}\`（ポリシー ${receipt.policyVersion}）${detail}`,
+        );
+      }
+    } else if (event.type === verificationDispatchedEvent) {
+      const exitCode = (parse(event.body) as { exitCode?: unknown } | null)?.exitCode;
+      if (exitCode === 0) continue;
+      nonConcluding.push(event);
+      if (exitCode === 2) {
+        add(
+          "verification-unusable",
+          event.id,
+          `:warning: *${id} 検証ジョブが判定を出せませんでした*（終了コード 2: 結果なし）。判定は記録されず、試行枠も消費していません。ランナー側の障害を疑ってください。`,
+        );
+      }
+      if (nonConcluding.length === options.nonConcludingDispatchLimit) {
+        add(
+          "verification-not-concluding",
+          nonConcluding[0]!.id,
+          `:hourglass: *${id} 検証が判定に至りません* — 判定なしの検証ジョブが ${nonConcluding.length} 回続いています（終了コード ${nonConcluding.map((e) => (parse(e.body) as { exitCode?: number }).exitCode).join(", ")}）。`,
+        );
+      }
+    } else if (event.type === candidateRebasedEvent) {
+      const exitCode = (parse(event.body) as { exitCode?: unknown } | null)?.exitCode;
+      if (exitCode === 0) {
+        add(
+          "candidate-rebased",
+          event.id,
+          `:arrows_counterclockwise: *${id} 候補を新しい main の上に再構成しました*。ベースが古い候補は検証せず、再構成した head を最初から検証します。`,
+        );
+      } else {
+        add(
+          "candidate-rebase-refused",
+          event.id,
+          `:no_entry: *${id} 候補の再構成を拒否しました*（終了コード ${String(exitCode)}）。競合、範囲外の変更、想定外の履歴のいずれかです。自動では進まないため判断が必要です。`,
+        );
+      }
+    } else if (event.type === gitLabLaunchRecoveredEvent) {
+      const body = parse(event.body) as {
+        slot?: [number, number];
+        holder?: { proof?: string; bootId?: string; detail?: string };
+        bootId?: string;
+      } | null;
+      // Recoveries recorded before the holder field existed were always reboot-proved.
+      const rebooted = body?.holder ? body.holder.proof === "rebooted" : Boolean(body?.bootId);
+      const proof = rebooted
+        ? `ホスト再起動（boot ${body?.holder?.bootId ?? body?.bootId ?? "?"}）`
+        : `Symphony 停止の観測（${body?.holder?.detail ?? "詳細なし"}）`;
+      add(
+        "launch-slot-recovered",
+        event.id,
+        `:recycle: *${id} 起動枠 [${body?.slot?.join(",") ?? "?"}] を回収しました*。保持者が停止していた証明: ${proof}。`,
+      );
+    } else if (event.type === gitLabObservationEvent) {
+      const observation = observedIntent(event);
+      if (observation.state === "confirmed") {
+        add(
+          "merged",
+          event.id,
+          `:white_check_mark: *${id} main にマージされました* — ${mrIid === undefined ? "MR" : mrLabel(mrIid, options)}、検証済み SHA \`${observation.mergedHead}\`（main \`${short(observation.targetHead)}\`）。`,
+        );
+      }
+    }
+  }
+
+  const state = deriveGitLabTaskState(events);
+  if (state?.state === "implementation-budget-exhausted") {
+    const last = ordered.findLast((event) => event.type === gitLabVerificationEvent)!;
+    add(
+      "retry-budget-exhausted",
+      last.id,
+      `:octagonal_sign: *${id} 自動リトライの上限に達しました*。最後の検証も不合格のため、これ以上の自動実装は行いません。チケットと検証結果を確認してください。`,
+    );
+  }
+
+  const bound = ordered.some((event) => event.type === gitLabRequirementEvent);
+  const finished =
+    task.terminal ||
+    state?.state === "merge-confirmed" ||
+    state?.state === "implementation-budget-exhausted";
+  const latest = ordered.at(-1);
+  if (bound && !finished && latest) {
+    const idle = options.now.getTime() - Date.parse(latest.createdAt);
+    if (idle >= options.stallAfterMs) {
+      add(
+        "stalled",
+        latest.id,
+        `:zzz: *${id} が ${minutes(idle)} 分間進んでいません* — 最後の記録は \`${latest.type}\`（${latest.createdAt}）。状態: ${state?.state ?? "不明"}。`,
+      );
+    }
+  }
+  return alerts;
+}
+
+export interface HostBoot {
+  bootId: string;
+  bootStartedAt: string;
+}
+
+/** Reports a host restart once per boot, with the window in which nothing was recorded. */
+export function deriveHostRestartAlert(
+  serviceTaskId: string,
+  current: HostBoot,
+  previous: HostBoot | undefined,
+  lastJournalWriteAt: string | undefined,
+): OpsAlert | undefined {
+  if (!previous || previous.bootId === current.bootId) return undefined;
+  const gap = lastJournalWriteAt
+    ? `最後の journal 書き込み ${lastJournalWriteAt} から ${current.bootStartedAt} の起動まで、記録が途絶えていました。`
+    : "";
+  return {
+    kind: "host-restarted",
+    key: `host-restarted:${serviceTaskId}:${current.bootId}`,
+    taskId: serviceTaskId,
+    text: `:electric_plug: *ホストの再起動を検出しました*（boot ${current.bootId}、起動 ${current.bootStartedAt}）。${gap}中断していた実行の起動枠は、保持者の停止が証明できる場合に限り回収されます。`,
+  };
+}
+
+/**
+ * Tracks consecutive failures of a periodic integration cycle (GitLab reconciliation, Linear
+ * mirror). Returns an alert on the transition to down after `threshold` failures, and on recovery.
+ */
+export function createIntegrationHealth(threshold: number) {
+  const state = new Map<string, { failures: number; downSince?: string }>();
+  return (serviceTaskId: string, name: string, ok: boolean, now: Date): OpsAlert | undefined => {
+    const current = state.get(name) ?? { failures: 0 };
+    if (ok) {
+      state.set(name, { failures: 0 });
+      if (!current.downSince) return undefined;
+      return {
+        kind: "integration-recovered",
+        key: `integration-recovered:${serviceTaskId}:${name}:${current.downSince}`,
+        taskId: serviceTaskId,
+        text: `:large_green_circle: *${name} への接続が回復しました*（${current.downSince} から停止）。`,
+      };
+    }
+    const failures = current.failures + 1;
+    const downSince = current.downSince ?? (failures >= threshold ? now.toISOString() : undefined);
+    state.set(name, { failures, downSince });
+    if (failures !== threshold) return undefined;
+    return {
+      kind: "integration-down",
+      key: `integration-down:${serviceTaskId}:${name}:${downSince}`,
+      taskId: serviceTaskId,
+      text: `:red_circle: *${name} への接続に ${failures} 回連続で失敗しています*。該当する処理は回復まで進みません（journal と枠の状態は保持されます）。`,
+    };
+  };
+}

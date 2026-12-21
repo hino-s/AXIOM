@@ -61,6 +61,37 @@ export function hasTaskEventOfType(db: WatcherDatabase, type: string, body: stri
   );
 }
 
+export function getTaskEventsOfTypes(
+  db: WatcherDatabase,
+  taskId: string,
+  types: string[],
+): TaskEvent[] {
+  return db
+    .select({
+      id: taskEvents.id,
+      taskId: taskEvents.taskId,
+      type: taskEvents.type,
+      body: taskEvents.body,
+      createdAt: taskEvents.createdAt,
+    })
+    .from(taskEvents)
+    .where(and(eq(taskEvents.taskId, taskId), inArray(taskEvents.type, types)))
+    .orderBy(asc(taskEvents.id))
+    .all()
+    .map((event) => ({ ...event, body: event.body ?? undefined }));
+}
+
+export function getLatestJournalEvent(
+  db: WatcherDatabase,
+): { id: number; createdAt: string } | undefined {
+  return db
+    .select({ id: taskEvents.id, createdAt: taskEvents.createdAt })
+    .from(taskEvents)
+    .orderBy(desc(taskEvents.id))
+    .limit(1)
+    .get();
+}
+
 export function hasTaskEvent(
   db: WatcherDatabase,
   taskId: string,
