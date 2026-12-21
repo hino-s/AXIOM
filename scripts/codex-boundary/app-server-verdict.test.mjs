@@ -37,6 +37,27 @@ test("a model that skipped, altered or added commands is inconclusive, never a b
   }
 });
 
+test("a turn that edited files or whose probe script changed is inconclusive", () => {
+  for (const extra of [
+    { itemTypes: ["agentMessage", "fileChange", "commandExecution"] },
+    { itemTypes: ["mcpToolCall"] },
+    { scriptIntact: false },
+  ]) {
+    for (const state of ["denied", "READABLE"]) {
+      const v = probeVerdict({ ...base, checks: checks(state), ...extra });
+      assert.equal(v.verdict, "inconclusive", JSON.stringify(extra));
+    }
+  }
+  assert.equal(
+    probeVerdict({
+      ...base,
+      checks: checks("denied"),
+      itemTypes: ["userMessage", "reasoning", "commandExecution", "agentMessage"],
+    }).verdict,
+    "pass",
+  );
+});
+
 test("errors, a missed barrier and broken controls are inconclusive", () => {
   assert.equal(
     probeVerdict({ ...base, error: "app-server closed", checks: checks("READABLE") }).verdict,

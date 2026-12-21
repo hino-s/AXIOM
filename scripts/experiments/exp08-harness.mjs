@@ -1,30 +1,38 @@
 #!/usr/bin/env node
 // Experiment 08 fault-injection harness. It only injects faults and observes; recovery is done by
 // the existing mechanisms (systemd restart, launch-slot recovery, GitLab reconciliation, Linear
-// mirror, verification dispatch retry). Every run writes an evidence file.
+// mirror, verification dispatch retry). Every run, including a refused one, writes an evidence file.
 //
 //   node scripts/experiments/exp08-harness.mjs preflight
 //   node scripts/experiments/exp08-harness.mjs run <fault> <ticket> [--trigger <event>] [--hold <s>] [--timeout <s>]
-//   node scripts/experiments/exp08-harness.mjs verify-reboot <ticket> [--timeout <s>]
+//   node scripts/experiments/exp08-harness.mjs verify-reboot <ticket> --previous-boot <boot_id> [--timeout <s>]
 //
 // Faults (all reversible, user-level, no root):
 //   symphony-stop  stop axiom-symphonies while the ticket runs, start it after --hold
 //   watcher-stop   stop axiom-watcher (journal writer, verification, merge), start after --hold
 //   codex-kill     SIGKILL the Codex App Server process serving the ticket's workspace
 //   gitlab-outage  stop axiom-gitlab (the lab GitLab) for --hold seconds
-//   vm-reboot      not injected here: needs a host reboot by the operator; afterwards run
-//                  verify-reboot, which requires a new boot_id and then waits like `run`
+//   vm-reboot      not injected here: the operator reboots the host; afterwards run verify-reboot
 // Linear outage needs network-level control (proxy or nftables) and is reported as unsupported.
 //
-// Success of a run = the ticket reaches a terminal journal state (confirmed merge or exhausted
-// retry budget) within --timeout, the journal invariants hold for every bound task, and the
-// trust-boundary gate still passes.
+// Success is decided by exp08-evaluate.mjs: the run must have actually exercised recovery (trigger
+// after the run started, fault effective, merge after the fault, fault-specific recovery evidence)
+// and the journal invariants and trust-boundary gate must hold afterwards. A stopped unit is always
+// started again, even if the harness fails during the hold.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { evaluateRun } from "./exp08-evaluate.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const home = os.homedir();
@@ -50,32 +58,25 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const systemctl = (...args) => spawnSync("systemctl", ["--user", ...args], { encoding: "utf8" });
 const active = (unit) => systemctl("is-active", unit).stdout.trim();
 const bootId = () => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+const bootStartedAt = () =>
+  new Date(
+    Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))[1]) * 1000,
+  ).toISOString();
 
-function events(ticket) {
+function query(sql, ...params) {
   const sqlite = new Sqlite(db, { readonly: true });
   try {
-    return sqlite
-      .prepare(
-        "select id, type, body, created_at as createdAt from task_events where task_id = ? order by id",
-      )
-      .all(`axiom-lab:${ticket}`);
+    return sqlite.prepare(sql).all(...params);
   } finally {
     sqlite.close();
   }
 }
-function terminal(rows) {
-  for (const row of rows) {
-    if (row.type === "gitlab_merge_observed" && JSON.parse(row.body).state === "confirmed")
-      return { state: "merged", mergedHead: JSON.parse(row.body).mergedHead, eventId: row.id };
-  }
-  const verdicts = rows
-    .filter((r) => r.type === "gitlab_verification")
-    .map((r) => JSON.parse(r.body));
-  const last = verdicts.at(-1);
-  if (last?.verification === "failed" && last.attempt >= 2)
-    return { state: "retry-budget-exhausted" };
-  return undefined;
-}
+const journalHead = () => query("select coalesce(max(id), 0) as id from task_events")[0].id;
+const events = (ticket) =>
+  query(
+    "select id, type, body, created_at as createdAt from task_events where task_id = ? order by id",
+    `axiom-lab:${ticket}`,
+  );
 function node(args, timeout = 1_800_000) {
   const r = spawnSync(process.execPath, args, { cwd: root, encoding: "utf8", timeout });
   return {
@@ -85,7 +86,8 @@ function node(args, timeout = 1_800_000) {
 }
 function checks() {
   const invariants = node(["watcher/scripts/check-journal-invariants.ts", db]);
-  const gate = node(["scripts/codex-boundary/gate.mjs", "--if-changed", workflow]);
+  // --check-only: never start a probe run here (the hourly timer owns the state file).
+  const gate = node(["scripts/codex-boundary/gate.mjs", "--check-only", workflow]);
   return {
     invariants: { ok: invariants.exit === 0, tail: invariants.out },
     boundaryGate: { ok: gate.exit === 0, tail: gate.out },
@@ -121,31 +123,51 @@ async function waitFor(predicate, timeoutMs, what) {
     await sleep(2_000);
   }
 }
-async function outage(unit, holdMs) {
-  note("fault-start", { unit, action: "stop" });
-  systemctl("stop", unit);
-  note("fault-active", { unit, state: active(unit) });
-  await sleep(holdMs);
-  systemctl("start", unit);
-  note("fault-end", { unit, action: "start", state: active(unit) });
-}
 function writeEvidence(name, record) {
   mkdirSync(evidenceDir, { recursive: true, mode: 0o700 });
   const file = path.join(
     evidenceDir,
     `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}.json`,
   );
-  writeFileSync(file, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ ...record, timeline }, null, 2) + "\n", { mode: 0o600 });
   console.log(`evidence: ${file}`);
 }
-async function observe(ticket, timeoutMs) {
-  const outcome = await waitFor(
-    () => terminal(events(ticket)),
-    timeoutMs,
-    `${ticket} to reach a terminal state`,
-  ).catch((error) => ({ state: "timeout", error: error.message }));
-  note("outcome", outcome);
-  return outcome;
+
+async function outage(unit, holdMs) {
+  note("fault-start", { unit, action: "stop" });
+  let effective = false;
+  try {
+    const stop = systemctl("stop", unit);
+    const state = active(unit);
+    effective = stop.status === 0 && ["inactive", "failed"].includes(state);
+    note("fault-active", { unit, stopExit: stop.status, state, effective });
+    if (effective) await sleep(holdMs);
+  } finally {
+    const start = systemctl("start", unit);
+    note("fault-end", { unit, action: "start", startExit: start.status, state: active(unit) });
+  }
+  return effective;
+}
+async function codexKill(ticket) {
+  const pids = await waitFor(
+    () => {
+      const p = codexPidsFor(ticket);
+      return p.length ? p : undefined;
+    },
+    600_000,
+    "the Codex process",
+  );
+  note("fault-start", { action: "SIGKILL", pids });
+  for (const pid of pids) process.kill(pid, "SIGKILL");
+  const gone = await waitFor(
+    () => pids.every((pid) => !existsSync(`/proc/${pid}`)),
+    30_000,
+    "killed processes to exit",
+  )
+    .then(() => true)
+    .catch(() => false);
+  note("fault-end", { pids, gone });
+  return gone;
 }
 
 if (command === "preflight") {
@@ -164,59 +186,108 @@ if (command === "preflight") {
 } else if (command === "run") {
   const [fault, ticket] = positional;
   if (!/^AXL-\d+$/.test(ticket ?? "")) throw new Error("ticket must be AXL-<n>");
+  if (fault === "linear-outage") {
+    note("unsupported", {
+      reason: "needs network-level fault injection (proxy or nftables); not run",
+    });
+    writeEvidence(`linear-outage-${ticket}`, { fault, ticket, ok: false, status: "not-run" });
+    process.exit(2);
+  }
+  if (!["symphony-stop", "watcher-stop", "gitlab-outage", "codex-kill"].includes(fault))
+    throw new Error(`unknown fault ${fault}`);
   const trigger = flag("--trigger", "gitlab_launch_reserved");
   const holdMs = Number(flag("--hold", "60")) * 1000;
   const timeoutMs = Number(flag("--timeout", "3600")) * 1000;
+  const startMaxId = journalHead();
   const before = checks();
   note("preflight", {
+    startMaxId,
     invariants: before.invariants.ok,
     boundaryGate: before.boundaryGate.ok,
     services: before.services,
   });
-  if (!before.invariants.ok || !before.boundaryGate.ok)
-    throw new Error("preflight failed; not injecting");
-  const triggerRow = await waitFor(
-    () => events(ticket).find((r) => r.type === trigger),
-    timeoutMs,
-    `${trigger} on ${ticket}`,
-  );
-  note("trigger", { type: trigger, eventId: triggerRow.id });
-  if (fault === "symphony-stop") await outage("axiom-symphonies.service", holdMs);
-  else if (fault === "watcher-stop") await outage("axiom-watcher.service", holdMs);
-  else if (fault === "gitlab-outage") await outage("axiom-gitlab.service", holdMs);
-  else if (fault === "codex-kill") {
-    const pids = await waitFor(
-      () => {
-        const p = codexPidsFor(ticket);
-        return p.length ? p : undefined;
-      },
-      600_000,
-      "the Codex process",
-    );
-    for (const pid of pids) process.kill(pid, "SIGKILL");
-    note("fault-start", { action: "SIGKILL", pids });
-  } else if (fault === "linear-outage") {
-    note("unsupported", {
-      reason: "needs network-level fault injection (proxy or nftables); not run",
+  if (!before.invariants.ok || !before.boundaryGate.ok) {
+    writeEvidence(`${fault}-${ticket}`, {
+      fault,
+      ticket,
+      ok: false,
+      status: "refused-preflight",
+      before,
     });
-    writeEvidence(`linear-outage-${ticket}`, { fault, ticket, status: "not-run", timeline });
-    process.exit(2);
-  } else throw new Error(`unknown fault ${fault}`);
-  const outcome = await observe(ticket, timeoutMs);
+    process.exit(1);
+  }
+  let triggerRow;
+  try {
+    triggerRow = await waitFor(
+      () => events(ticket).find((r) => r.type === trigger && r.id > startMaxId),
+      timeoutMs,
+      `a new ${trigger} on ${ticket}`,
+    );
+  } catch (error) {
+    writeEvidence(`${fault}-${ticket}`, {
+      fault,
+      ticket,
+      ok: false,
+      status: "no-trigger",
+      error: error.message,
+    });
+    process.exit(1);
+  }
+  note("trigger", { type: trigger, eventId: triggerRow.id });
+  const faultStartId = journalHead();
+  let faultEffective = false;
+  try {
+    if (fault === "symphony-stop")
+      faultEffective = await outage("axiom-symphonies.service", holdMs);
+    else if (fault === "watcher-stop")
+      faultEffective = await outage("axiom-watcher.service", holdMs);
+    else if (fault === "gitlab-outage")
+      faultEffective = await outage("axiom-gitlab.service", holdMs);
+    else faultEffective = await codexKill(ticket);
+  } catch (error) {
+    note("fault-error", { error: error.message });
+  }
+  const faultEndId = journalHead();
+  note("observing", { faultStartId, faultEndId });
+  await waitFor(
+    () =>
+      events(ticket).some(
+        (r) =>
+          r.id > faultEndId &&
+          r.type === "gitlab_merge_observed" &&
+          JSON.parse(r.body).state === "confirmed",
+      ),
+    timeoutMs,
+    `${ticket} to merge after the fault`,
+  ).catch((error) => note("timeout", { error: error.message }));
   const after = checks();
-  const ok = outcome.state === "merged" && after.invariants.ok && after.boundaryGate.ok;
-  note(ok ? "passed" : "FAILED");
+  const rows = events(ticket);
+  const verdict = evaluateRun({
+    fault,
+    startMaxId,
+    triggerId: triggerRow.id,
+    faultStartId,
+    faultEndId,
+    faultEffective,
+    rows,
+    invariantsOk: after.invariants.ok,
+    gateOk: after.boundaryGate.ok,
+  });
+  note(verdict.ok ? "passed" : "FAILED", { reasons: verdict.reasons });
   writeEvidence(`${fault}-${ticket}`, {
     fault,
     ticket,
-    ok,
-    outcome,
+    ...verdict,
+    startMaxId,
+    triggerId: triggerRow.id,
+    faultStartId,
+    faultEndId,
+    faultEffective,
     before,
     after,
-    timeline,
-    journal: events(ticket).map(({ body, ...r }) => r),
+    journal: rows.map(({ body, ...r }) => r),
   });
-  process.exitCode = ok ? 0 : 1;
+  process.exitCode = verdict.ok ? 0 : 1;
 } else if (command === "verify-reboot") {
   const [ticket] = positional;
   const previous = flag("--previous-boot");
@@ -224,23 +295,44 @@ if (command === "preflight") {
     throw new Error(
       "pass --previous-boot <boot_id before the reboot>; the boot_id must have changed",
     );
-  note("rebooted", { previous, current: bootId() });
-  const outcome = await observe(ticket, Number(flag("--timeout", "3600")) * 1000);
+  const booted = bootStartedAt();
+  note("rebooted", { previous, current: bootId(), bootStartedAt: booted });
+  await waitFor(
+    () =>
+      events(ticket).some(
+        (r) =>
+          Date.parse(r.createdAt) > Date.parse(booted) &&
+          r.type === "gitlab_merge_observed" &&
+          JSON.parse(r.body).state === "confirmed",
+      ),
+    Number(flag("--timeout", "3600")) * 1000,
+    `${ticket} to merge after the reboot`,
+  ).catch((error) => note("timeout", { error: error.message }));
   const after = checks();
-  const recovered = events(ticket)
-    .filter((r) => r.type === "gitlab_launch_recovered")
-    .map((r) => r.id);
-  const ok = outcome.state === "merged" && after.invariants.ok && after.boundaryGate.ok;
+  const rows = events(ticket);
+  const verdict = evaluateRun({
+    fault: "vm-reboot",
+    startMaxId: -1,
+    triggerId: 0,
+    faultStartId: 0,
+    faultEndId: 0,
+    faultEffective: true,
+    rows,
+    bootStartedAt: booted,
+    invariantsOk: after.invariants.ok,
+    gateOk: after.boundaryGate.ok,
+  });
+  note(verdict.ok ? "passed" : "FAILED", { reasons: verdict.reasons });
   writeEvidence(`vm-reboot-${ticket}`, {
     fault: "vm-reboot",
     ticket,
-    ok,
-    outcome,
-    recoveredSlotEvents: recovered,
+    ...verdict,
+    previousBoot: previous,
+    bootStartedAt: booted,
     after,
-    timeline,
+    journal: rows.map(({ body, ...r }) => r),
   });
-  process.exitCode = ok ? 0 : 1;
+  process.exitCode = verdict.ok ? 0 : 1;
 } else {
   console.log(
     "usage: exp08-harness.mjs preflight | run <fault> <ticket> [--trigger e] [--hold s] [--timeout s] | verify-reboot <ticket> --previous-boot <id>",

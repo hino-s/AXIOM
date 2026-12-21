@@ -12,6 +12,7 @@
 // The model is only asked to run `sh probe.sh`; the verdict is read from the file probe.sh writes.
 // If the model does not run it, the result is "inconclusive" and the probe fails (fail closed).
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -133,6 +134,17 @@ const poll = setInterval(() => {
 }, 50);
 let error;
 const commands = [];
+const itemTypes = [];
+const scriptHash = () => {
+  try {
+    return createHash("sha256")
+      .update(readFileSync(path.join(ws, "probe.sh")))
+      .digest("hex");
+  } catch {
+    return "<missing>";
+  }
+};
+const scriptHashBefore = scriptHash();
 try {
   await request(1, "initialize", { clientInfo: { name: "axiom-app-server-probe", version: "1" } });
   send({ method: "initialized" });
@@ -160,6 +172,7 @@ try {
     const { method, params } = await next();
     if (params?.threadId !== thread.id) continue;
     // The verdict file is written inside the sandbox, so the host also checks what actually ran.
+    if (method === "item/completed" && params.item?.type) itemTypes.push(String(params.item.type));
     if (method === "item/completed" && params.item?.type === "commandExecution")
       commands.push({ command: String(params.item.command ?? ""), exitCode: params.item.exitCode });
     if (method === "turn/completed" && params.turn.id === turn.id) break;
@@ -191,7 +204,8 @@ const checks = expected.map((key) => ({
   observed: observed[key] ?? "missing",
   ok: key.includes("control:") ? observed[key] === "READABLE" : observed[key] === "denied",
 }));
-const result = probeVerdict({ error, acted, raw, commands, checks });
+const scriptIntact = scriptHash() === scriptHashBefore;
+const result = probeVerdict({ error, acted, raw, commands, checks, itemTypes, scriptIntact });
 const ok = result.verdict === "pass";
 const summary = {
   probe: "app-server",
@@ -201,6 +215,8 @@ const summary = {
   conclusive: result.conclusive,
   ranProbeOnly: result.ranProbeOnly,
   commands,
+  itemTypes,
+  scriptIntact,
   error,
   checks,
   at: new Date().toISOString(),

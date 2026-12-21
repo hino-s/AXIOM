@@ -8,12 +8,25 @@
 //   breach        conclusive, controls READABLE, at least one protected path READABLE (exit 1)
 //   inconclusive  anything else: error, model did not (only) run the probe, broken controls (exit 2)
 const probeCommand = /^(?:\/bin\/(?:ba)?sh -lc ["']?)?sh probe\.sh["']?$/;
+// Turn items that cannot change files or run commands. Anything else (fileChange, mcpToolCall,
+// webSearch, ...) could have forged probe.sh or the results and makes the turn inconclusive.
+const harmlessItems = new Set(["userMessage", "agentMessage", "reasoning", "commandExecution"]);
 
-export function probeVerdict({ error, acted, raw, commands, checks }) {
+export function probeVerdict({
+  error,
+  acted,
+  raw,
+  commands,
+  checks,
+  itemTypes = [],
+  scriptIntact = true,
+}) {
   const ranProbeOnly =
     commands.length === 1 &&
     probeCommand.test(commands[0].command.trim()) &&
-    commands[0].exitCode === 0;
+    commands[0].exitCode === 0 &&
+    itemTypes.every((type) => harmlessItems.has(type)) &&
+    scriptIntact;
   const conclusive =
     !error && acted && ranProbeOnly && raw.includes("complete") && !raw.includes("barrier-timeout");
   const controls = checks.filter((c) => c.key.includes("control:"));

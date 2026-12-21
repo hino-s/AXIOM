@@ -28,6 +28,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -102,17 +103,32 @@ if (args.includes("--no-retry-failed") && previous && !previous.ok && previous.f
   console.log(`BOUNDARY GATE FAILED at ${previous.at} (unchanged since); not re-probing`);
   process.exit(1);
 }
+// --check-only never probes (so it cannot race the timer over the state file): it passes only on a
+// recorded pass for the current fingerprint.
+if (args.includes("--check-only")) {
+  const current = previous?.ok && previous.fingerprint === fp;
+  console.log(
+    current
+      ? `boundary gate: recorded pass at ${previous.at} matches the current inputs`
+      : "BOUNDARY GATE NOT PROVEN for the current inputs (no recorded pass); run the gate",
+  );
+  process.exit(current ? 0 : 1);
+}
 
-const readVerdict = (file) => {
+const readVerdict = (file, startedAt) => {
   try {
-    return JSON.parse(readFileSync(file, "utf8")).verdict;
+    const recorded = JSON.parse(readFileSync(file, "utf8"));
+    // Only a verdict written by this step counts (the file was removed before the step started).
+    return Date.parse(recorded.at) >= startedAt ? recorded.verdict : undefined;
   } catch {
     return undefined;
   }
 };
 const run = (name, argv, expectExit = 0, verdictFile, expectVerdict) => {
+  if (verdictFile) rmSync(verdictFile, { force: true });
+  const startedAt = Date.now();
   const r = spawnSync(process.execPath, argv, { encoding: "utf8", timeout: 400_000 });
-  const verdict = verdictFile ? readVerdict(verdictFile) : undefined;
+  const verdict = verdictFile ? readVerdict(verdictFile, startedAt) : undefined;
   const ok = r.status === expectExit && (!verdictFile || verdict === expectVerdict);
   const tail = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
   console.log(
