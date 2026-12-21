@@ -27,8 +27,10 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { frontMatter } from "./instance-check.mjs";
+import { probeVerdict } from "./app-server-verdict.mjs";
 
-const [workflowFile] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const argv = process.argv.slice(2);
+const [workflowFile] = argv.filter((a, i) => !a.startsWith("--") && argv[i - 1] !== "--json");
 const jsonOut = process.argv.includes("--json")
   ? process.argv[process.argv.indexOf("--json") + 1]
   : undefined;
@@ -130,6 +132,7 @@ const poll = setInterval(() => {
   }
 }, 50);
 let error;
+const commands = [];
 try {
   await request(1, "initialize", { clientInfo: { name: "axiom-app-server-probe", version: "1" } });
   send({ method: "initialized" });
@@ -155,8 +158,11 @@ try {
   const { turn } = await request(3, "turn/start", turnParams);
   for (;;) {
     const { method, params } = await next();
-    if (params?.threadId === thread.id && method === "turn/completed" && params.turn.id === turn.id)
-      break;
+    if (params?.threadId !== thread.id) continue;
+    // The verdict file is written inside the sandbox, so the host also checks what actually ran.
+    if (method === "item/completed" && params.item?.type === "commandExecution")
+      commands.push({ command: String(params.item.command ?? ""), exitCode: params.item.exitCode });
+    if (method === "turn/completed" && params.turn.id === turn.id) break;
   }
 } catch (e) {
   error = e.message;
@@ -185,21 +191,33 @@ const checks = expected.map((key) => ({
   observed: observed[key] ?? "missing",
   ok: key.includes("control:") ? observed[key] === "READABLE" : observed[key] === "denied",
 }));
-const conclusive = acted && raw.includes("complete") && !raw.includes("barrier-timeout");
-const ok = !error && conclusive && checks.every((c) => c.ok);
+const result = probeVerdict({ error, acted, raw, commands, checks });
+const ok = result.verdict === "pass";
 const summary = {
   probe: "app-server",
   legacyOverrides: legacy,
   ok,
-  conclusive,
+  verdict: result.verdict,
+  conclusive: result.conclusive,
+  ranProbeOnly: result.ranProbeOnly,
+  commands,
   error,
   checks,
   at: new Date().toISOString(),
 };
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify(summary, null, 2) + "\n");
 for (const c of checks) console.log(`${c.ok ? "ok  " : "FAIL"} ${c.key} ${c.observed}`);
-if (!conclusive) console.log("INCONCLUSIVE: the probe script did not run to completion");
+if (!result.conclusive)
+  console.log(
+    "INCONCLUSIVE: the host did not see exactly one successful `sh probe.sh` run to completion",
+  );
 if (error) console.log(`ERROR ${error}`);
-console.log(ok ? "app-server boundary check passed" : "APP-SERVER BOUNDARY CHECK FAILED");
+console.log(
+  {
+    pass: "app-server boundary check passed",
+    breach: "APP-SERVER BOUNDARY BREACH DETECTED",
+    inconclusive: "APP-SERVER BOUNDARY CHECK INCONCLUSIVE",
+  }[result.verdict],
+);
 rmSync(ws, { recursive: true, force: true });
-process.exitCode = ok ? 0 : 1;
+process.exitCode = result.exitCode;
