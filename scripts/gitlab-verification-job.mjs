@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { classifyCandidate } from "./verification/candidate.mjs";
 
 // Independent verification job for one GitLab-bound task. The Watcher starts it when the current
 // implementation attempt has delivered a candidate. It reads the binding and the current launch
@@ -93,15 +94,31 @@ const [project, mr, main] = await Promise.all([
 ]);
 if (new URL(project.http_url_to_repo).origin !== instance.origin)
   throw new Error("Unexpected repository URL");
-if (mr.state !== "opened" || mr.sha === main.commit.id || verifiedHeads.includes(mr.sha)) {
-  console.log(JSON.stringify({ taskId, attempt, candidate: false }));
-  process.exit(3);
-}
 // The gate merges only a single commit on the current target head (fast-forward, no automatic
 // rebase). A candidate prepared on an older target is reported as stale (exit 4) without running
 // verification, so no verdict is formed for a head that cannot land; the Watcher re-bases it.
-const headCommit = await api(`/repository/commits/${mr.sha}`);
-if (headCommit.parent_ids?.length !== 1 || headCommit.parent_ids[0] !== main.commit.id) {
+// A head already in the target history is the untouched bind-time branch, not a candidate.
+const headCommit =
+  mr.state === "opened" ? await api(`/repository/commits/${mr.sha}`) : { parent_ids: [] };
+const mergeBase =
+  mr.state === "opened" && mr.sha !== main.commit.id
+    ? await api(
+        `/repository/merge_base?refs[]=${encodeURIComponent(mr.sha)}&refs[]=${encodeURIComponent(main.commit.id)}`,
+      )
+    : undefined;
+const classification = classifyCandidate({
+  mrState: mr.state,
+  head: mr.sha,
+  target: main.commit.id,
+  verifiedHeads,
+  headParents: headCommit.parent_ids ?? [],
+  mergeBase: mergeBase?.id,
+});
+if (classification === "none") {
+  console.log(JSON.stringify({ taskId, attempt, candidate: false }));
+  process.exit(3);
+}
+if (classification === "stale") {
   console.log(JSON.stringify({ taskId, attempt, head: mr.sha, base: main.commit.id, stale: true }));
   process.exit(4);
 }
