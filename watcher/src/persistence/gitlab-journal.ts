@@ -239,6 +239,9 @@ export type GitLabLaunchRecovery =
   | { recovered: true; slot: [number, number]; eventId: number }
   | { recovered: false; reason: string };
 
+/** Automatic ("superseded") launch-slot releases allowed per [generation, attempt]. */
+export const maxAutomaticLaunchRecoveries = 2;
+
 /**
  * Releases the current launch slot of a GitLab-bound task whose holder died (host crash, or a
  * launch that failed after Symphony was stopped) so Symphony can resume the same implementation
@@ -279,6 +282,28 @@ export function recoverGitLabLaunch(
       if (verified) return { recovered: false, reason: "attempt already has a verdict" };
       const reservedAt = new Date(launch.createdAt);
       const { holder } = evidence;
+      // Automatic releases (a later run found the holder ended) are bounded per attempt: a run that
+      // keeps ending without a hand-off would otherwise be relaunched forever without consuming the
+      // retry budget. Reboot and operator proofs are not part of this budget.
+      if (holder.proof === "superseded") {
+        const automatic = events.filter((event) => {
+          if (event.type !== gitLabLaunchRecoveredEvent) return false;
+          const body = JSON.parse(event.body ?? "null") as {
+            slot?: [number, number];
+            holder?: { proof?: string };
+          } | null;
+          return (
+            body?.holder?.proof === "superseded" &&
+            body.slot?.[0] === generation &&
+            body.slot?.[1] === attempt
+          );
+        }).length;
+        if (automatic >= maxAutomaticLaunchRecoveries)
+          return {
+            recovered: false,
+            reason: "automatic recovery budget of this attempt is exhausted",
+          };
+      }
       if (holder.proof === "rebooted" && !(reservedAt.getTime() < holder.bootStartedAt.getTime()))
         return { recovered: false, reason: "reservation was made in the current boot" };
       if (
@@ -296,7 +321,7 @@ export function recoverGitLabLaunch(
       const event = insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchRecoveredEvent,
-        actor: "operator",
+        actor: holder.proof === "superseded" ? "symphony" : "operator",
         body: JSON.stringify({
           slot: [generation, attempt],
           launchEventId: launch.id,

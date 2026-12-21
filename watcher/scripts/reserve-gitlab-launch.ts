@@ -78,8 +78,11 @@ function foreignWorkspaceProcesses(chain: Set<number>): number[] {
       try {
         const cwd = readlinkSync(`/proc/${pid}/cwd`);
         return cwd === workspace || cwd.startsWith(workspace + sep);
-      } catch {
-        return false;
+      } catch (error) {
+        // Only a process that has gone away is out of the workspace; one whose cwd cannot be read
+        // (EACCES, a non-dumpable process) might be working there, so it blocks the release.
+        const code = (error as NodeJS.ErrnoException).code;
+        return code !== "ENOENT" && code !== "ESRCH";
       }
     });
 }

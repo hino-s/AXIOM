@@ -12,6 +12,7 @@ import { linearTeams } from "../watcher/runner.test-support.ts";
 import { createDatabase } from "./database.ts";
 import {
   gitLabLaunchIsCurrent,
+  maxAutomaticLaunchRecoveries,
   recoverGitLabLaunch,
   reserveGitLabLaunch,
 } from "./gitlab-journal.ts";
@@ -181,6 +182,36 @@ test("a superseded holder releases the slot under the same conditions as an obse
   );
   assert.equal(reserveGitLabLaunch(database.db, taskId), 1);
   assert.equal(reserveGitLabLaunch(database.db, taskId), undefined);
+});
+
+test("automatic (superseded) releases of one attempt are capped; reboot proofs are not", async (context) => {
+  const { database, afterReboot, count } = await fixture(context);
+  const superseded = () => ({
+    ...afterReboot(),
+    holder: {
+      proof: "superseded" as const,
+      observedAt: new Date(Date.now() + 1_000),
+      detail: "run superseded",
+    },
+  });
+  reserveGitLabLaunch(database.db, taskId);
+  assert.equal(maxAutomaticLaunchRecoveries, 2);
+  for (let i = 0; i < maxAutomaticLaunchRecoveries; i++) {
+    assert.equal(
+      recoverGitLabLaunch(database.db, taskId, superseded()).recovered,
+      true,
+      `release ${i + 1}`,
+    );
+    assert.equal(reserveGitLabLaunch(database.db, taskId), 1);
+  }
+  // A run that keeps ending without a hand-off must not be relaunched forever on the same attempt.
+  assert.deepEqual(recoverGitLabLaunch(database.db, taskId, superseded()), {
+    recovered: false,
+    reason: "automatic recovery budget of this attempt is exhausted",
+  });
+  assert.equal(count(gitLabLaunchRecoveredEvent), 2);
+  // A host reboot is still recovered (it is not a relaunch loop).
+  assert.equal(recoverGitLabLaunch(database.db, taskId, afterReboot()).recovered, true);
 });
 
 test("a submitted candidate is left to verification instead of a second run", async (context) => {
