@@ -102,13 +102,20 @@ export function deriveTaskOpsAlerts(
 
   let mrIid: number | undefined;
   let nonConcluding: TaskEvent[] = [];
+  // Dispatch retries every minute while a runner or rebase keeps failing; report each streak once.
+  let unusableReported = false;
+  let refusedReported = false;
+  const passedHeads = new Set<string>();
   for (const event of ordered) {
     if (event.type === gitLabRequirementEvent) {
       mrIid = parseGitLabRequirement(parse(event.body)).mrIid;
     } else if (event.type === gitLabVerificationEvent) {
       nonConcluding = [];
+      unusableReported = false;
+      refusedReported = false;
       const receipt = parseGitLabReceipt(parse(event.body));
       mrIid = receipt.mrIid;
+      if (receipt.verification === "passed") passedHeads.add(receipt.head);
       if (receipt.verification === "failed") {
         const attempt = receipt.attempt === undefined ? "" : `（試行 ${receipt.attempt}）`;
         const detail = receipt.failure
@@ -124,11 +131,12 @@ export function deriveTaskOpsAlerts(
       const exitCode = (parse(event.body) as { exitCode?: unknown } | null)?.exitCode;
       if (exitCode === 0) continue;
       nonConcluding.push(event);
-      if (exitCode === 2) {
+      if (exitCode === 2 && !unusableReported) {
+        unusableReported = true;
         add(
           "verification-unusable",
           event.id,
-          `:warning: *${id} 検証ジョブが判定を出せませんでした*（終了コード 2: 結果なし）。判定は記録されず、試行枠も消費していません。ランナー側の障害を疑ってください。`,
+          `:warning: *${id} 検証ジョブが判定を出せませんでした*（終了コード 2: 結果なし）。判定は記録されず、試行枠も消費していません。ランナー側の障害を疑ってください。判定が出るまで、この件は再通知しません。`,
         );
       }
       if (nonConcluding.length === options.nonConcludingDispatchLimit) {
@@ -141,16 +149,18 @@ export function deriveTaskOpsAlerts(
     } else if (event.type === candidateRebasedEvent) {
       const exitCode = (parse(event.body) as { exitCode?: unknown } | null)?.exitCode;
       if (exitCode === 0) {
+        refusedReported = false;
         add(
           "candidate-rebased",
           event.id,
           `:arrows_counterclockwise: *${id} 候補を新しい main の上に再構成しました*。ベースが古い候補は検証せず、再構成した head を最初から検証します。`,
         );
-      } else {
+      } else if (!refusedReported) {
+        refusedReported = true;
         add(
           "candidate-rebase-refused",
           event.id,
-          `:no_entry: *${id} 候補の再構成を拒否しました*（終了コード ${String(exitCode)}）。競合、範囲外の変更、想定外の履歴のいずれかです。自動では進まないため判断が必要です。`,
+          `:no_entry: *${id} 候補の再構成を拒否しました*（終了コード ${String(exitCode)}）。競合、範囲外の変更、想定外の履歴のいずれかです。自動では進まないため判断が必要です。解消するまで、この件は再通知しません。`,
         );
       }
     } else if (event.type === gitLabLaunchRecoveredEvent) {
@@ -172,16 +182,19 @@ export function deriveTaskOpsAlerts(
     } else if (event.type === gitLabObservationEvent) {
       const observation = observedIntent(event);
       if (observation.state === "confirmed") {
+        const link = mrIid === undefined ? "MR" : mrLabel(mrIid, options);
         add(
           "merged",
           event.id,
-          `:white_check_mark: *${id} main にマージされました* — ${mrIid === undefined ? "MR" : mrLabel(mrIid, options)}、検証済み SHA \`${observation.mergedHead}\`（main \`${short(observation.targetHead)}\`）。`,
+          passedHeads.has(observation.mergedHead)
+            ? `:white_check_mark: *${id} main にマージされました* — ${link}、検証済み SHA \`${observation.mergedHead}\`（main \`${short(observation.targetHead)}\`）。`
+            : `:rotating_light: *${id} のマージを観測しましたが、マージされた SHA \`${observation.mergedHead}\` に合格判定がありません* — ${link}。journal を確認してください。`,
         );
       }
     }
   }
 
-  const state = deriveGitLabTaskState(events);
+  const state = deriveGitLabTaskState(ordered);
   if (state?.state === "implementation-budget-exhausted") {
     const last = ordered.findLast((event) => event.type === gitLabVerificationEvent)!;
     add(
@@ -281,7 +294,9 @@ export function deriveBoundaryGateAlert(
   state: BoundaryGateState | undefined,
 ): OpsAlert | undefined {
   if (!state || state.ok !== false || typeof state.at !== "string") return undefined;
-  const failed = state.steps?.find((step) => !step.ok);
+  const failed = Array.isArray(state.steps)
+    ? state.steps.find((step) => step && typeof step === "object" && !step.ok)
+    : undefined;
   const step = failed
     ? `失敗した段階: \`${failed.name}\`（終了コード ${String(failed.exit)}、期待 ${failed.expectExit}）。`
     : "どの段階も完了していません。";

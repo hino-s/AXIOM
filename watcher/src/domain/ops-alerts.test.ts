@@ -178,20 +178,62 @@ test("rebase, refused rebase and launch-slot recovery are each reported", () => 
   assert.match(legacyAlert.text, /ホスト再起動（boot boot-0）/);
 });
 
+test("a rebase refused again and again is reported once until a rebase succeeds or a verdict arrives", () => {
+  nextId = 1;
+  const refused = (minute: number) =>
+    event("gitlab_candidate_rebased", { slot: [1, 1], exitCode: 5 }, minute);
+  const events = [requirement(0), refused(1), refused(2), refused(3), refused(4)];
+  assert.deepEqual(
+    deriveTaskOpsAlerts(task, events, options(5)).map((a) => a.key),
+    [`candidate-rebase-refused:${taskId}:2`],
+  );
+  const later = [
+    ...events,
+    event("gitlab_candidate_rebased", { slot: [1, 1], exitCode: 0 }, 6),
+    refused(7),
+    refused(8),
+  ];
+  assert.deepEqual(
+    deriveTaskOpsAlerts(task, later, options(9))
+      .filter((a) => a.kind === "candidate-rebase-refused")
+      .map((a) => a.key),
+    [`candidate-rebase-refused:${taskId}:2`, `candidate-rebase-refused:${taskId}:7`],
+  );
+});
+
+test("a merge of a head without a passed verdict is reported as such, not as verified", () => {
+  nextId = 1;
+  const events = [
+    requirement(0),
+    failed(1, head1, 5),
+    event(
+      "gitlab_merge_observed",
+      {
+        intentEventId: 2,
+        attempt: 1,
+        state: "confirmed",
+        mergedHead: head1,
+        targetHead: head1,
+        reference: "fast-forward-diff",
+      },
+      7,
+    ),
+  ];
+  const merged = deriveTaskOpsAlerts(task, events, options(8)).find((a) => a.kind === "merged")!;
+  assert.match(merged.text, /に合格判定がありません/);
+  assert.doesNotMatch(merged.text, /検証済み SHA/);
+});
+
 test("verification that keeps ending without a verdict is reported once per streak", () => {
   nextId = 1;
   const dispatch = (code: number, minute: number) =>
     event("gitlab_verification_dispatched", { slot: [1, 1], exitCode: code }, minute);
   const events = [requirement(0), dispatch(2, 1), dispatch(4, 2), dispatch(2, 3), dispatch(2, 4)];
   const alerts = deriveTaskOpsAlerts(task, events, options(5));
+  // Exit 2 is reported once per streak (dispatch retries every minute), the streak once at the limit.
   assert.deepEqual(
     alerts.map((a) => a.key),
-    [
-      `verification-unusable:${taskId}:2`,
-      `verification-unusable:${taskId}:4`,
-      `verification-not-concluding:${taskId}:2`,
-      `verification-unusable:${taskId}:5`,
-    ],
+    [`verification-unusable:${taskId}:2`, `verification-not-concluding:${taskId}:2`],
   );
   // A verdict ends the streak; a new streak gets a new key.
   const later = [...events, failed(1, head1, 6), dispatch(4, 7), dispatch(4, 8), dispatch(4, 9)];

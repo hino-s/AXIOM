@@ -146,8 +146,24 @@ export function createOpsAlertDelivery(
     }
   }
 
+  /**
+   * Host restart alert from the two latest recorded boots. Derived on every cycle, so a restart
+   * whose first post failed (the network is often down right after boot) is retried; the
+   * ops_alert key makes it once per boot.
+   */
+  function hostRestartAlert(): OpsAlert | undefined {
+    const boots = store.getEventsOfTypes(serviceTaskId, [hostBootEvent]).slice(-2);
+    if (boots.length < 2) return undefined;
+    const [previous, current] = boots.map(
+      (event) =>
+        JSON.parse(event.body ?? "null") as (HostBoot & { lastJournalWriteAt?: string }) | null,
+    );
+    if (!previous || !current) return undefined;
+    return deriveHostRestartAlert(serviceTaskId, current, previous, current.lastJournalWriteAt);
+  }
+
   return {
-    /** Records this boot and reports a restart since the previous recorded boot. */
+    /** Records this boot (once per boot_id) and reports a restart since the previous one. */
     async checkHostBoot(): Promise<void> {
       const current = (options.hostBoot ?? readHostBoot)();
       if (!current || !store.getTask(serviceTaskId)) return;
@@ -155,20 +171,18 @@ export function createOpsAlertDelivery(
       const previous = previousEvent
         ? (JSON.parse(previousEvent.body ?? "null") as HostBoot | null)
         : null;
-      if (previous?.bootId === current.bootId) return;
-      const lastWrite = store.getLatestJournalEvent()?.createdAt;
-      store.addEvent({
-        taskId: serviceTaskId,
-        type: hostBootEvent,
-        actor: "watcher",
-        body: JSON.stringify(current),
-      });
-      const alert = deriveHostRestartAlert(
-        serviceTaskId,
-        current,
-        previous ?? undefined,
-        lastWrite,
-      );
+      if (previous?.bootId !== current.bootId) {
+        store.addEvent({
+          taskId: serviceTaskId,
+          type: hostBootEvent,
+          actor: "watcher",
+          body: JSON.stringify({
+            ...current,
+            lastJournalWriteAt: store.getLatestJournalEvent()?.createdAt,
+          }),
+        });
+      }
+      const alert = hostRestartAlert();
       if (alert) await deliver([alert]);
     },
 
@@ -181,7 +195,15 @@ export function createOpsAlertDelivery(
     /** Derives and posts task alerts for every GitLab-bound task. */
     async cycle(): Promise<void> {
       const since = baseline();
-      const gate = deriveBoundaryGateAlert(serviceTaskId, options.boundaryGateState?.());
+      const restart = hostRestartAlert();
+      if (restart) await deliver([restart]);
+      let gateState: BoundaryGateState | undefined;
+      try {
+        gateState = options.boundaryGateState?.();
+      } catch {
+        report("Trust-boundary gate state unreadable");
+      }
+      const gate = deriveBoundaryGateAlert(serviceTaskId, gateState);
       if (gate && store.getTask(serviceTaskId)) await deliver([gate]);
       const taskIds = new Set(
         store

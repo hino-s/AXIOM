@@ -220,6 +220,39 @@ test("a failed trust-boundary gate run is broadcast once per run; passing runs a
   assert.equal(posts.length, 2, "a later failing run is a new alert");
 });
 
+test("a host restart whose first post fails is posted once on a later cycle", async (t) => {
+  const { delivery, posts, setBoot, failSlackOnce } = await fixture(t);
+  await delivery.checkHostBoot();
+  setBoot({ bootId: "boot-2", bootStartedAt: "2026-12-21T08:06:15Z" });
+  failSlackOnce();
+  await delivery.checkHostBoot();
+  assert.equal(posts.length, 0, "Slack rejected the first attempt");
+  await delivery.cycle();
+  await delivery.cycle();
+  await delivery.checkHostBoot();
+  assert.deepEqual(
+    posts.map((p) => String(p.text).match(/ホストの再起動を検出しました\*（boot ([\w-]+)/)?.[1]),
+    ["boot-2"],
+  );
+});
+
+test("an unreadable or malformed gate state does not stop task alerts", async (t) => {
+  const { store, delivery, posts, setGate } = await fixture(t);
+  await delivery.cycle();
+  setGate({ ok: false, at: "2026-12-21T11:00:00Z", steps: "garbage" as never });
+  store.addEvent({
+    taskId,
+    type: "gitlab_candidate_rebased",
+    actor: "watcher",
+    body: JSON.stringify({ slot: [1, 1], exitCode: 5 }),
+  });
+  await delivery.cycle();
+  assert.deepEqual(
+    posts.map((p) => /信頼境界/.test(String(p.text)) || /再構成を拒否/.test(String(p.text))),
+    [true, true],
+  );
+});
+
 test("the host boot reader parses boot_id and btime", () => {
   const files: Record<string, string> = {
     "/proc/sys/kernel/random/boot_id": "7c879f31-bb78-417d-9c3a-db820b9d263c\n",
