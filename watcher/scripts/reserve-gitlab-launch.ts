@@ -10,6 +10,7 @@ import { basename, isAbsolute } from "node:path";
 import type { SymphonyProcess } from "../src/domain/gitlab-launch-holder.ts";
 import { createDatabase } from "../src/persistence/database.ts";
 import { taskIdFor } from "../src/persistence/store.ts";
+import { readGitLabHeads, type HeadsRequirement } from "../src/watcher/gitlab-heads.ts";
 import { reserveLaunchSlot, type ProcReader } from "../src/watcher/launch-slot.ts";
 
 const [path, service] = process.argv.slice(2);
@@ -94,37 +95,12 @@ for (let pid = process.pid; pid > 1;) {
   pid = info.ppid;
 }
 
-async function gitLabHeads(mrIid: number, target: string) {
-  const instance = new URL(process.env.AXIOM_GITLAB_INSTANCE ?? "");
-  const projectId = Number(process.env.AXIOM_GITLAB_PROJECT_ID);
-  // A read_api token: the implementer token can push but has no API read scope (403
-  // insufficient_scope, measured in Experiment 08 AXL-25).
-  const tokenFile = process.env.AXIOM_GITLAB_READ_TOKEN_FILE ?? "";
-  if (instance.protocol !== "https:" && instance.origin !== "http://127.0.0.1:8929")
-    throw new Error("AXIOM_GITLAB_INSTANCE is not an allowed GitLab origin");
-  if (!Number.isSafeInteger(projectId)) throw new Error("AXIOM_GITLAB_PROJECT_ID is not set");
-  if (!isAbsolute(tokenFile)) throw new Error("AXIOM_GITLAB_READ_TOKEN_FILE is not set");
-  const token = readFileSync(tokenFile, "utf8").trim();
-  const api = async (suffix: string) => {
-    const response = await fetch(`${instance.origin}/api/v4/projects/${projectId}${suffix}`, {
-      headers: { "PRIVATE-TOKEN": token },
-      redirect: "error",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok)
-      throw new Error(`GitLab API ${suffix.split("/")[1]} returned ${response.status}`);
-    return (await response.json()) as Record<string, unknown>;
-  };
-  const [mr, branch] = await Promise.all([
-    api(`/merge_requests/${mrIid}`),
-    api(`/repository/branches/${encodeURIComponent(target)}`),
-  ]);
-  if (mr.state !== "opened") return undefined;
-  return {
-    mergeRequestHead: String(mr.sha),
-    targetHead: String((branch.commit as { id?: unknown } | undefined)?.id),
-  };
-}
+const gitLabHeads = (requirement: HeadsRequirement) =>
+  readGitLabHeads(requirement, {
+    env: process.env,
+    readFile: (file) => readFileSync(file, "utf8"),
+    fetch,
+  });
 
 const database = createDatabase(path);
 try {

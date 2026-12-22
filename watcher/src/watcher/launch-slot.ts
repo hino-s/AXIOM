@@ -20,6 +20,7 @@ import {
 } from "../persistence/gitlab-journal.ts";
 import { getTaskEventsOfTypes } from "../persistence/task-event-store.ts";
 import { WatcherStore } from "../persistence/store.ts";
+import type { HeadsRequirement } from "./gitlab-heads.ts";
 
 /** Read access to /proc, injectable for tests. */
 export interface ProcReader {
@@ -110,10 +111,9 @@ export interface LaunchContext {
   /** uid of the hook's user. */
   hookUid: number;
   proc: ProcReader;
-  /** Heads of the task's merge request and target, or undefined if they cannot be read. */
+  /** Heads of the task's merge request and target (undefined when the MR is not open); throws why not. */
   gitLabHeads: (
-    mrIid: number,
-    target: string,
+    requirement: HeadsRequirement,
   ) => Promise<{ mergeRequestHead: string; targetHead: string } | undefined>;
   now: () => Date;
 }
@@ -204,16 +204,12 @@ export async function reserveLaunchSlot(
   if (!state) return { reserved: false, reason: "slot held; the task is not bound to GitLab" };
   let heads: { mergeRequestHead: string; targetHead: string } | undefined;
   try {
-    heads = await context.gitLabHeads(state.requirement.mrIid, state.requirement.target);
+    heads = await context.gitLabHeads(state.requirement);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { reserved: false, reason: `slot held; GitLab heads could not be read: ${message}` };
   }
-  if (!heads)
-    return {
-      reserved: false,
-      reason: "slot held; GitLab heads could not be read: the merge request is not open",
-    };
+  if (!heads) return { reserved: false, reason: "slot held; the merge request is not open" };
   const result = recoverGitLabLaunch(db, context.taskId, {
     holder: { proof: "superseded", observedAt: context.now(), detail },
     ...heads,
