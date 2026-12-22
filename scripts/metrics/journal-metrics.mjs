@@ -91,11 +91,16 @@ export function computeMetrics(rows, options = {}) {
   // services after a reboot): they make the named tasks non-autonomous but are not human work.
   const human = interventions.filter((i) => (i.actor ?? "human") === "human");
   const touched = new Set(interventions.flatMap((i) => i.tasks ?? []));
+  // Failed verdicts later shown to be wrong (a verifier or acceptance-test defect, not a candidate
+  // defect): the task's failure and recovery are not evidence of recovery from a real failure.
+  const falseVerdict = new Set(interventions.flatMap((i) => i.falseVerdictTasks ?? []));
   // A task belongs to the period in which its requirement was recorded.
   const facts = taskFacts(rows).filter((t) => Date.parse(t.requiredAt) >= since);
   const autonomous = (t) => t.manualLaunchRecoveries === 0 && !touched.has(t.identifier);
   const merged = facts.filter((t) => t.mergedAt);
-  const withFailure = facts.filter((t) => t.verifications.some((v) => v.verdict === "failed"));
+  const withFailure = facts.filter(
+    (t) => !falseVerdict.has(t.identifier) && t.verifications.some((v) => v.verdict === "failed"),
+  );
   const recovered = withFailure.filter((t) => {
     const lastFail = Math.max(
       ...t.verifications.filter((v) => v.verdict === "failed").map((v) => v.eventId),
@@ -134,6 +139,7 @@ export function computeMetrics(rows, options = {}) {
       p90: round(quantile(leads, 0.9), 1),
     },
     mergedWithoutMatchingPassedVerdict: mergeHeadMismatch.map((t) => t.taskId),
+    falseVerdictTasks: facts.filter((t) => falseVerdict.has(t.identifier)).map((t) => t.identifier),
     humanInterventions: human.length,
     humanWaitMinutes: human.reduce((n, i) => n + (i.waitedMinutes ?? 0), 0),
     // Entries without waitedMinutes are not counted as zero wait: they are reported separately.

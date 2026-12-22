@@ -34,9 +34,11 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 ## 次の作業
 
-1. Experiment 09 の対象アプリを決める（[ロードマップ](roadmap.md#次-experiment-09--実プロジェクトへの適用)）。運用者の指定がなければ、Hermes が候補を選んで記録する。
-2. 対象アプリ用の lab GitLab プロジェクト、検証ポリシーの作り方、OKD へのデプロイ経路を Prototype で確かめる。
-3. Experiment 09 の開始前の指標を記録する（`node scripts/metrics/journal-metrics.mjs --since <開始時刻>` を比較に使う）。
+Experiment 09（AXIOM ダッシュボード、[記録](experiment-09-real-project.md)）を進行中。チケット準備の資材は `~/.config/axiom/experiments/09/`（`prepare.mjs seed|policies|create <ID>`、`watch.mjs <ID>`、`reverify.mjs <ID> <sha> <mr>`）。
+
+1. HTTP サーバー（`dashboard/server.ts`）のチケットを起票する。起票前に、書式の異なる2つ目の参照実装でも受け入れテストが合格することを確かめる（F1 の対策）。
+2. スナップショットの生成とデプロイのスクリプトを AXIOM リポジトリに作り、OKD に公開して `/healthz` の SHA とマージされた SHA の一致を確かめる。
+3. 使い捨ての `axiom-dashboard-proto`（OKD）は、本番のデプロイができたら削除する。
 
 ## 未解決の課題
 
