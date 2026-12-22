@@ -1,5 +1,9 @@
 # AXIOM Repository Guidelines
 
+## Session start (agents and operators)
+
+AXIOM is developed autonomously under [the mission and code of conduct](docs/mission.md). Before resuming work, read [the current work state](docs/state.md), run `node scripts/axiom-status.mjs` to check the actual system, and continue from the state document's next actions. Completion is judged by independent verification and evidence (journal events, commit SHAs, evidence files), never by an agent's report. Trust-boundary rules: [docs/trust-model.md](docs/trust-model.md). Roadmap and decisions: [docs/roadmap.md](docs/roadmap.md), [docs/decisions.md](docs/decisions.md).
+
 ## Engineering principles
 
 Record the goal, constraints, and observable success criteria before changing behavior. Use existing contracts and verifiers. Reproduce failures with executable checks and use prototypes to test uncertain designs. Keep verification policy and evidence separate from implementation authority. See [AXIOM development principles](docs/philosophy.md).

@@ -33,5 +33,7 @@ Hermes のセッションが止まっても、Symphony・Watcher・検証・マ�
 
 ## 未対応
 
+- 2026-12-22 から、リポジトリで管理する引き継ぎ文書 [state.md](state.md) と状態確認スクリプト `scripts/axiom-status.mjs` を正本とした。`~/.config/axiom/worklog/` は運用中の細かなメモに限る。
+
 - Hermes 側に、作業状態ファイルを自動で読み込む仕組みはない（新しいセッションの最初の指示で読ませる）。自動化するなら Hermes の skill（`axiom-platform-ops`）の手順に入れる。
 - 作業状態ファイルの更新漏れは検出できない。証拠の場所で完了を確かめる手順（方針2）で補う。

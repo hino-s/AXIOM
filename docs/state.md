@@ -1,0 +1,43 @@
+# 現在の作業状態（引き継ぎ）
+
+新しいセッションは、次の順で作業を再開する。この文書の記述は索引であり、完了の判断は書かれた証拠（コミット、journal のイベント、証拠ファイル）で確かめる。
+
+1. [ミッションと行動規範](mission.md) を読む。
+2. `node scripts/axiom-status.mjs` で実際の状態を確かめる（サービス、Symphony の実行中タスク、境界ゲート、journal 不変条件、指標）。「問題」が出たら、それを先に片付ける。
+3. 下の「次の作業」の先頭から再開する。
+4. 節目ごと（コミット、実験の開始と終了、レビュー結果）にこの文書を更新し、MR で main に入れる。
+
+Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platform-ops`）は補助であり、正本はこの文書とリポジトリである。
+
+## 環境（2026-12-22 時点）
+
+| 対象               | 場所                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| リポジトリ         | `~/axiom`（共有 GitLab `http://192.168.0.24/hino-s/axiom`、main は MR 経由のみ）                                                                                                |
+| lab GitLab         | `http://127.0.0.1:8929`、project 1（main は保護、マージは Evidence Gate のみ）                                                                                                  |
+| Linear             | チーム AXL、lab プロジェクト。実行対象は `axiom:run` 付きのチケットだけ                                                                                                         |
+| サービス           | user unit `axiom-watcher`、`axiom-symphonies`、`axiom-gitlab`、`axiom-boundary-gate.timer`（Watcher と Symphony は自動起動しない。VM 再起動後は Watcher → Symphony の順に起動） |
+| 設定・秘密情報     | `~/.config/axiom/`（`lab.env`、`secrets/*.token`、`policies/`、`evidence/`）。候補コードからは読めない                                                                          |
+| 共有 GitLab の操作 | `node ~/.config/axiom/shared-gl.mjs`（トークンはファイルから読む）                                                                                                              |
+| 公開先             | OKD（`ssh -i ~/.ssh/id_ed25519_okd kenjiro@192.168.200.162`、namespace `hino-s-apps` のみ使用。既存アプリ `agenba` などには触らない）                                           |
+
+## 完了した作業
+
+- Experiment 07B（12項目）と Experiment 08（5故障）を完了し、共有 GitLab main に統合した（MR !2、merge commit `b963728`）。
+- 2026-12-22: ミッション・行動規範・完了判定（[mission.md](mission.md)）、信頼境界の実装一覧（[trust-model.md](trust-model.md)）、[ロードマップ](roadmap.md)、[設計判断](decisions.md)、この引き継ぎ文書を追加した。指標の算出（`scripts/metrics/journal-metrics.mjs`）と状態確認（`scripts/axiom-status.mjs`）を追加した。
+
+## 確認した事実（2026-12-22）
+
+- 指標（全期間）: 管理タスク 17、マージ 13（自律完了率 0.765）、検証失敗からの復旧 2/2、リトライ 2、起動枠の自動回収 6、リードタイム中央値 6.3 分・p90 39.7 分、合格判定のない head のマージ 0 件、記録した人間の介入 6 件（待ち時間は未記録）。マージに達していない4件は Experiment 08 で隔離した失敗（AXL-18、24、25 など）。
+- 運用通知は実環境で発火している（journal の `ops_alert` は Slack が受け付けた後に記録される）: `merged`、`verification-failed`、`verification-not-concluding`、`stalled`、`launch-slot-recovered`、`host-restarted`。境界ゲート失敗の通知は、ゲートが失敗していないため未発火。
+- AXL-6〜11（Slack 通知の改善要求）は Backlog で `axiom:run` がなく、実行されない。AXL-12 は初回合格でマージ済み（自律リトライの証拠にはしていない）。否定対照 AXL-16/17 は Todo のままで、ディスパッチされていない。
+
+## 次の作業
+
+1. Experiment 09 の対象アプリを決める（[ロードマップ](roadmap.md#次-experiment-09--実プロジェクトへの適用)）。運用者の指定がなければ、Hermes が候補を選んで記録する。
+2. 対象アプリ用の lab GitLab プロジェクト、検証ポリシーの作り方、OKD へのデプロイ経路を Prototype で確かめる。
+3. Experiment 09 の開始前の指標を記録する（`node scripts/metrics/journal-metrics.mjs --since <開始時刻>` を比較に使う）。
+
+## 未解決の課題
+
+[ロードマップの未解決の課題](roadmap.md#未解決の課題) を参照。

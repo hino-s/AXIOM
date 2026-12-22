@@ -202,3 +202,20 @@ Slack に出ない項目への対応は未実施。修正版の Symphony は 202
 | 5   | 6a737a3                                        | 合格          | 非ブロッキング: 設定不備による TypeError も終了コード 6 になりうる（error.cause.code で絞る余地）。誤合格にはつながらない                                                                                                                                                                       |
 
 統合: `exp/07b-verification` を `exp/07b-bootstrap` に早送りで統合した。共有 GitLab への push は運用者が行う。
+
+### 残作業の確認（2026-12-22）
+
+07B の完了判定の後に残っていた項目を、リポジトリ・Linear・GitLab・journal で確かめた。
+
+| 項目                             | 状態                                                                                                                                                                            | 証拠                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| 12項目の証拠の整理               | 完了（上の判定表）                                                                                                                                                              | `experiment-07b-native-e2e-evidence.json` の `steps` |
+| 検証失敗からの自律リトライ       | 完了（AXL-15）                                                                                                                                                                  | journal 173〜187                                     |
+| AXL-12 の結果                    | 初回合格でマージ。自律リトライの証拠にはしない                                                                                                                                  | journal 157                                          |
+| AXL-6〜11 の誤起動防止           | Backlog・`axiom:run` なしで、ディスパッチされていない                                                                                                                           | Linear、`tracker.required_labels`                    |
+| 新規コミットの独立レビューと統合 | 完了。以後のコミットも含めて共有 GitLab main に統合                                                                                                                             | MR !1、MR !2（`b963728`）                            |
+| 通知の実環境での発火             | `merged`、`verification-failed`、`verification-not-concluding`、`stalled`、`launch-slot-recovered`、`host-restarted` が発火。境界ゲート失敗の通知は未発火（失敗が起きていない） | journal の `ops_alert`（Slack 受付後に記録）         |
+| 共有 GitLab への反映             | 完了                                                                                                                                                                            | MR !2                                                |
+| Experiment 08 の開始             | 完了                                                                                                                                                                            | [Experiment 08](experiment-08-fault-recovery.md)     |
+
+残存する問題: Slack カードに MR が出ない（AXL-11）、項目5の pstack 利用は AXL-15 では未確認。

@@ -1,0 +1,6 @@
+{"at":"2026-12-17T00:00:00+09:00","kind":"recovery","reason":"VM power loss; operator restarted the VM (Experiment 07B crash recovery)","ref":"docs/experiment-07b-native-e2e.md#phase-3"}
+{"at":"2026-12-21T00:00:00+09:00","kind":"trust-boundary","reason":"root applied host-trust-update-v3.sh (/etc/codex/requirements.toml deny_read v3)","ref":"docs/experiment-07b-native-e2e.md#未実施"}
+{"at":"2026-12-22T00:00:00+09:00","kind":"push","reason":"operator pushed exp/07b-bootstrap to the shared GitLab (no credential on the VM yet)","ref":"MR !1 / !2"}
+{"at":"2026-12-22T22:53:00+09:00","kind":"operator-action","reason":"VM rebooted by the operator (no ticket in flight)","ref":"host_boot 384"}
+{"at":"2026-12-22T23:05:51+09:00","kind":"fault-injection","reason":"operator ran reboot-when-running.sh as root (Experiment 08 vm-reboot, AXL-30)","ref":"docs/experiment-08-fault-recovery.md"}
+{"at":"2026-12-22T23:40:00+09:00","kind":"authentication","reason":"operator stored the shared-GitLab PAT and registered the OKD SSH key","ref":"docs/state.md"}
