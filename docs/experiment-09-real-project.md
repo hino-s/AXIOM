@@ -28,9 +28,15 @@
 ## 公開（2026-12-23 00:40 JST）
 
 - `scripts/dashboard/deploy-okd.mjs --sha cdcffcf…` で公開した: http://axiom-dashboard-hino-s-apps.apps.sno.192.168.0.252.nip.io/
-- デプロイの手順（信頼された側）: journal で confirmed（検証済み）マージとして記録された SHA だけを受け付ける → lab main を読み取り専用で clone し、その SHA の `dashboard/` だけをビルド対象にする → スナップショット（`scripts/dashboard/snapshot.mjs`）をその SHA 自身の `parseSnapshot` で検査する（契約テスト） → 同じビルド対象を手元で起動して `/healthz` の SHA を確かめる（ローカル canary） → OKD でバイナリビルドとロールアウト → 公開 URL の `/healthz` が同じ SHA を返し、`/` と `/api/snapshot` が 200 であることを確かめる。満たさなければ `oc rollout undo` して失敗で終わる。
+- デプロイの手順（信頼された側）: journal で confirmed（検証済み）マージとして記録された SHA だけを受け付ける → lab main を読み取り専用で clone し、その SHA の `dashboard/` だけをビルド対象にする → スナップショット（`scripts/dashboard/snapshot.mjs`）の契約検査とローカル canary を、検証器と同じ隔離のコンテナ（rootless Podman、`--network none`、読み取り専用、権限なし、ビルド対象だけを ro でマウント。`scripts/dashboard/sandbox.mjs`）の中で行う → OKD でバイナリビルドし、出力の image digest を記録 → image triggers を止め、digest 固定の image と `APP_SHA` を1回のロールアウトで反映 → 稼働中の Pod の imageID がその digest であること、公開 URL の `/healthz` が同じ SHA を返し `/` と `/api/snapshot` が 200 であることを確かめる。満たさなければ、デプロイ前に記録した image と `APP_SHA` を同じ手順で戻し、公開 `/healthz` を確かめてから失敗で終わる。
 - 結果: `/healthz` は `{"ok":true,"appSha":"cdcffcfda620bf7174fb46ed5e6a67819bbdea83"}`。ページの指標は journal-metrics と一致（管理タスク 20、マージ 16、自律完了率 65.0% など）。`Content-Security-Policy`・`Cache-Control: no-store`・`nosniff` を確認。POST は 405。
-- 否定対照: 検証で不合格になった AXL-32 の1回目の候補 `9c93cbc` を指定すると、デプロイは「confirmed verified merge ではない」として拒否された。
+- 否定対照: 検証で不合格になった AXL-32 の1回目の候補 `9c93cbc` を指定すると、デプロイは「confirmed verified merge ではない」として拒否された。サーバーを含まない過去の confirmed マージ `1b034e0` を指定すると、隔離コンテナ内の canary で拒否され、OKD には触れなかった。
+
+### F2: 信頼された側が候補コードをサンドボックスの外で実行していた（修正済み）
+
+- 最初のデプロイスクリプト（`27cb190`）は、契約検査とローカル canary で、候補が書いた `dashboard/*.ts` を VM 上で運用者の権限のまま実行していた。マージ後の手元の再検証（`experiments/09/reverify.mjs`）も同じだった。悪意のある候補なら `~/.config/axiom` の秘密情報、OKD の SSH 鍵、lab GitLab のマージ権限に届く構造で、「候補コードと検証側の信頼境界を分離する」に反していた。独立レビューが指摘した。
+- 「検証に合格した」は保護テストに合格したという意味で、コードが無害だという保証ではない。検証の後の段階（デプロイ、再検証、運用）でも、候補コードは検証と同じ隔離の中でだけ動かす。
+- 同じレビューで、`oc rollout undo` による復旧が image trigger のために前の状態に戻らない可能性も指摘された。digest 固定・trigger 停止・事前状態の記録と明示的な復元に改めた（実環境での復元経路は未実行）。
 - Prototype の `axiom-dashboard-proto` は削除した（`app=axiom-dashboard-proto` のラベルが付いたものだけ）。
 
 ## 発見
