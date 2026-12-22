@@ -100,7 +100,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const i = process.argv.indexOf(name);
     return i > 0 ? process.argv[i + 1] : undefined;
   };
-  const sha = checkSha(arg("--sha") ?? "");
   const snapshotOnly = process.argv.includes("--snapshot-only");
   const root = resolve(import.meta.dirname, "../..");
   const config = `${process.env.HOME}/.config/axiom`;
@@ -122,7 +121,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (at < 0) throw new Error("remote script produced no output marker");
     return out.slice(at + marker.length).trim();
   };
-  const remoteDir = `axiom-deploy/${sha}`;
+  const remoteDir = () => `axiom-deploy/${sha}`;
+  // The deployed state is recorded first: it is the restore target, and --snapshot-only refreshes
+  // the data of exactly the deployed SHA (checked with that SHA's own parseSnapshot).
+  const previous = JSON.parse(remote(remoteStateScript()));
+  const sha = checkSha(arg("--sha") ?? (snapshotOnly ? (previous.sha ?? "") : ""));
+  if (snapshotOnly && sha !== previous.sha)
+    throw new Error("--snapshot-only refreshes the deployed SHA only");
   const work = mkdtempSync(`${tmpdir()}/axiom-dashboard-deploy-`);
   try {
     // 1. Only verified, confirmed merges.
@@ -176,23 +181,26 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       throw new Error(
         `sandboxed canary failed: ${JSON.stringify(result ?? canary.stdout.slice(-300))}`,
       );
-    // 4. Upload, record the current state, build.
-    sh("tar", ["-czf", `${work}/app.tgz`, "-C", `${work}/ctx/app`, "."]);
-    sh("ssh", [...ssh, `mkdir -p ~/${remoteDir}`]);
-    sh("ssh", [...ssh, `cat > ~/${remoteDir}/app.tgz`], { input: readFileSync(`${work}/app.tgz`) });
-    sh("ssh", [...ssh, `cat > ~/${remoteDir}/snapshot.json`], {
+    // 4. Upload and build (snapshot-only: just the snapshot).
+    sh("ssh", [...ssh, `mkdir -p ~/${remoteDir()}`]);
+    if (!snapshotOnly) {
+      sh("tar", ["-czf", `${work}/app.tgz`, "-C", `${work}/ctx/app`, "."]);
+      sh("ssh", [...ssh, `cat > ~/${remoteDir()}/app.tgz`], {
+        input: readFileSync(`${work}/app.tgz`),
+      });
+    }
+    sh("ssh", [...ssh, `cat > ~/${remoteDir()}/snapshot.json`], {
       input: readFileSync(`${work}/ctx/snapshot.json`),
     });
-    const previous = JSON.parse(remote(remoteStateScript()));
     const digest = remote(
       remoteBuildScript({
-        archive: `$HOME/${remoteDir}/app.tgz`,
-        snapshot: `$HOME/${remoteDir}/snapshot.json`,
+        archive: `$HOME/${remoteDir()}/app.tgz`,
+        snapshot: `$HOME/${remoteDir()}/snapshot.json`,
         snapshotOnly,
       }),
     );
     if (snapshotOnly) {
-      console.log(JSON.stringify({ snapshotOnly: true }));
+      console.log(JSON.stringify({ snapshotOnly: true, sha }));
     } else {
       if (!digestPattern.test(digest))
         throw new Error(`build produced no image digest: ${digest.slice(0, 120)}`);
@@ -229,7 +237,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
           throw new Error(`${failure}; restored ${previous.sha} (public /healthz confirmed)`);
         }
         throw new Error(
-          `${failure}; nothing to restore (first deployment: the failed version stays deployed)`,
+          previous.image
+            ? `${failure}; NOT RESTORED: the previous deployment has no valid APP_SHA`
+            : `${failure}; nothing to restore (first deployment: the failed version stays deployed)`,
         );
       }
       console.log(
@@ -243,6 +253,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
-    execFileSync("ssh", [...ssh, `rm -rf ~/${remoteDir}`], { stdio: "ignore" });
+    try {
+      execFileSync("ssh", [...ssh, `rm -rf ~/${remoteDir()}`], {
+        stdio: "ignore",
+        timeout: 30_000,
+      });
+    } catch {}
   }
 }

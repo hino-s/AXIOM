@@ -109,7 +109,14 @@ test("preparing the mount refuses symlinks without touching their targets", () =
   mkdirSync(join(base, "ctx/app"), { recursive: true });
   writeFileSync(join(base, "ctx/app/ok.ts"), "export {};\n");
   symlinkSync(outside, join(base, "ctx/app/link"));
-  assert.throws(() => prepareMountSource(join(base, "ctx")), /symlink/);
+  let refused = false;
+  try {
+    prepareMountSource(join(base, "ctx"));
+  } catch (error) {
+    refused = /symlink/.test(String(error));
+  }
+  // Checked independently of the refusal: the link target must never be chmod-ed.
   assert.equal(statSync(outside).mode & 0o777, 0o600);
+  assert.ok(refused, "symlink was not refused");
   assert.throws(() => runInSandbox({ dir: join(base, "ctx"), args: ["-e", "0"] }), /symlink/);
 });
