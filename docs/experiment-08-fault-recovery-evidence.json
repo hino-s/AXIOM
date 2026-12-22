@@ -1,0 +1,95 @@
+{
+  "experiment": "08",
+  "title": "Autonomous recovery under injected faults",
+  "status": "passed-5-of-6-faults",
+  "recordedAt": "2026-12-22T23:20:00+09:00",
+  "mocksUsedAsSuccess": false,
+  "verdictSource": "scripts/experiments/exp08-evaluate.mjs (criteria unchanged during the experiment)",
+  "environment": {
+    "labGitLab": "http://127.0.0.1:8929 project 1",
+    "symphonyInstance": "axiom-lab",
+    "trustBoundaryGate": "gate.mjs --check-only passed before and after every passing run (recorded full pass 2026-12-22T03:48:07Z)"
+  },
+  "passed": [
+    {
+      "fault": "watcher-stop",
+      "ticket": "AXL-23",
+      "evidence": "~/.config/axiom/evidence/exp08/2026-12-22T03-51-21-562Z-watcher-stop-AXL-23.json",
+      "mergedHead": "326abea925b73e19377f880b7bdb45447d233ae7"
+    },
+    {
+      "fault": "codex-kill",
+      "ticket": "AXL-26",
+      "evidence": "~/.config/axiom/evidence/exp08/2026-12-22T06-05-42-496Z-codex-kill-AXL-26.json",
+      "recovery": "journal 316 gitlab_launch_recovered proof superseded (run superseded)",
+      "mergedHead": "a5c2436ddaca52c5d61d48d01ff5ad0c8954f5dc"
+    },
+    {
+      "fault": "gitlab-outage",
+      "ticket": "AXL-27",
+      "evidence": "~/.config/axiom/evidence/exp08/2026-12-22T06-13-23-863Z-gitlab-outage-AXL-27.json",
+      "recovery": "verification exit 6 (GitLab unreachable) x4 inside the outage window, then exit 0",
+      "mergedHead": "972b2172ee44aaa1dcaf6c4e824e580fb79e8fbc"
+    },
+    {
+      "fault": "symphony-stop",
+      "ticket": "AXL-28",
+      "evidence": "~/.config/axiom/evidence/exp08/2026-12-22T06-18-03-711Z-symphony-stop-AXL-28.json",
+      "recovery": "journal 364 gitlab_launch_recovered proof superseded (holder Symphony process exited)",
+      "mergedHead": "961ae8c9e46fc5482942df624f32a54bfe394579"
+    },
+    {
+      "fault": "vm-reboot",
+      "ticket": "AXL-30",
+      "evidence": "~/.config/axiom/evidence/exp08/2026-12-22T14-12-26-694Z-vm-reboot-AXL-30.json",
+      "previousBoot": "07b26bae-9887-45d9-9dad-a150a5d8c321",
+      "currentBoot": "6e258b80-2b9f-4389-b018-d00820ae37c0",
+      "rebootAt": "2026-12-22T14:06:29Z (21 s after Codex session start; reboot-when-running.sh, root, operator)",
+      "recovery": "reserved 411 before the reboot; gitlab_launch_recovered 419 (superseded) after it; relaunch; merge 429",
+      "servicesStartedBy": "Hermes after the reboot (units disabled on purpose)",
+      "mergedHead": "b049498f0e91cd55ff901c785c978984eabd1795",
+      "mergeRequest": 25
+    }
+  ],
+  "notEvidence": [
+    { "ticket": "AXL-29", "reason": "finished and merged before any reboot (ordinary run)" }
+  ],
+  "failedRunsKept": [
+    {
+      "ticket": "AXL-18",
+      "fault": "symphony-stop",
+      "cause": "launch slot never released",
+      "fixes": ["0c9e950", "77a3bca", "a2c832a"]
+    },
+    {
+      "ticket": "AXL-19",
+      "fault": "watcher-stop",
+      "cause": "boundary gate unproven (Codex auto-trusted ticket workspaces)",
+      "fixes": ["7d070a4", "cfec68d", "976ee1f"]
+    },
+    { "ticket": "AXL-20..22", "cause": "preflight: boundary gate unproven" },
+    {
+      "ticket": "AXL-24",
+      "fault": "codex-kill",
+      "cause": "harness killed the before_run hook; root daemons blocked the release",
+      "fixes": ["3013045", "1419040"]
+    },
+    {
+      "ticket": "AXL-25",
+      "fault": "codex-kill",
+      "cause": "head read 403: implementer token lacks API read scope",
+      "fixes": ["573e307", "0e76e16"]
+    }
+  ],
+  "after": {
+    "journalInvariants": "hold for 17 tasks",
+    "boundaryGate": "recorded pass matches current inputs"
+  },
+  "notRun": [
+    { "fault": "linear-outage", "blocker": "no injection method" },
+    {
+      "fault": "vm-reboot with services enabled at boot",
+      "blocker": "units are disabled by design"
+    }
+  ]
+}

@@ -16,8 +16,8 @@ defmodule SymphonyElixir.Codex.AppServer do
           metadata: map(),
           approval_policy: String.t() | map(),
           auto_approve_requests: boolean(),
-          thread_sandbox: String.t(),
-          turn_sandbox_policy: map(),
+          thread_sandbox: String.t() | nil,
+          turn_sandbox_policy: map() | nil,
           thread_id: String.t(),
           workspace: Path.t(),
           worker_host: String.t() | nil,
@@ -320,12 +320,13 @@ defmodule SymphonyElixir.Codex.AppServer do
     send_message(port, %{
       "method" => "thread/start",
       "id" => @thread_start_id,
-      "params" => %{
-        "approvalPolicy" => approval_policy,
-        "sandbox" => thread_sandbox,
-        "cwd" => workspace,
-        "dynamicTools" => dynamic_tool_binding.tool_specs
-      }
+      "params" =>
+        %{
+          "approvalPolicy" => approval_policy,
+          "cwd" => workspace,
+          "dynamicTools" => dynamic_tool_binding.tool_specs
+        }
+        |> put_present("sandbox", thread_sandbox)
     })
 
     case await_response(port, @thread_start_id) do
@@ -344,19 +345,20 @@ defmodule SymphonyElixir.Codex.AppServer do
     send_message(port, %{
       "method" => "turn/start",
       "id" => @turn_start_id,
-      "params" => %{
-        "threadId" => thread_id,
-        "input" => [
-          %{
-            "type" => "text",
-            "text" => prompt
-          }
-        ],
-        "cwd" => workspace,
-        "title" => "#{issue.identifier}: #{issue.title}",
-        "approvalPolicy" => approval_policy,
-        "sandboxPolicy" => turn_sandbox_policy
-      }
+      "params" =>
+        %{
+          "threadId" => thread_id,
+          "input" => [
+            %{
+              "type" => "text",
+              "text" => prompt
+            }
+          ],
+          "cwd" => workspace,
+          "title" => "#{issue.identifier}: #{issue.title}",
+          "approvalPolicy" => approval_policy
+        }
+        |> put_present("sandboxPolicy", turn_sandbox_policy)
     })
 
     case await_response(port, @turn_start_id) do
@@ -364,6 +366,10 @@ defmodule SymphonyElixir.Codex.AppServer do
       other -> other
     end
   end
+
+  # A permissions-profile session has no sandbox override; omit the key instead of sending null.
+  defp put_present(params, _key, nil), do: params
+  defp put_present(params, key, value), do: Map.put(params, key, value)
 
   defp await_turn_completion(port, on_message, tool_executor, auto_approve_requests) do
     receive_loop(

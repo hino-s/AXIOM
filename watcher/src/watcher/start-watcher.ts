@@ -25,6 +25,9 @@ import { runOnce } from "./run-once.ts";
 import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
 import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
 import { createGitLabVerificationDispatch } from "./gitlab-verification-dispatch.ts";
+import { linearRequest } from "../integrations/linear/client.ts";
+import { isUnavailableResponse, trackContact } from "./integration-contact.ts";
+import { createOpsAlertDelivery, opsAlertOptionsFromEnv } from "./ops-alert-delivery.ts";
 
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const PERIODIC_MAINTENANCE_INTERVAL_MS = 30_000;
@@ -141,17 +144,68 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
       .map(({ id }) => id),
   );
   try {
-    const reconcileGitLab = createGitLabReconciliation(store);
-    const mirrorGitLab = reconcileGitLab ? createGitLabLinearMirror(store) : undefined;
+    // Integration health comes from the real requests each cycle makes (integration-contact.ts):
+    // both cycles catch per-intent/per-task failures internally and resolve normally.
+    const gitLabContact = trackContact(fetch, isUnavailableResponse);
+    const linearContact = trackContact(linearRequest);
+    const reconcileGitLab = createGitLabReconciliation(
+      store,
+      process.env,
+      gitLabContact.request as typeof fetch,
+    );
+    const mirrorGitLab = reconcileGitLab
+      ? createGitLabLinearMirror(store, process.env, linearContact.request as typeof linearRequest)
+      : undefined;
     const verifyGitLab = reconcileGitLab ? createGitLabVerificationDispatch(store) : undefined;
+    const opsServiceName = process.env.AXIOM_SERVICE ?? runtimeConfig.services[0]?.name;
+    const opsAlertOptions =
+      reconcileGitLab && opsServiceName
+        ? opsAlertOptionsFromEnv(process.env, opsServiceName, slackConfig.channelId)
+        : undefined;
+    const opsAlerts = opsAlertOptions
+      ? createOpsAlertDelivery(store, client, opsAlertOptions)
+      : undefined;
+    const tracked = async (
+      name: string,
+      cycle: () => Promise<void>,
+      contact: { take(): boolean | undefined },
+      failure: string,
+    ) => {
+      const completed = await cycle().then(
+        () => true,
+        () => {
+          console.error(failure);
+          return false;
+        },
+      );
+      const health = contact.take();
+      // A cycle that made no request says nothing about the service.
+      if (health !== undefined) await opsAlerts?.integration(name, health && completed);
+    };
+    // Before app.start(): the restart's silent window ends at the last write before this process.
+    await opsAlerts
+      ?.checkHostBoot()
+      .catch(() => console.error("Host boot check for operational alerts failed"));
     await app.start();
     await runWatcherPollingLoop(
       async () => {
         const runPeriodicMaintenance = performance.now() >= nextPeriodicMaintenanceAt;
         if (runPeriodicMaintenance && reconcileGitLab) {
-          await reconcileGitLab().catch(() => console.error("GitLab reconciliation cycle failed"));
-          await mirrorGitLab?.().catch(() => console.error("GitLab Linear mirror cycle failed"));
+          await tracked(
+            "GitLab",
+            reconcileGitLab,
+            gitLabContact,
+            "GitLab reconciliation cycle failed",
+          );
+          if (mirrorGitLab)
+            await tracked(
+              "Linear",
+              mirrorGitLab,
+              linearContact,
+              "GitLab Linear mirror cycle failed",
+            );
           void verifyGitLab?.();
+          await opsAlerts?.cycle().catch(() => console.error("Operational alert cycle failed"));
         }
         const result = await runOnce({
           config: runtimeConfig,

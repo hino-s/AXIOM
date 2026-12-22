@@ -26,6 +26,8 @@ import {
   getUncompletedTaskEvents,
   hasRecordedSlackMessage,
   hasTaskEventOfType,
+  getTaskEventsOfTypes,
+  getLatestJournalEvent,
   hasTaskEvent,
   setTaskEventSlackThreadTs,
 } from "./task-event-store.ts";
@@ -207,6 +209,14 @@ export class WatcherStore {
 
   hasEventOfType(type: string, body: string): boolean {
     return hasTaskEventOfType(this.db, type, body);
+  }
+
+  getEventsOfTypes(taskId: string, types: string[]): TaskEvent[] {
+    return getTaskEventsOfTypes(this.db, taskId, types);
+  }
+
+  getLatestJournalEvent(): { id: number; createdAt: string } | undefined {
+    return getLatestJournalEvent(this.db);
   }
 
   hasStatusTimelineEvent(taskId: string, statusEventKey: string): boolean {

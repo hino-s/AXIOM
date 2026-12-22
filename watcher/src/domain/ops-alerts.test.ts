@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  createIntegrationHealth,
+  deriveHostRestartAlert,
+  deriveTaskOpsAlerts,
+  type OpsAlertOptions,
+} from "./ops-alerts.ts";
+import type { TaskEvent } from "./task.ts";
+
+const taskId = "lab:AXL-9";
+const task = { id: taskId, issueIdentifier: "AXL-9", terminal: false };
+const binding = {
+  instance: "http://127.0.0.1:8929",
+  projectId: 1,
+  mrIid: 7,
+  target: "main",
+  policyVersion: "axl-9-demo-v1",
+  taskId,
+};
+const head1 = "1".repeat(40);
+const head2 = "2".repeat(40);
+const base = "b".repeat(40);
+let nextId = 1;
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 21, 9, minute)).toISOString();
+function event(type: string, body: unknown, minute: number): TaskEvent {
+  return {
+    id: nextId++,
+    taskId,
+    type,
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    createdAt: at(minute),
+  };
+}
+const requirement = (minute: number) =>
+  event("gitlab_requirement", { kind: "requirement", ...binding, generation: 1 }, minute);
+const failed = (attempt: number, head: string, minute: number) =>
+  event(
+    "gitlab_verification",
+    {
+      ...binding,
+      head,
+      base,
+      verificationId: `verify-7-${attempt}`,
+      generation: 1,
+      attempt,
+      verification: "failed",
+      failure: {
+        expected: "12/12 pass",
+        observed: "Acceptance: 10/12 passed",
+        reproduce: "node run.mjs",
+      },
+    },
+    minute,
+  );
+const passed = (attempt: number, head: string, minute: number) =>
+  event(
+    "gitlab_verification",
+    {
+      ...binding,
+      head,
+      base,
+      verificationId: `verify-7-${attempt}`,
+      generation: 1,
+      attempt,
+      verification: "passed",
+    },
+    minute,
+  );
+const options = (minute: number, extra: Partial<OpsAlertOptions> = {}): OpsAlertOptions => ({
+  now: new Date(at(minute)),
+  stallAfterMs: 30 * 60_000,
+  nonConcludingDispatchLimit: 3,
+  mergeRequestUrl: (iid) => `http://gitlab.test/root/lab/-/merge_requests/${iid}`,
+  ...extra,
+});
+
+test("a failed verification is reported with expected, observed and reproduction", () => {
+  nextId = 1;
+  const alerts = deriveTaskOpsAlerts(task, [requirement(0), failed(1, head1, 5)], options(6));
+  assert.deepEqual(
+    alerts.map((a) => [a.kind, a.key]),
+    [["verification-failed", `verification-failed:${taskId}:2`]],
+  );
+  const [alert] = alerts;
+  assert.match(alert!.text, /AXL-9 検証不合格\*（試行 1）/);
+  assert.match(alert!.text, /<http:\/\/gitlab\.test\/root\/lab\/-\/merge_requests\/7\|MR !7>/);
+  assert.match(alert!.text, /> 12\/12 pass/);
+  assert.match(alert!.text, /> Acceptance: 10\/12 passed/);
+  assert.match(alert!.text, /> node run\.mjs/);
+});
+
+test("a second failed attempt reports the retry budget as exhausted, once per verdict", () => {
+  nextId = 1;
+  const events = [requirement(0), failed(1, head1, 5), failed(2, head2, 20)];
+  const kinds = deriveTaskOpsAlerts(task, events, options(21)).map((a) => a.key);
+  assert.deepEqual(kinds, [
+    `verification-failed:${taskId}:2`,
+    `verification-failed:${taskId}:3`,
+    `retry-budget-exhausted:${taskId}:3`,
+  ]);
+  // A finished task is not reported as stalled, however long it sits.
+  assert.equal(
+    deriveTaskOpsAlerts(task, events, options(600)).some((a) => a.kind === "stalled"),
+    false,
+  );
+});
+
+test("a merge reports the verified SHA and the merge request link", () => {
+  nextId = 1;
+  const events = [
+    requirement(0),
+    passed(1, head1, 5),
+    event(
+      "gitlab_merge_intent",
+      {
+        ...binding,
+        head: head1,
+        base,
+        verificationId: "verify-7-1",
+        generation: 1,
+        attempt: 1,
+        verification: "passed",
+        intentId: "intent-7-1",
+      },
+      6,
+    ),
+    event(
+      "gitlab_merge_observed",
+      {
+        intentEventId: 3,
+        attempt: 1,
+        state: "confirmed",
+        mergedHead: head1,
+        targetHead: head1,
+        reference: "fast-forward-diff",
+      },
+      7,
+    ),
+  ];
+  const merged = deriveTaskOpsAlerts(task, events, options(8)).filter((a) => a.kind === "merged");
+  assert.equal(merged.length, 1);
+  assert.match(merged[0]!.text, new RegExp(`検証済み SHA \`${head1}\``));
+  assert.match(merged[0]!.text, /MR !7>/);
+});
+
+test("rebase, refused rebase and launch-slot recovery are each reported", () => {
+  nextId = 1;
+  const events = [
+    requirement(0),
+    event(
+      "gitlab_launch_recovered",
+      { slot: [1, 1], holder: { proof: "rebooted", bootId: "boot-2" } },
+      1,
+    ),
+    event("gitlab_verification_dispatched", { slot: [1, 1], exitCode: 4 }, 2),
+    event("gitlab_candidate_rebased", { slot: [1, 1], exitCode: 0 }, 2),
+    event("gitlab_verification_dispatched", { slot: [1, 1], exitCode: 4 }, 3),
+    event("gitlab_candidate_rebased", { slot: [1, 1], exitCode: 5 }, 3),
+  ];
+  const kinds = deriveTaskOpsAlerts(task, events, options(4)).map((a) => a.kind);
+  assert.deepEqual(kinds, [
+    "launch-slot-recovered",
+    "candidate-rebased",
+    "candidate-rebase-refused",
+  ]);
+  const recovered = deriveTaskOpsAlerts(task, events, options(4))[0]!;
+  assert.match(recovered.text, /起動枠 \[1,1\] を回収/);
+  assert.match(recovered.text, /ホスト再起動（boot boot-2）/);
+  // Recoveries journaled before the holder field existed carried the boot at the top level.
+  const legacy = event(
+    "gitlab_launch_recovered",
+    { slot: [1, 1], launchEventId: 21, bootId: "boot-0", bootStartedAt: at(0) },
+    5,
+  );
+  const legacyAlert = deriveTaskOpsAlerts(task, [requirement(0), legacy], options(6))[0]!;
+  assert.match(legacyAlert.text, /ホスト再起動（boot boot-0）/);
+});
+
+test("a rebase refused again and again is reported once until a rebase succeeds or a verdict arrives", () => {
+  nextId = 1;
+  const refused = (minute: number) =>
+    event("gitlab_candidate_rebased", { slot: [1, 1], exitCode: 5 }, minute);
+  const events = [requirement(0), refused(1), refused(2), refused(3), refused(4)];
+  assert.deepEqual(
+    deriveTaskOpsAlerts(task, events, options(5)).map((a) => a.key),
+    [`candidate-rebase-refused:${taskId}:2`],
+  );
+  const later = [
+    ...events,
+    event("gitlab_candidate_rebased", { slot: [1, 1], exitCode: 0 }, 6),
+    refused(7),
+    refused(8),
+  ];
+  assert.deepEqual(
+    deriveTaskOpsAlerts(task, later, options(9))
+      .filter((a) => a.kind === "candidate-rebase-refused")
+      .map((a) => a.key),
+    [`candidate-rebase-refused:${taskId}:2`, `candidate-rebase-refused:${taskId}:7`],
+  );
+});
+
+test("a merge of a head without a passed verdict is reported as such, not as verified", () => {
+  nextId = 1;
+  const events = [
+    requirement(0),
+    failed(1, head1, 5),
+    event(
+      "gitlab_merge_observed",
+      {
+        intentEventId: 2,
+        attempt: 1,
+        state: "confirmed",
+        mergedHead: head1,
+        targetHead: head1,
+        reference: "fast-forward-diff",
+      },
+      7,
+    ),
+  ];
+  const merged = deriveTaskOpsAlerts(task, events, options(8)).find((a) => a.kind === "merged")!;
+  assert.match(merged.text, /に合格判定がありません/);
+  assert.doesNotMatch(merged.text, /検証済み SHA/);
+});
+
+test("verification that keeps ending without a verdict is reported once per streak", () => {
+  nextId = 1;
+  const dispatch = (code: number, minute: number) =>
+    event("gitlab_verification_dispatched", { slot: [1, 1], exitCode: code }, minute);
+  const events = [requirement(0), dispatch(2, 1), dispatch(4, 2), dispatch(2, 3), dispatch(2, 4)];
+  const alerts = deriveTaskOpsAlerts(task, events, options(5));
+  // Exit 2 is reported once per streak (dispatch retries every minute), the streak once at the limit.
+  assert.deepEqual(
+    alerts.map((a) => a.key),
+    [`verification-unusable:${taskId}:2`, `verification-not-concluding:${taskId}:2`],
+  );
+  // A verdict ends the streak; a new streak gets a new key.
+  const later = [...events, failed(1, head1, 6), dispatch(4, 7), dispatch(4, 8), dispatch(4, 9)];
+  const streaks = deriveTaskOpsAlerts(task, later, options(10)).filter(
+    (a) => a.kind === "verification-not-concluding",
+  );
+  assert.deepEqual(
+    streaks.map((a) => a.key),
+    [`verification-not-concluding:${taskId}:2`, `verification-not-concluding:${taskId}:7`],
+  );
+});
+
+test("an unfinished bound task with no journal activity is reported as stalled, keyed by its last event", () => {
+  nextId = 1;
+  const events = [requirement(0), event("gitlab_launch_reserved", "[1,1]", 1)];
+  assert.deepEqual(deriveTaskOpsAlerts(task, events, options(30)), []);
+  const stalled = deriveTaskOpsAlerts(task, events, options(31));
+  assert.deepEqual(
+    stalled.map((a) => a.key),
+    [`stalled:${taskId}:2`],
+  );
+  assert.match(stalled[0]!.text, /30 分間進んでいません/);
+  assert.match(stalled[0]!.text, /gitlab_launch_reserved/);
+  // Unbound tasks and terminal tasks are never reported.
+  assert.deepEqual(deriveTaskOpsAlerts(task, [events[1]!], options(300)), []);
+  assert.deepEqual(deriveTaskOpsAlerts({ ...task, terminal: true }, events, options(300)), []);
+});
+
+test("the same journal always yields the same alerts", () => {
+  nextId = 1;
+  const events = [requirement(0), failed(1, head1, 5), passed(2, head2, 9)];
+  const a = deriveTaskOpsAlerts(task, events, options(10));
+  const b = deriveTaskOpsAlerts(task, [...events].reverse(), options(10));
+  assert.deepEqual(a, b);
+});
+
+test("a host restart is reported once per new boot with the silent window", () => {
+  const previous = { bootId: "boot-1", bootStartedAt: "2026-12-16T00:00:00Z" };
+  const current = { bootId: "boot-2", bootStartedAt: "2026-12-16T23:06:15Z" };
+  assert.equal(deriveHostRestartAlert("svc", current, undefined, undefined), undefined);
+  assert.equal(deriveHostRestartAlert("svc", previous, previous, undefined), undefined);
+  const alert = deriveHostRestartAlert("svc", current, previous, "2026-12-16T07:18:23Z");
+  assert.equal(alert?.key, "host-restarted:svc:boot-2");
+  assert.match(alert!.text, /2026-12-16T07:18:23Z から 2026-12-16T23:06:15Z の起動まで/);
+});
+
+test("an integration is reported down after consecutive failures and recovered once", () => {
+  const health = createIntegrationHealth(3);
+  const t = (s: number) => new Date(Date.UTC(2026, 11, 21, 9, 0, s));
+  assert.equal(health("svc", "GitLab", false, t(0)), undefined);
+  assert.equal(health("svc", "GitLab", false, t(1)), undefined);
+  const down = health("svc", "GitLab", false, t(2));
+  assert.equal(down?.kind, "integration-down");
+  assert.equal(down?.key, `integration-down:svc:GitLab:${t(2).toISOString()}`);
+  assert.equal(health("svc", "GitLab", false, t(3)), undefined);
+  assert.equal(health("svc", "Linear", true, t(3)), undefined);
+  const up = health("svc", "GitLab", true, t(4));
+  assert.equal(up?.kind, "integration-recovered");
+  assert.equal(health("svc", "GitLab", true, t(5)), undefined);
+});

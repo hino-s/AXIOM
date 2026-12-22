@@ -862,6 +862,43 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
     assert {:ok, []} = Workspace.remove(random_path)
   end
 
+  test "run hooks receive the agent run id so a later run can tell it superseded an earlier one" do
+    test_root =
+      Path.join(System.tmp_dir!(), "symphony-elixir-run-id-#{System.unique_integer([:positive])}")
+
+    try do
+      workspace_root = Path.join(test_root, "workspaces")
+      File.mkdir_p!(workspace_root)
+
+      write_workflow_file!(Workflow.workflow_file_path(),
+        workspace_root: workspace_root,
+        hook_before_run: "printf '%s' \"${SYMPHONY_RUN_ID-unset}\" > run-id"
+      )
+
+      assert {:ok, workspace} = Workspace.create_for_issue("MT-RUNID")
+      read = fn -> File.read!(Path.join(workspace, "run-id")) end
+
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert read.() == "unset"
+
+      first = AgentRunner.new_run_id()
+      second = AgentRunner.new_run_id()
+      assert first =~ ~r/^[0-9a-f]{32}$/
+      refute first == second
+
+      Process.put(:symphony_run_id, first)
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert read.() == first
+
+      Process.put(:symphony_run_id, second)
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert read.() == second
+    after
+      Process.delete(:symphony_run_id)
+      File.rm_rf(test_root)
+    end
+  end
+
   test "workspace hooks support multiline YAML scripts and run at lifecycle boundaries" do
     test_root =
       Path.join(
@@ -1413,6 +1450,83 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
 
     assert settings.tracker.api_key == "fallback-linear-token"
     assert settings.workspace.root == Path.join(System.tmp_dir!(), "symphony_workspaces")
+  end
+
+  test "a permission profile must be selected by the codex command and excludes a turn sandbox policy" do
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.permission_profile"
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config default_permissions=\"other\" app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.permission_profile"
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config default_permissions=\"axiom-candidate\" app-server",
+      codex_permission_profile: "axiom-candidate",
+      codex_turn_sandbox_policy: %{type: "workspaceWrite"}
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.turn_sandbox_policy"
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config default_permissions=\"axiom-candidate\" app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert :ok = Config.validate!()
+
+    assert {:ok, %{thread_sandbox: nil, turn_sandbox_policy: nil, permission_profile: "axiom-candidate"}} =
+             Config.codex_runtime_settings()
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config 'default_permissions=\"axiom-candidate\"' app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert :ok = Config.validate!()
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex --config 'default_permissions=\"axiom-candidate-wide\"' app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert {:error, {:invalid_workflow_config, message}} = Config.validate!()
+    assert message =~ "codex.permission_profile"
+
+    # Codex applies the last --config; a second selection, a nested key that merely contains the
+    # profile name, or a flag that bypasses or replaces the sandbox must all be rejected.
+    for command <- [
+          "codex --config 'default_permissions=\"axiom-candidate\"' --config default_permissions=wide app-server",
+          "codex --config 'profiles.x.default_permissions=\"axiom-candidate\"' app-server",
+          "codex --config 'default_permissions=\"axiom-candidate\"' --dangerously-bypass-approvals-and-sandbox app-server",
+          "codex --config 'default_permissions=\"axiom-candidate\"' --config sandbox_mode=danger-full-access app-server",
+          "codex --config 'default_permissions=\"axiom-candidate\"' --sandbox workspace-write app-server"
+        ] do
+      write_workflow_file!(Workflow.workflow_file_path(),
+        codex_command: command,
+        codex_permission_profile: "axiom-candidate"
+      )
+
+      assert {:error, {:invalid_workflow_config, message}} = Config.validate!(), command
+      assert message =~ "codex.permission_profile"
+    end
+
+    write_workflow_file!(Workflow.workflow_file_path(),
+      codex_command: "codex -c default_permissions=axiom-candidate app-server",
+      codex_permission_profile: "axiom-candidate"
+    )
+
+    assert :ok = Config.validate!()
   end
 
   test "schema resolves sandbox policies from explicit and default workspaces" do

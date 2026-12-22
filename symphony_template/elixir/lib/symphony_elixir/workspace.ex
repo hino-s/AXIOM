@@ -399,9 +399,17 @@ defmodule SymphonyElixir.Workspace do
 
     Logger.info("Running workspace hook hook=#{hook_name} #{issue_log_context(issue_context)} workspace=#{workspace} worker_host=local")
 
+    # Read in the calling (agent run) process, before the hook task is spawned. Without a run id
+    # the variable is removed, so one inherited from Symphony's own environment never leaks in.
+    env =
+      case Process.get(:symphony_run_id) do
+        run_id when is_binary(run_id) -> [{"SYMPHONY_RUN_ID", run_id}]
+        _ -> [{"SYMPHONY_RUN_ID", nil}]
+      end
+
     task =
       Task.async(fn ->
-        System.cmd("sh", ["-lc", command], cd: workspace, stderr_to_stdout: true)
+        System.cmd("sh", ["-lc", command], cd: workspace, stderr_to_stdout: true, env: env)
       end)
 
     case Task.yield(task, timeout_ms) do

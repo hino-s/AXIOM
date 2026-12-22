@@ -1,7 +1,7 @@
 {
   "experiment": "07B",
   "title": "Native End-to-End Execution",
-  "status": "resumed-after-power-loss; AXL-2 and AXL-3 merged",
+  "status": "steps-passed-reviewed-integrated",
   "recordedAt": "2026-12-16T14:50:00+09:00",
   "repository": {
     "commit": "da599cf2e00e8d022dec672cff67e5ad7c7ee844",
@@ -164,76 +164,110 @@
     {
       "step": 1,
       "name": "Linear task registration",
-      "status": "not-run",
-      "blocker": "tickets AXL-1/AXL-2 created in Backlog; Watcher needs Slack channel ID"
+      "status": "success",
+      "evidence": "AXL-15（axl-15-roman-v1、故障注入した初回候補 b58cc8f が不合格 → 自律リトライの候補 3050f37 が合格、MR !11）: Linear API で Todo・axiom:run・kind:request として登録",
+      "reproduce": "~/.config/axiom/experiments/07b-retry/create-tickets.mjs",
+      "commits": ["1ddcd71"],
+      "residual": "登録は運用者のスクリプト（Hermes）が行った"
     },
     {
       "step": 2,
       "name": "Task detection",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "Symphony が 2026-12-21 18:30:23 JST に AXL-15 をディスパッチ（symphony.log）、watcher.db task_events 164-165。否定対照 AXL-16（axiom:run なし）と AXL-17（axiom:run + kind:incident）はディスパッチ0件・journal 0件",
+      "reproduce": "Todo・axiom:run のチケットを作成し symphony.log の Dispatching を確認",
+      "commits": ["1ddcd71"],
+      "residual": "なし"
     },
     {
       "step": 3,
       "name": "Launch slot reservation",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "watcher.db task_events 167 [1,1], 179 [1,2]。全タスクで起動枠の不変条件が成立（check-journal-invariants.ts）",
+      "reproduce": "node watcher/scripts/check-journal-invariants.ts data/watcher/watcher.db",
+      "commits": ["6284036", "4be8562", "f9af864"],
+      "residual": "なし"
     },
     {
       "step": 4,
       "name": "Symphony launches authenticated Codex",
-      "status": "not-run",
-      "prerequisiteObserved": "authenticated App Server turn on this VM",
-      "blocker": "Codex blocked by host deny-list v1 until v2 is applied"
+      "status": "success",
+      "evidence": "axiom-candidate profile で App Server を起動（WORKFLOW.md、instance-check 合格）。Codex session completed（symphony.log）。境界ゲート 4/4 合格（evidence/boundary/gate-state.json）",
+      "reproduce": "node scripts/codex-boundary/gate.mjs symphonies/axiom-lab/elixir/WORKFLOW.md",
+      "commits": ["a74e4b6", "9b1587a", "a0572d1"],
+      "residual": "Linear 障害時の挙動は未検証（Experiment 08）"
     },
     {
       "step": 5,
       "name": "Implementation with pstack",
-      "status": "not-run",
-      "prerequisiteObserved": "pstack skill discovered",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "AXL-4（axl-4-semver-v1、初回合格、MR !6、5f575ed）: Codex の rollout（2026-12-21T17-43-56）で pstack の poteto-mode/SKILL.md を読み込み",
+      "reproduce": "~/.codex/sessions の rollout で poteto-mode/SKILL.md の読み込みを確認",
+      "commits": ["a74e4b6"],
+      "residual": "AXL-15 の rollout では pstack 利用を確認していない"
     },
     {
       "step": 6,
       "name": "Direct workspace edits",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "AXL-15（axl-15-roman-v1、故障注入した初回候補 b58cc8f が不合格 → 自律リトライの候補 3050f37 が合格、MR !11）: 2回目の試行で Codex がワークスペースの src/roman.ts と src/roman.test.ts を直接編集し、after_run フックが 1 コミットにした",
+      "reproduce": "lab-axl-15 ブランチの 3050f37 の差分",
+      "commits": ["0bbfe8f", "5ec837b"],
+      "residual": "なし"
     },
     {
       "step": 7,
       "name": "Candidate commit and MR",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "MR !11、候補 3050f37（作成者 AXIOM Symphony、親は main 19fe444 のみ）",
+      "reproduce": "GitLab API /projects/1/repository/commits/3050f37…",
+      "commits": ["a9f4745", "4d8f8e5"],
+      "residual": "なし"
     },
     {
       "step": 8,
       "name": "Independent verification starts automatically",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "Watcher が検証ジョブを自動で起動: watcher.db task_events 168（exit 3: 引き継ぎ前で候補なし）, 172, 183",
+      "reproduce": "journal の gitlab_verification_dispatched",
+      "commits": ["6eccc0e"],
+      "residual": "引き継ぎと push の間の競合は exit 3 で待つ（修正済み）"
     },
     {
       "step": 9,
       "name": "Autonomous retry after failed verification",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "AXL-15（axl-15-roman-v1、故障注入した初回候補 b58cc8f が不合格 → 自律リトライの候補 3050f37 が合格、MR !11）: watcher.db task_events 173 不合格（受け入れ 6/9: 減算表記・正規形の解析・正規形でない入力の拒否）→ 174 リトライ枠 [1,2] → 176 Slack 通知 → 177 Rework → 179 起動 → 184 新候補 3050f37 合格。手元の run-node-policy で 3050f37 合格（9/9、候補テスト合格）を再現、b58cc8f は事前に用意した不良候補とバイト単位で同一（実験前に 6/9 を測定）",
+      "reproduce": "faults/AXL-15.first-candidate を用意し AXIOM_FAULT_INJECTION_DIR を設定してチケットを実行。scripts/verification/run-node-policy.mjs で各 SHA を再検証",
+      "commits": ["b5a3faa", "6902018"],
+      "residual": "初回の不合格は故障注入による（設計どおり、コミットメッセージに明記）。エージェント自身の誤りから始まるリトライは今回は観測していない"
     },
     {
       "step": 10,
       "name": "Evidence Gate auto-merge",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "watcher.db task_events 185 マージ意図の head = watcher.db task_events 184 の検証済み head = 3050f37。マージしたのは project bot（人間の操作なし）",
+      "reproduce": "journal の gitlab_merge_intent と GitLab MR !11 の merged_by",
+      "commits": ["42a09a1"],
+      "residual": "なし"
     },
     {
       "step": 11,
       "name": "Watcher confirms landing",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "watcher.db task_events 187 confirmed、mergedHead = targetHead = 3050f37 = GitLab main",
+      "reproduce": "journal の gitlab_merge_observed と GitLab の main",
+      "commits": ["0bbfe8f"],
+      "residual": "なし"
     },
     {
       "step": 12,
       "name": "Linear and Slack sync",
-      "status": "not-run",
-      "blocker": "Codex host deny-list v2 and Slack channel ID"
+      "status": "success",
+      "evidence": "watcher.db task_events 190 Linear に反映（GitLab Merged）、watcher.db task_events 176 検証不合格と watcher.db task_events 191 マージを Slack に投稿（Slack が受理した ts を記録）",
+      "reproduce": "journal の gitlab_linear_mirrored / ops_alert / status_timeline",
+      "commits": ["6902018", "13f9c33"],
+      "residual": "GitLab 管理タスクのカードに MR が表示されない（AXL-11）"
     }
   ],
   "mocksUsedAsSuccess": false,
@@ -530,6 +564,33 @@
         "AXL-2": "GitLab Merged",
         "AXL-3": "GitLab Merged"
       }
+    }
+  },
+  "judgedAt": "2026-12-21",
+  "judgment": {
+    "recoveryVersusExperiment": "電源断からの復旧（12-17）と Experiment 07B の成功は別に判定した。復旧後の AXL-2/AXL-3 は境界の修正前の実行なので判定には使わず、新しい信頼境界の下の AXL-4（初回合格）と AXL-15（故障注入による自律リトライ）で判定した。AXL-12 は初回合格のため自律リトライの証拠にしていない。",
+    "autonomousRetry": {
+      "ticket": "AXL-15",
+      "faultInjectedFirstCandidate": "b58cc8f1d08fe2935e41d084ed3f716353494473",
+      "failedVerdictEvent": 173,
+      "retryCandidate": "3050f37afd9b4b69d8eef4ca1b22cd3e62c78503",
+      "passedVerdictEvent": 184,
+      "mergeIntentEvent": 185,
+      "mergeObservedEvent": 187,
+      "verifiedEqualsMerged": true,
+      "humanIntervention": false,
+      "verificationPolicyChanged": false
+    },
+    "executionControl": {
+      "executionLabel": "axiom:run",
+      "excludedLabels": ["kind:incident", "kind:observation"],
+      "negativeControls": ["AXL-16", "AXL-17"],
+      "dispatchedNegativeControls": 0
+    },
+    "boundaryGate": {
+      "stateFile": "~/.config/axiom/evidence/boundary/gate-state.json",
+      "appServerProbe": "8/8",
+      "negativeControl": "failed as required (4 READABLE)"
     }
   }
 }

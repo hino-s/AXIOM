@@ -56,6 +56,8 @@ defmodule SymphonyElixir.Config.Schema do
       field(:provider, :map, default: %{})
       field(:secret_environment_names, {:array, :string}, default: [])
       field(:required_labels, {:array, :string}, default: [])
+      # An issue carrying any of these labels is never dispatched, whatever else it carries.
+      field(:excluded_labels, {:array, :string}, default: [])
       field(:active_states, {:array, :string})
       field(:terminal_states, {:array, :string})
     end
@@ -73,16 +75,34 @@ defmodule SymphonyElixir.Config.Schema do
           :assignee,
           :provider,
           :required_labels,
+          :excluded_labels,
           :active_states,
           :terminal_states
         ],
         empty_values: []
       )
-      |> update_change(:required_labels, fn labels ->
-        labels
-        |> Enum.map(&(String.trim(&1) |> String.downcase()))
-        |> Enum.uniq()
+      |> update_change(:required_labels, &normalize_labels/1)
+      |> update_change(:excluded_labels, &normalize_labels/1)
+      |> validate_change(:excluded_labels, fn :excluded_labels, excluded ->
+        required = get_field_labels(attrs, "required_labels")
+
+        if Enum.any?(excluded, &(&1 in required)),
+          do: [excluded_labels: "must not overlap tracker.required_labels"],
+          else: []
       end)
+    end
+
+    defp normalize_labels(labels) do
+      labels
+      |> Enum.map(&(String.trim(&1) |> String.downcase()))
+      |> Enum.uniq()
+    end
+
+    defp get_field_labels(attrs, key) do
+      case Map.get(attrs, key) || Map.get(attrs, String.to_atom(key)) do
+        labels when is_list(labels) -> normalize_labels(Enum.filter(labels, &is_binary/1))
+        _ -> []
+      end
     end
   end
 
@@ -192,6 +212,10 @@ defmodule SymphonyElixir.Config.Schema do
 
       field(:thread_sandbox, :string, default: "workspace-write")
       field(:turn_sandbox_policy, :map)
+      # Name of a Codex `[permissions.<name>]` profile selected by `command`
+      # (`--config default_permissions="<name>"`). When set, no `sandbox` / `sandboxPolicy` is sent,
+      # because Codex lets either one silently replace the selected profile.
+      field(:permission_profile, :string)
       field(:turn_timeout_ms, :integer, default: 3_600_000)
       field(:read_timeout_ms, :integer, default: 5_000)
       field(:stall_timeout_ms, :integer, default: 300_000)
@@ -207,6 +231,7 @@ defmodule SymphonyElixir.Config.Schema do
           :approval_policy,
           :thread_sandbox,
           :turn_sandbox_policy,
+          :permission_profile,
           :turn_timeout_ms,
           :read_timeout_ms,
           :stall_timeout_ms
@@ -221,9 +246,48 @@ defmodule SymphonyElixir.Config.Schema do
           []
         end
       end)
+      |> validate_permission_profile()
       |> validate_number(:turn_timeout_ms, greater_than: 0)
       |> validate_number(:read_timeout_ms, greater_than: 0)
       |> validate_number(:stall_timeout_ms, greater_than_or_equal_to: 0)
+    end
+
+    defp validate_permission_profile(changeset) do
+      case get_field(changeset, :permission_profile) do
+        nil ->
+          changeset
+
+        profile ->
+          command = get_field(changeset, :command) || ""
+          # Exactly one top-level `--config`/`-c default_permissions=<profile>` (Codex applies the
+          # last one, so a second selection or a nested key containing the name must not pass),
+          # and nothing that bypasses or replaces the sandbox.
+          selected =
+            Regex.compile!(
+              "(^|\\s)(--config|-c)[= ]['\"]?default_permissions=[\\\\'\"]*" <>
+                Regex.escape(profile) <> "[\\\\'\"]*(\\s|$)"
+            )
+
+          single = length(Regex.scan(~r/default_permissions/, command)) == 1
+          overrides = Regex.match?(~r/sandbox|dangerously/, command)
+
+          changeset
+          |> then(fn cs ->
+            if Regex.match?(~r/^[A-Za-z0-9_-]+$/, profile) and single and not overrides and
+                 Regex.match?(selected, command) do
+              cs
+            else
+              add_error(cs, :permission_profile, "must be a profile name selected by codex.command via default_permissions")
+            end
+          end)
+          |> then(fn cs ->
+            if is_nil(get_field(cs, :turn_sandbox_policy)) do
+              cs
+            else
+              add_error(cs, :turn_sandbox_policy, "must not be set with codex.permission_profile")
+            end
+          end)
+      end
     end
   end
 

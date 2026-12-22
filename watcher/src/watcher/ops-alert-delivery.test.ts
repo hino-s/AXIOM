@@ -1,0 +1,269 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { opsAlertEvent, type BoundaryGateState } from "../domain/ops-alerts.ts";
+import { createDatabase } from "../persistence/database.ts";
+import { WatcherStore } from "../persistence/store.ts";
+import type { SlackClient } from "../slack/client-types.ts";
+import { createOpsAlertDelivery, readHostBoot } from "./ops-alert-delivery.ts";
+import { linearTeams } from "./runner.test-support.ts";
+
+const service = "service-a";
+const taskId = `${service}:ENG-2`;
+const serviceTaskId = `${service}:watcher:${service}`;
+const binding = {
+  instance: "http://127.0.0.1:8929",
+  projectId: 1,
+  mrIid: 3,
+  target: "main" as const,
+  policyVersion: "eng-2-demo-v1",
+  taskId,
+};
+const base = "b".repeat(40);
+
+function failedReceipt(attempt: number, head: string) {
+  return {
+    ...binding,
+    head,
+    base,
+    verificationId: `verify-3-${attempt}`,
+    generation: 1,
+    attempt,
+    verification: "failed" as const,
+    failure: {
+      expected: "9/9 pass",
+      observed: "Acceptance: 7/9 passed",
+      reproduce: "node run.mjs",
+    },
+  };
+}
+
+async function fixture(context: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), "watcher-ops-alerts-"));
+  const database = createDatabase(join(directory, "watcher.db"));
+  const store = new WatcherStore(database.db);
+  context.after(async () => {
+    database.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  store.syncDefinitions(
+    [{ name: service, url: "https://watcher.test/state", linearTeam: "workspace-a-eng" }],
+    linearTeams(),
+  );
+  for (const issueIdentifier of ["ENG-2", `watcher:${service}`]) {
+    store.upsertTaskFromEventAtomically(
+      { type: "updated", service, issueIdentifier, state: "Todo" },
+      () => undefined,
+    );
+  }
+  store.setParentMessage(taskId, "C-task", "111.1", "{}");
+  store.recordGitLabRequirement({ kind: "requirement", ...binding, generation: 1 });
+  const posts: Array<Record<string, unknown>> = [];
+  let failNext = false;
+  const slack = {
+    chat: {
+      postMessage: async (message: Record<string, unknown>) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("slack down");
+        }
+        posts.push(message);
+        return { ok: true, ts: `900.${posts.length}` };
+      },
+    },
+  } as unknown as SlackClient;
+  let now = new Date("2026-12-21T09:00:00Z");
+  let boot = { bootId: "boot-1", bootStartedAt: "2026-12-21T00:00:00Z" };
+  let gate: BoundaryGateState | undefined;
+  const reports: string[] = [];
+  const delivery = createOpsAlertDelivery(store, slack, {
+    serviceName: service,
+    channelId: "C-ops",
+    stallAfterMs: 45 * 60_000,
+    nonConcludingDispatchLimit: 3,
+    integrationFailureThreshold: 3,
+    mergeRequestUrl: (iid) => `http://gitlab.test/p/-/merge_requests/${iid}`,
+    clock: () => now,
+    hostBoot: () => boot,
+    boundaryGateState: () => gate,
+    report: (message) => reports.push(message),
+  });
+  return {
+    store,
+    delivery,
+    posts,
+    reports,
+    failSlackOnce: () => (failNext = true),
+    setNow: (iso: string) => (now = new Date(iso)),
+    setBoot: (value: typeof boot) => (boot = value),
+    setGate: (value: BoundaryGateState | undefined) => (gate = value),
+  };
+}
+
+test("enabling alerts does not replay history; new journal rows are posted once in the task thread", async (t) => {
+  const { store, delivery, posts } = await fixture(t);
+  store.recordGitLabReceipt(failedReceipt(1, "1".repeat(40)));
+  await delivery.cycle();
+  assert.equal(posts.length, 0, "a verdict recorded before alerts were enabled is not posted");
+
+  store.recordGitLabReceipt(failedReceipt(2, "2".repeat(40)));
+  await delivery.cycle();
+  await delivery.cycle();
+  const texts = posts.map((p) => String(p.text));
+  assert.equal(posts.length, 2, "the new failure and the exhausted budget, each once");
+  assert.match(texts[0]!, /ENG-2 検証不合格\*（試行 2）/);
+  assert.match(texts[0]!, /<http:\/\/gitlab\.test\/p\/-\/merge_requests\/3\|MR !3>/);
+  assert.match(texts[1]!, /自動リトライの上限に達しました/);
+  assert.deepEqual(
+    posts.map((p) => [p.channel, p.thread_ts, p.reply_broadcast]),
+    [
+      ["C-task", "111.1", false],
+      ["C-task", "111.1", true],
+    ],
+  );
+  assert.equal(store.countEvents(taskId, opsAlertEvent), 2);
+});
+
+test("an alert that Slack rejects is not recorded and is retried on the next cycle", async (t) => {
+  const { store, delivery, posts, reports, failSlackOnce } = await fixture(t);
+  await delivery.cycle();
+  store.addEvent({
+    taskId,
+    type: "gitlab_candidate_rebased",
+    actor: "watcher",
+    body: JSON.stringify({ slot: [1, 1], exitCode: 5 }),
+  });
+  failSlackOnce();
+  await delivery.cycle();
+  assert.equal(posts.length, 0);
+  assert.equal(store.countEvents(taskId, opsAlertEvent), 0);
+  assert.match(reports[0]!, /candidate-rebase-refused/);
+  await delivery.cycle();
+  assert.equal(posts.length, 1);
+  assert.match(String(posts[0]!.text), /候補の再構成を拒否しました/);
+});
+
+test("a stalled task is reported once per stall, with the idle time", async (t) => {
+  const { store, delivery, posts, setNow } = await fixture(t);
+  await delivery.cycle();
+  const reserved = store.addEvent({
+    taskId,
+    type: "gitlab_launch_reserved",
+    actor: "watcher",
+    body: "[1,1]",
+  });
+  setNow(new Date(Date.parse(reserved.createdAt) + 44 * 60_000).toISOString());
+  await delivery.cycle();
+  assert.equal(posts.length, 0);
+  setNow(new Date(Date.parse(reserved.createdAt) + 50 * 60_000).toISOString());
+  await delivery.cycle();
+  await delivery.cycle();
+  assert.equal(posts.length, 1);
+  assert.match(String(posts[0]!.text), /ENG-2 が 50 分間進んでいません/);
+  assert.equal(posts[0]!.reply_broadcast, true);
+});
+
+test("a host restart is reported once per new boot, with the silent window", async (t) => {
+  const { store, delivery, posts, setBoot } = await fixture(t);
+  await delivery.checkHostBoot();
+  assert.equal(posts.length, 0, "the first recorded boot has nothing to compare with");
+  const lastWrite = store.getLatestJournalEvent()!.createdAt;
+  setBoot({ bootId: "boot-2", bootStartedAt: "2026-12-21T08:06:15Z" });
+  await delivery.checkHostBoot();
+  await delivery.checkHostBoot();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]!.channel, "C-ops", "the service task has no card, so the channel is used");
+  assert.match(String(posts[0]!.text), /ホストの再起動を検出しました\*（boot boot-2/);
+  assert.match(String(posts[0]!.text), new RegExp(`最後の journal 書き込み ${lastWrite}`));
+});
+
+test("an integration is reported after consecutive failures and again on recovery", async (t) => {
+  const { delivery, posts } = await fixture(t);
+  for (let i = 0; i < 4; i++) await delivery.integration("GitLab reconciliation", false);
+  assert.equal(posts.length, 1);
+  assert.match(String(posts[0]!.text), /GitLab reconciliation への接続に 3 回連続で失敗/);
+  await delivery.integration("GitLab reconciliation", true);
+  await delivery.integration("GitLab reconciliation", true);
+  assert.equal(posts.length, 2);
+  assert.match(String(posts[1]!.text), /接続が回復しました/);
+});
+
+test("a failed trust-boundary gate run is broadcast once per run; passing runs are silent", async (t) => {
+  const { delivery, posts, setGate } = await fixture(t);
+  setGate({ ok: true, at: "2026-12-21T10:00:00Z" });
+  await delivery.cycle();
+  assert.equal(posts.length, 0);
+  const failed: BoundaryGateState = {
+    ok: false,
+    at: "2026-12-21T11:00:00Z",
+    codexVersion: "codex-cli 9.9.9",
+    steps: [
+      { name: "instance-check w", ok: true, exit: 0, expectExit: 0 },
+      { name: "app-server probe w", ok: false, exit: 1, expectExit: 0 },
+    ],
+  };
+  setGate(failed);
+  await delivery.cycle();
+  await delivery.cycle();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]!.channel, "C-ops");
+  assert.match(
+    String(posts[0]!.text),
+    /信頼境界の検査が不合格です\*（2026-12-21T11:00:00Z、codex-cli 9.9.9）/,
+  );
+  assert.match(String(posts[0]!.text), /`app-server probe w`（終了コード 1、期待 0）/);
+  setGate({ ...failed, at: "2026-12-21T12:00:00Z" });
+  await delivery.cycle();
+  assert.equal(posts.length, 2, "a later failing run is a new alert");
+});
+
+test("a host restart whose first post fails is posted once on a later cycle", async (t) => {
+  const { delivery, posts, setBoot, failSlackOnce } = await fixture(t);
+  await delivery.checkHostBoot();
+  setBoot({ bootId: "boot-2", bootStartedAt: "2026-12-21T08:06:15Z" });
+  failSlackOnce();
+  await delivery.checkHostBoot();
+  assert.equal(posts.length, 0, "Slack rejected the first attempt");
+  await delivery.cycle();
+  await delivery.cycle();
+  await delivery.checkHostBoot();
+  assert.deepEqual(
+    posts.map((p) => String(p.text).match(/ホストの再起動を検出しました\*（boot ([\w-]+)/)?.[1]),
+    ["boot-2"],
+  );
+});
+
+test("an unreadable or malformed gate state does not stop task alerts", async (t) => {
+  const { store, delivery, posts, setGate } = await fixture(t);
+  await delivery.cycle();
+  setGate({ ok: false, at: "2026-12-21T11:00:00Z", steps: "garbage" as never });
+  store.addEvent({
+    taskId,
+    type: "gitlab_candidate_rebased",
+    actor: "watcher",
+    body: JSON.stringify({ slot: [1, 1], exitCode: 5 }),
+  });
+  await delivery.cycle();
+  assert.deepEqual(
+    posts.map((p) => /信頼境界/.test(String(p.text)) || /再構成を拒否/.test(String(p.text))),
+    [true, true],
+  );
+});
+
+test("the host boot reader parses boot_id and btime", () => {
+  const files: Record<string, string> = {
+    "/proc/sys/kernel/random/boot_id": "7c879f31-bb78-417d-9c3a-db820b9d263c\n",
+    "/proc/stat": "cpu 1 2 3\nbtime 1797462375\nprocesses 9\n",
+  };
+  assert.deepEqual(
+    readHostBoot((path) => files[path]!),
+    { bootId: "7c879f31-bb78-417d-9c3a-db820b9d263c", bootStartedAt: "2026-12-16T23:06:15.000Z" },
+  );
+  assert.equal(
+    readHostBoot(() => ""),
+    undefined,
+  );
+});
