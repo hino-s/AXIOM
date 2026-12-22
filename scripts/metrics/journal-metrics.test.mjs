@@ -11,10 +11,12 @@ const row = (task, type, body, at) => ({
   body: typeof body === "string" ? body : JSON.stringify(body),
   created_at: at,
 });
-const verdict = (task, attempt, verification, head, at) =>
-  row(task, "gitlab_verification", { attempt, verification, head }, at);
+const verdict = (task, attempt, verification, head, at, generation = 1) =>
+  row(task, "gitlab_verification", { generation, attempt, verification, head }, at);
 const merged = (task, head, at) =>
   row(task, "gitlab_merge_observed", { state: "confirmed", mergedHead: head }, at);
+const recovered = (task, proof, at) =>
+  row(task, "gitlab_launch_recovered", { holder: { proof } }, at);
 
 const journal = [
   // A: first-pass success, 10 minutes.
@@ -23,18 +25,25 @@ const journal = [
   row("A", "gitlab_launch_reserved", [1, 1], "2026-12-22T00:00:02Z"),
   verdict("A", 1, "passed", "a1", "2026-12-22T00:09:00Z"),
   merged("A", "a1", "2026-12-22T00:10:00Z"),
-  // B: failed, retried, passed and merged: a recovery.
+  // B: failed, retried, passed and merged; one automatic slot release: an autonomous recovery.
   row("B", "started", "*Started*", "2026-12-22T01:00:00Z"),
   row("B", "gitlab_requirement", {}, "2026-12-22T01:00:01Z"),
   verdict("B", 1, "failed", "b1", "2026-12-22T01:05:00Z"),
   row("B", "gitlab_retry_reserved", [1, 2, "v"], "2026-12-22T01:05:01Z"),
+  recovered("B", "superseded", "2026-12-22T01:06:00Z"),
   verdict("B", 2, "passed", "b2", "2026-12-22T01:19:00Z"),
   merged("B", "b2", "2026-12-22T01:20:00Z"),
   // C: failed and never recovered.
   row("C", "started", "*Started*", "2026-12-22T02:00:00Z"),
   row("C", "gitlab_requirement", {}, "2026-12-22T02:00:01Z"),
   verdict("C", 1, "failed", "c1", "2026-12-22T02:05:00Z"),
-  row("C", "gitlab_launch_recovered", {}, "2026-12-22T02:06:00Z"),
+  // H: failed, merged only after an operator released the slot by hand: not autonomous.
+  row("H", "started", "*Started*", "2026-12-22T02:30:00Z"),
+  row("H", "gitlab_requirement", {}, "2026-12-22T02:30:01Z"),
+  verdict("H", 1, "failed", "h1", "2026-12-22T02:35:00Z"),
+  recovered("H", "stopped", "2026-12-22T02:40:00Z"),
+  verdict("H", 2, "passed", "h2", "2026-12-22T02:50:00Z"),
+  merged("H", "h2", "2026-12-22T02:51:00Z"),
   // D: not managed (no requirement): ignored.
   row("D", "started", "*Started*", "2026-12-22T03:00:00Z"),
   // Watcher service rows are ignored.
@@ -47,33 +56,48 @@ const journal = [
   },
 ];
 
-test("counts managed tasks, completion and recovery from journal facts only", () => {
+test("confirmed merges and autonomous completion are counted separately", () => {
   const m = computeMetrics(journal, {
     interventions: [{ at: "2026-12-22T01:00:00Z", waitedMinutes: 12 }],
   });
-  assert.equal(m.managedTasks, 3);
-  assert.equal(m.mergedTasks, 2);
-  assert.equal(m.autonomousCompletionRate, 0.667);
-  assert.equal(m.tasksWithFailedVerification, 2);
-  assert.equal(m.recoveredAfterFailedVerification, 1);
-  assert.equal(m.verificationRecoveryRate, 0.5);
+  assert.equal(m.managedTasks, 4);
+  assert.equal(m.mergedTasks, 3);
+  assert.equal(m.confirmedMergeRate, 0.75);
+  assert.equal(m.autonomouslyMergedTasks, 2);
+  assert.equal(m.autonomousCompletionRate, 0.5);
+  assert.equal(m.tasksWithFailedVerification, 3);
+  assert.equal(m.recoveredAfterFailedVerification, 2);
+  assert.equal(m.autonomouslyRecoveredAfterFailedVerification, 1);
+  assert.equal(m.verificationRecoveryRate, 0.333);
   assert.equal(m.retries, 1);
-  assert.equal(m.launchSlotRecoveries, 1);
-  assert.deepEqual(m.leadTimeMinutes, { median: 20, p90: 20 });
+  assert.equal(m.autoLaunchSlotRecoveries, 1);
+  assert.equal(m.manualLaunchSlotRecoveries, 1);
+  assert.deepEqual(m.leadTimeMinutes, { median: 20, p90: 21 });
   assert.deepEqual(m.mergedWithoutMatchingPassedVerdict, []);
   assert.equal(m.humanInterventions, 1);
   assert.equal(m.humanWaitMinutes, 12);
   assert.equal(m.humanWaitUnrecorded, 0);
-  assert.equal(
-    computeMetrics(journal, { interventions: [{ at: "2026-12-22T01:00:00Z" }] })
-      .humanWaitUnrecorded,
-    1,
-  );
+});
+
+test("a task named by a human intervention is not autonomous; unrecorded waits are counted", () => {
+  const m = computeMetrics(journal, {
+    interventions: [{ at: "2026-12-22T00:00:00Z", tasks: ["A"] }],
+  });
+  assert.equal(m.autonomouslyMergedTasks, 1);
+  assert.equal(m.humanWaitUnrecorded, 1);
+});
+
+test("operating-agent steps make tasks non-autonomous without counting as human work", () => {
+  const m = computeMetrics(journal, {
+    interventions: [{ at: "2026-12-22T00:00:00Z", actor: "hermes", tasks: ["B"] }],
+  });
+  assert.equal(m.autonomouslyMergedTasks, 1);
+  assert.equal(m.humanInterventions, 0);
+  assert.equal(m.operatorAgentSteps, 1);
 });
 
 test("a merged head that no passed verdict covers is flagged", () => {
   const rows = [
-    row("E", "started", "*Started*", "2026-12-22T04:00:00Z"),
     row("E", "gitlab_requirement", {}, "2026-12-22T04:00:01Z"),
     verdict("E", 1, "passed", "e1", "2026-12-22T04:05:00Z"),
     merged("E", "e2", "2026-12-22T04:06:00Z"),
@@ -81,29 +105,38 @@ test("a merged head that no passed verdict covers is flagged", () => {
   assert.deepEqual(computeMetrics(rows).mergedWithoutMatchingPassedVerdict, ["axiom-lab:E"]);
 });
 
-test("a pass before the last failure does not count as recovery", () => {
-  const rows = [
+test("recovery is ordered by journal position, not attempt numbers (generations restart at 1)", () => {
+  const passedThenFailed = [
     row("F", "gitlab_requirement", {}, "2026-12-22T05:00:00Z"),
-    verdict("F", 1, "passed", "f1", "2026-12-22T05:01:00Z"),
-    verdict("F", 2, "failed", "f2", "2026-12-22T05:02:00Z"),
+    verdict("F", 2, "passed", "f1", "2026-12-22T05:01:00Z"),
+    verdict("F", 1, "failed", "f2", "2026-12-22T05:02:00Z", 2),
     merged("F", "f1", "2026-12-22T05:03:00Z"),
   ];
-  assert.equal(computeMetrics(rows).recoveredAfterFailedVerification, 0);
+  assert.equal(computeMetrics(passedThenFailed).recoveredAfterFailedVerification, 0);
+  const failedThenPassedInNewGeneration = [
+    row("G", "gitlab_requirement", {}, "2026-12-22T05:00:00Z"),
+    verdict("G", 2, "failed", "g1", "2026-12-22T05:01:00Z"),
+    verdict("G", 1, "passed", "g2", "2026-12-22T05:02:00Z", 2),
+    merged("G", "g2", "2026-12-22T05:03:00Z"),
+  ];
+  assert.equal(computeMetrics(failedThenPassedInNewGeneration).recoveredAfterFailedVerification, 1);
 });
 
-test("--since keeps only tasks started at or after the cut-off", () => {
-  const m = computeMetrics(journal, { since: "2026-12-22T01:00:00Z" });
-  assert.equal(m.managedTasks, 2);
+test("--since selects tasks by their requirement time, also without a started event", () => {
+  const rows = [...journal, row("Z", "gitlab_requirement", {}, "2026-12-21T00:00:00Z")];
+  assert.equal(computeMetrics(rows).managedTasks, 5);
+  assert.equal(computeMetrics(rows, { since: "2026-12-22T01:00:00Z" }).managedTasks, 3);
   assert.deepEqual(
-    taskFacts(journal).map((t) => t.taskId),
-    ["axiom-lab:A", "axiom-lab:B", "axiom-lab:C"],
+    taskFacts(journal).map((t) => t.identifier),
+    ["A", "B", "C", "H"],
   );
 });
 
-test("unparseable bodies are skipped, not counted as verdicts", () => {
+test("unparseable bodies and unknown verdicts are skipped, not counted", () => {
   const rows = [
     row("G", "gitlab_requirement", {}, "2026-12-22T06:00:00Z"),
     { ...row("G", "gitlab_verification", "", "2026-12-22T06:01:00Z"), body: "{not json" },
+    row("G", "gitlab_verification", { verification: "error" }, "2026-12-22T06:02:00Z"),
   ];
   assert.equal(computeMetrics(rows).verifications, 0);
 });

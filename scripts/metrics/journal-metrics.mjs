@@ -1,9 +1,12 @@
 // Deterministic AXIOM metrics from the Watcher journal (task_events) and the human-intervention log.
 //   node scripts/metrics/journal-metrics.mjs [--db data/watcher/watcher.db] [--since <ISO>]
-//        [--interventions docs/metrics/human-interventions.jsonl] [--json]
-// Only journal facts are counted; nothing is inferred from Linear prose or agent reports.
+//        [--interventions docs/metrics/human-interventions.jsonl]
+// Only journal facts and the intervention log are counted; nothing is inferred from Linear prose or
+// agent reports. "Autonomous" excludes every task that needed a manual launch-slot recovery (proof
+// other than `superseded`) or is named by a human-intervention entry (`tasks`).
 
 /** @typedef {{ id: number, task_id: string, type: string, body: string, created_at: string }} Row */
+/** @typedef {{ at: string, waitedMinutes?: number, tasks?: string[] }} Intervention */
 
 const parse = (body) => {
   try {
@@ -13,7 +16,7 @@ const parse = (body) => {
   }
 };
 
-/** Per-task facts for managed (GitLab-bound) tasks. @param {Row[]} rows */
+/** Per-task facts for managed (GitLab-bound) tasks, in journal order. @param {Row[]} rows */
 export function taskFacts(rows) {
   const tasks = new Map();
   for (const row of [...rows].sort((a, b) => a.id - b.id)) {
@@ -22,14 +25,16 @@ export function taskFacts(rows) {
     if (!t) {
       t = {
         taskId: row.task_id,
-        managed: false,
+        identifier: row.task_id.split(":").at(-1),
+        requiredAt: undefined,
         firstStartedAt: undefined,
         mergedAt: undefined,
         mergedHead: undefined,
         verifications: [],
         retries: 0,
         launches: 0,
-        launchRecoveries: 0,
+        autoLaunchRecoveries: 0,
+        manualLaunchRecoveries: 0,
       };
       tasks.set(row.task_id, t);
     }
@@ -39,15 +44,13 @@ export function taskFacts(rows) {
         t.firstStartedAt ??= row.created_at;
         break;
       case "gitlab_requirement":
-        t.managed = true;
+        t.requiredAt ??= row.created_at;
         break;
       case "gitlab_verification":
-        if (body && typeof body.verification === "string")
-          t.verifications.push({
-            attempt: body.attempt,
-            verdict: body.verification,
-            head: body.head,
-          });
+        // Keep the journal row id: verdicts are ordered by it, never by attempt numbers alone
+        // (a new generation restarts attempts at 1).
+        if (body && (body.verification === "passed" || body.verification === "failed"))
+          t.verifications.push({ eventId: row.id, verdict: body.verification, head: body.head });
         break;
       case "gitlab_merge_observed":
         if (body?.state === "confirmed" && !t.mergedAt) {
@@ -62,37 +65,47 @@ export function taskFacts(rows) {
         t.launches++;
         break;
       case "gitlab_launch_recovered":
-        t.launchRecoveries++;
+        // `superseded` is the before_run hook's automatic release; `stopped`/`rebooted` come from the
+        // operator script recover-gitlab-launch.ts.
+        if (body?.holder?.proof === "superseded") t.autoLaunchRecoveries++;
+        else t.manualLaunchRecoveries++;
         break;
     }
   }
-  return [...tasks.values()].filter((t) => t.managed);
+  return [...tasks.values()].filter((t) => t.requiredAt);
 }
 
 const quantile = (sorted, q) =>
   sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] : null;
+const round = (v, d) => (v === null ? null : Math.round(v * 10 ** d) / 10 ** d);
+const ratio = (a, b) => (b ? round(a / b, 3) : null);
 
 /**
  * @param {Row[]} rows
- * @param {{ since?: string, interventions?: { at: string, waitedMinutes?: number }[] }} [options]
+ * @param {{ since?: string, interventions?: Intervention[] }} [options]
  */
 export function computeMetrics(rows, options = {}) {
   const since = options.since ? Date.parse(options.since) : -Infinity;
-  const facts = taskFacts(rows).filter(
-    (t) => t.firstStartedAt === undefined || Date.parse(t.firstStartedAt) >= since,
-  );
+  const interventions = (options.interventions ?? []).filter((i) => Date.parse(i.at) >= since);
+  // Entries with actor "hermes" are operator steps taken by the operating agent (e.g. starting
+  // services after a reboot): they make the named tasks non-autonomous but are not human work.
+  const human = interventions.filter((i) => (i.actor ?? "human") === "human");
+  const touched = new Set(interventions.flatMap((i) => i.tasks ?? []));
+  // A task belongs to the period in which its requirement was recorded.
+  const facts = taskFacts(rows).filter((t) => Date.parse(t.requiredAt) >= since);
+  const autonomous = (t) => t.manualLaunchRecoveries === 0 && !touched.has(t.identifier);
   const merged = facts.filter((t) => t.mergedAt);
   const withFailure = facts.filter((t) => t.verifications.some((v) => v.verdict === "failed"));
   const recovered = withFailure.filter((t) => {
     const lastFail = Math.max(
-      ...t.verifications.filter((v) => v.verdict === "failed").map((v) => v.attempt ?? 0),
+      ...t.verifications.filter((v) => v.verdict === "failed").map((v) => v.eventId),
     );
     return (
-      t.verifications.some((v) => v.verdict === "passed" && (v.attempt ?? 0) > lastFail) &&
-      t.mergedAt
+      t.mergedAt && t.verifications.some((v) => v.verdict === "passed" && v.eventId > lastFail)
     );
   });
-  // A passed verdict that was not merged, or a merged head other than the passed head, is suspect.
+  // Merges the gate observed whose head no passed verdict covers. Merges outside the gate (e.g. an
+  // admin merge) produce no confirmed observation and are not visible here.
   const mergeHeadMismatch = merged.filter(
     (t) => !t.verifications.some((v) => v.verdict === "passed" && v.head === t.mergedHead),
   );
@@ -100,30 +113,37 @@ export function computeMetrics(rows, options = {}) {
     .filter((t) => t.firstStartedAt)
     .map((t) => (Date.parse(t.mergedAt) - Date.parse(t.firstStartedAt)) / 60000)
     .sort((a, b) => a - b);
-  const interventions = (options.interventions ?? []).filter((i) => Date.parse(i.at) >= since);
-  const ratio = (a, b) => (b ? Math.round((a / b) * 1000) / 1000 : null);
   return {
     since: options.since ?? null,
     managedTasks: facts.length,
     mergedTasks: merged.length,
-    autonomousCompletionRate: ratio(merged.length, facts.length),
+    confirmedMergeRate: ratio(merged.length, facts.length),
+    autonomouslyMergedTasks: merged.filter(autonomous).length,
+    autonomousCompletionRate: ratio(merged.filter(autonomous).length, facts.length),
     tasksWithFailedVerification: withFailure.length,
     recoveredAfterFailedVerification: recovered.length,
-    verificationRecoveryRate: ratio(recovered.length, withFailure.length),
+    autonomouslyRecoveredAfterFailedVerification: recovered.filter(autonomous).length,
+    verificationRecoveryRate: ratio(recovered.filter(autonomous).length, withFailure.length),
     verifications: facts.reduce((n, t) => n + t.verifications.length, 0),
     retries: facts.reduce((n, t) => n + t.retries, 0),
     launches: facts.reduce((n, t) => n + t.launches, 0),
-    launchSlotRecoveries: facts.reduce((n, t) => n + t.launchRecoveries, 0),
+    autoLaunchSlotRecoveries: facts.reduce((n, t) => n + t.autoLaunchRecoveries, 0),
+    manualLaunchSlotRecoveries: facts.reduce((n, t) => n + t.manualLaunchRecoveries, 0),
     leadTimeMinutes: {
-      median: quantile(leads, 0.5) && Math.round(quantile(leads, 0.5) * 10) / 10,
-      p90: quantile(leads, 0.9) && Math.round(quantile(leads, 0.9) * 10) / 10,
+      median: round(quantile(leads, 0.5), 1),
+      p90: round(quantile(leads, 0.9), 1),
     },
     mergedWithoutMatchingPassedVerdict: mergeHeadMismatch.map((t) => t.taskId),
-    humanInterventions: interventions.length,
-    humanWaitMinutes: interventions.reduce((n, i) => n + (i.waitedMinutes ?? 0), 0),
+    humanInterventions: human.length,
+    humanWaitMinutes: human.reduce((n, i) => n + (i.waitedMinutes ?? 0), 0),
     // Entries without waitedMinutes are not counted as zero wait: they are reported separately.
-    humanWaitUnrecorded: interventions.filter((i) => typeof i.waitedMinutes !== "number").length,
-    notMeasured: ["token consumption (Symphony totals reset on restart)"],
+    humanWaitUnrecorded: human.filter((i) => typeof i.waitedMinutes !== "number").length,
+    operatorAgentSteps: interventions.length - human.length,
+    notMeasured: [
+      "token consumption (Symphony totals reset on restart)",
+      "wrong passes on non-matching code (needs re-verification or mutation testing)",
+      "merges outside the gate (needs lab main first-parent history vs passed heads)",
+    ],
   };
 }
 
@@ -149,6 +169,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         .filter((l) => l.trim())
         .map((l) => JSON.parse(l))
     : [];
-  const metrics = computeMetrics(rows, { since: arg("--since"), interventions });
-  console.log(JSON.stringify(metrics, null, 2));
+  console.log(
+    JSON.stringify(computeMetrics(rows, { since: arg("--since"), interventions }), null, 2),
+  );
 }
