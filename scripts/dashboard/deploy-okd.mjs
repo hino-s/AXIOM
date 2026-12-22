@@ -215,11 +215,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       }
       if (failure) {
         if (previous.image && shaPattern.test(previous.sha ?? "")) {
-          remote(remoteApplyScript({ image: previous.image, sha: previous.sha }));
-          const restored = await publicSha(previous.sha, 60);
-          throw new Error(`${failure}; restored ${previous.sha} (public /healthz now ${restored})`);
+          let restored;
+          try {
+            remote(remoteApplyScript({ image: previous.image, sha: previous.sha }));
+            restored = await publicSha(previous.sha, 60);
+          } catch (error) {
+            throw new Error(`${failure}; RESTORE FAILED: ${String(error.message).split("\n")[0]}`);
+          }
+          if (restored !== previous.sha)
+            throw new Error(
+              `${failure}; RESTORE NOT CONFIRMED (public /healthz reports ${restored})`,
+            );
+          throw new Error(`${failure}; restored ${previous.sha} (public /healthz confirmed)`);
         }
-        throw new Error(`${failure}; nothing to restore (first deployment)`);
+        throw new Error(
+          `${failure}; nothing to restore (first deployment: the failed version stays deployed)`,
+        );
       }
       console.log(
         JSON.stringify({

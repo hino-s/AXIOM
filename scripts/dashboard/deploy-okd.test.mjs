@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -9,7 +12,7 @@ import {
   routeHost,
 } from "./deploy-okd.mjs";
 import { confirmedHeads } from "./merged-heads.mjs";
-import { image, sandboxArgs } from "./sandbox.mjs";
+import { image, prepareMountSource, runInSandbox, sandboxArgs } from "./sandbox.mjs";
 
 const sha = "cdcffcfda620bf7174fb46ed5e6a67819bbdea83";
 const pinned = `image-registry.openshift-image-registry.svc:5000/hino-s-apps/axiom-dashboard@sha256:${"a".repeat(64)}`;
@@ -96,4 +99,17 @@ test("candidate code runs only in an isolated container: no network, read-only, 
   assert.equal(args.at(-4), image);
   assert.match(image, /@sha256:[0-9a-f]{64}$/);
   assert.throws(() => sandboxArgs({ dir: "relative", args: [], name: "n" }), /absolute/);
+});
+
+test("preparing the mount refuses symlinks without touching their targets", () => {
+  const base = mkdtempSync(join(tmpdir(), "sbx-"));
+  const outside = join(base, "outside.txt");
+  writeFileSync(outside, "secret");
+  chmodSync(outside, 0o600);
+  mkdirSync(join(base, "ctx/app"), { recursive: true });
+  writeFileSync(join(base, "ctx/app/ok.ts"), "export {};\n");
+  symlinkSync(outside, join(base, "ctx/app/link"));
+  assert.throws(() => prepareMountSource(join(base, "ctx")), /symlink/);
+  assert.equal(statSync(outside).mode & 0o777, 0o600);
+  assert.throws(() => runInSandbox({ dir: join(base, "ctx"), args: ["-e", "0"] }), /symlink/);
 });
