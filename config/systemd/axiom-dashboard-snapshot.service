@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the AXIOM dashboard snapshot on OKD (deployed SHA only; no rebuild)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/axiom
+Environment=PATH=%h/.local/share/mise/installs/node/24.22.1/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/share/mise/installs/node/24.22.1/bin/node %h/axiom/scripts/dashboard/deploy-okd.mjs --snapshot-only
+TimeoutStartSec=300

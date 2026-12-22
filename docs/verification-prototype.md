@@ -4,14 +4,14 @@
 
 ## リポジトリで確認した現状
 
-| 領域 | コードと設定で確認した挙動 |
-| --- | --- |
-| Orchestrators | Node のランナーが有効な Symphony インスタンスを起動し、子プロセスが終了すると既定で5秒後に再起動する。Watcher は Symphony の状態を読み、Linear と照合し、Slack 表示と SQLite の状態・イベント履歴を更新する。[ランナー](../watcher/src/symphonies/runner.ts)・[Watcher の1サイクル](../watcher/src/watcher/run-once.ts) |
-| Linear と起票 | Symphony は workflow のアクティブ状態を選別し、Watcher は実行対象から外れた非終端チケットも定期照合する。終端判定は workflow の終端・アクティブ指定を Linear の状態種別より優先する。Slack から既存の GitHub PR を取り込んで起票する経路と、Linear の状態を手動更新する経路がある。[起票](../watcher/src/integrations/linear/take-pr.ts)・[状態判定](../watcher/src/domain/linear.ts)・[Slack 状態操作](../watcher/src/slack/status-actions.ts) |
+| 領域               | コードと設定で確認した挙動                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Orchestrators      | Node のランナーが有効な Symphony インスタンスを起動し、子プロセスが終了すると既定で5秒後に再起動する。Watcher は Symphony の状態を読み、Linear と照合し、Slack 表示と SQLite の状態・イベント履歴を更新する。[ランナー](../watcher/src/symphonies/runner.ts)・[Watcher の1サイクル](../watcher/src/watcher/run-once.ts)                                                                                                                                                                                                             |
+| Linear と起票      | Symphony は workflow のアクティブ状態を選別し、Watcher は実行対象から外れた非終端チケットも定期照合する。終端判定は workflow の終端・アクティブ指定を Linear の状態種別より優先する。Slack から既存の GitHub PR を取り込んで起票する経路と、Linear の状態を手動更新する経路がある。[起票](../watcher/src/integrations/linear/take-pr.ts)・[状態判定](../watcher/src/domain/linear.ts)・[Slack 状態操作](../watcher/src/slack/status-actions.ts)                                                                                     |
 | Workspace と再試行 | Symphony はチケットごとに workspace を作り、パス境界を検証し、初回フックで clone できる。中断や停滞はチケット単位で再試行する。`max_turns` は1回の実行の上限で、`max_retry_backoff_ms` は待機時間の上限。検証失敗を起点とするチケット全体の試行予算は、この再試行経路からは確認できない。[Workspace](../symphony_template/elixir/lib/symphony_elixir/workspace.ex)・[Orchestrator](../symphony_template/elixir/lib/symphony_elixir/orchestrator.ex)・[AgentRunner](../symphony_template/elixir/lib/symphony_elixir/agent_runner.ex) |
-| GitHub の既存保証 | `customize` workflow は最新 SHA とチェックの結果をエージェントに確認させて `In Review` に進む。人の承認で `Merging` に進む。Watcher は SHA ごとにレビュー通知を管理し、競合または未処理のレビューコメントを機械的に再キューする。これらの通知と再キューは後続実験で再利用を検討できる。[Workflow](../overlays/customize/workflow.patch)・[通知](../watcher/src/watcher/review-ready.ts)・[再キュー](../watcher/src/watcher/review-comments.ts) |
-| GitLab と完了 | VM 手順では SSH の push option で MR を作成し、エージェントが `.gitlab-ci.yml` と `AGENTS.md` からローカルの確認コマンドを選ぶ。手順上、エージェントは GitLab CI の結果を取得できず、人が MR をマージして Linear を `Done` にする。追跡側の PR 詳細取得は GitHub 用で、上流 Symphony に同梱の GitLab コードはこの `tracker.kind: linear` の運用手順と別の経路。[VM 手順の workflow と CI 例](vm-setup-runbook.md#11-phase-7--workflowmd)・[PR 状態同期](../watcher/src/watcher/pull-request-status-sync.ts) |
-| 静的・実行時検証 | Watcher の GitHub CI はフォーマット、lint、型チェック、未使用検出、テストを実行する。実行時には設定検証や Linear 側の状態名照合がある。GitLab VM 手順の対象リポジトリ向け CI 例は型チェック、lint、ビルド。[Watcher CI](../.github/workflows/watcher-ci.yml)・[設定検証](../watcher/src/config/validation.ts)・[VM 手順の CI 例](vm-setup-runbook.md#12-5-agent-gitlab-ciyml) |
+| GitHub の既存保証  | `customize` workflow は最新 SHA とチェックの結果をエージェントに確認させて `In Review` に進む。人の承認で `Merging` に進む。Watcher は SHA ごとにレビュー通知を管理し、競合または未処理のレビューコメントを機械的に再キューする。これらの通知と再キューは後続実験で再利用を検討できる。[Workflow](../overlays/customize/workflow.patch)・[通知](../watcher/src/watcher/review-ready.ts)・[再キュー](../watcher/src/watcher/review-comments.ts)                                                                                      |
+| GitLab と完了      | VM 手順では SSH の push option で MR を作成し、エージェントが `.gitlab-ci.yml` と `AGENTS.md` からローカルの確認コマンドを選ぶ。手順上、エージェントは GitLab CI の結果を取得できず、人が MR をマージして Linear を `Done` にする。追跡側の PR 詳細取得は GitHub 用で、上流 Symphony に同梱の GitLab コードはこの `tracker.kind: linear` の運用手順と別の経路。[VM 手順の workflow と CI 例](vm-setup-runbook.md#11-phase-7--workflowmd)・[PR 状態同期](../watcher/src/watcher/pull-request-status-sync.ts)                         |
+| 静的・実行時検証   | Watcher の GitHub CI はフォーマット、lint、型チェック、未使用検出、テストを実行する。実行時には設定検証や Linear 側の状態名照合がある。GitLab VM 手順の対象リポジトリ向け CI 例は型チェック、lint、ビルド。[Watcher CI](../.github/workflows/watcher-ci.yml)・[設定検証](../watcher/src/config/validation.ts)・[VM 手順の CI 例](vm-setup-runbook.md#12-5-agent-gitlab-ciyml)                                                                                                                                                       |
 
 ローカルの `data/` と `symphonies/` に実行ログ、SQLite DB、生成済みインスタンスは見つからなかった。GitLab の実設定、保護ブランチとマージ条件、Hermes の起票・連携経路、OKD のデプロイと復旧、障害の頻度は未確認。OKD は VM 手順に CI 基盤とプレビュー環境の候補として記載されている。
 
@@ -34,14 +34,14 @@ node --test --test-reporter=tap scripts/verification-prototype/gate.test.mjs
 
 [実験テスト](../scripts/verification-prototype/gate.test.mjs) は6件成功。TAP の診断出力に、ポリシー版、タスク、試行番号、候補 SHA、検証時のベース SHA、検証結果、ref 更新結果を記録する。
 
-| ケース | 観測した結果 |
-| --- | --- |
-| 失敗 → 修正 | `32259cca…` は期待値不一致で `retry`、`main` は維持。`6b6256a4…` は2回目で合格し、`main` を同 SHA に更新して `done`。再送で追加試行なし。 |
-| 予算切れ → 別タスク | `LAB-1` の2回目は JSON 不正で `isolated`。同タスクに合格候補を送っても状態は維持され、`LAB-2` は同じ候補で初回に `done`。 |
-| 対象外の差分 | 保護対象の変更とファイルの実行ビット変更を拒否。 |
-| 古いベース | 別タスクの更新後、旧ベースから作った候補を拒否。 |
-| 公開時の障害 | Git の ref ロックで更新を失敗させると、検証合格でも `retry`。 |
-| 入力境界 | 未登録のタスク、偽の合格結果を含む入力、ブランチ名による提出を拒否。 |
+| ケース              | 観測した結果                                                                                                                              |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 失敗 → 修正         | `32259cca…` は期待値不一致で `retry`、`main` は維持。`6b6256a4…` は2回目で合格し、`main` を同 SHA に更新して `done`。再送で追加試行なし。 |
+| 予算切れ → 別タスク | `LAB-1` の2回目は JSON 不正で `isolated`。同タスクに合格候補を送っても状態は維持され、`LAB-2` は同じ候補で初回に `done`。                 |
+| 対象外の差分        | 保護対象の変更とファイルの実行ビット変更を拒否。                                                                                          |
+| 古いベース          | 別タスクの更新後、旧ベースから作った候補を拒否。                                                                                          |
+| 公開時の障害        | Git の ref ロックで更新を失敗させると、検証合格でも `retry`。                                                                             |
+| 入力境界            | 未登録のタスク、偽の合格結果を含む入力、ブランチ名による提出を拒否。                                                                      |
 
 ## 設計判断と次の実験
 
