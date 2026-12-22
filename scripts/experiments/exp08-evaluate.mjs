@@ -19,6 +19,22 @@ const gitLabOutageEvidence = (row) => {
   return body.state === "unconfirmed" && body.reason === "unavailable";
 };
 
+/**
+ * Whether a process (argv from /proc/<pid>/cmdline) is the Codex App Server itself: the codex
+ * executable, or node running the codex launcher, with `app-server` as a separate argument.
+ * Matching the whole command line as text also matched shells whose script merely mentions
+ * "app-server" and "codex" (the before_run hook: AXL-24 killed it instead of Codex).
+ */
+export function isCodexAppServer(argv) {
+  const base = (p) =>
+    String(p ?? "")
+      .split("/")
+      .pop();
+  if (!argv.includes("app-server")) return false;
+  if (base(argv[0]) === "codex") return true;
+  return /^node(js)?$/.test(base(argv[0])) && /^codex(\.js)?$/.test(base(argv[1]));
+}
+
 export function evaluateRun({
   fault,
   startMaxId,

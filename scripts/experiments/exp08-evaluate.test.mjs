@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateRun } from "./exp08-evaluate.mjs";
+import { evaluateRun, isCodexAppServer } from "./exp08-evaluate.mjs";
+
+test("codex-kill targets only the Codex App Server, not shells that mention it", () => {
+  const cfg = ["--config", 'default_permissions="axiom-candidate"'];
+  assert.equal(
+    isCodexAppServer(["/usr/bin/node", "/home/u/.npm-global/bin/codex", ...cfg, "app-server"]),
+    true,
+  );
+  assert.equal(isCodexAppServer(["node", "/x/@openai/codex/bin/codex.js", "app-server"]), true);
+  assert.equal(
+    isCodexAppServer(["/x/vendor/x86_64-unknown-linux-musl/codex/codex", ...cfg, "app-server"]),
+    true,
+  );
+  // The before_run hook (AXL-24) and the bash wrapper of codex.command.
+  const hook =
+    'node "$AXIOM_ROOT/scripts/codex-boundary/workspace-trust.mjs" register "$PWD" # app-server-probe.mjs';
+  assert.equal(isCodexAppServer(["bash", "-lc", hook]), false);
+  assert.equal(isCodexAppServer(["bash", "-lc", "codex --config x app-server"]), false);
+  assert.equal(
+    isCodexAppServer(["node", "/x/scripts/codex-boundary/app-server-probe.mjs", "app-server"]),
+    false,
+  );
+  assert.equal(isCodexAppServer(["/x/codex", "exec", "hi"]), false);
+});
 
 const merged = (id, createdAt = "2026-12-21T12:00:00Z") => ({
   id,

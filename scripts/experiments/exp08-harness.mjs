@@ -32,7 +32,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { evaluateRun } from "./exp08-evaluate.mjs";
+import { evaluateRun, isCodexAppServer } from "./exp08-evaluate.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const home = os.homedir();
@@ -102,12 +102,8 @@ function codexPidsFor(ticket) {
     .filter((p) => /^\d+$/.test(p))
     .filter((pid) => {
       try {
-        const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-        return (
-          cmd.includes("app-server") &&
-          /codex/.test(cmd) &&
-          readlinkSync(`/proc/${pid}/cwd`) === workspace
-        );
+        const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+        return isCodexAppServer(argv) && readlinkSync(`/proc/${pid}/cwd`) === workspace;
       } catch {
         return false;
       }

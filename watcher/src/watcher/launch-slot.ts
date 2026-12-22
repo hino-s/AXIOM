@@ -28,13 +28,28 @@ export interface ProcReader {
   cwd(pid: number): string;
   /** Real uid, parent pid and start time (clock ticks since boot); undefined when unreadable. */
   status(pid: number): { uid: number; ppid: number; startTicks: bigint } | undefined;
+  /** The cgroup v2 path (the `0::` line of /proc/<pid>/cgroup); undefined when unreadable. */
+  cgroup(pid: number): string | undefined;
+}
+
+/**
+ * Whether a process in `cgroup` could descend from a run of this hook's user. Descendants inherit
+ * their parent's cgroup and an unprivileged process can only move within the subtree delegated to
+ * the user (user@<uid>.service), never out of it. Unknown or relative placement counts as inside.
+ */
+function mayDescend(cgroup: string | undefined, delegatedCgroup: string): boolean {
+  if (cgroup === undefined || !cgroup.startsWith("/") || cgroup.split("/").includes(".."))
+    return true;
+  if (delegatedCgroup === "/" || !delegatedCgroup.startsWith("/")) return true;
+  return cgroup === delegatedCgroup || cgroup.startsWith(`${delegatedCgroup}/`);
 }
 
 /**
  * Processes that may be working in the workspace, excluding the hook's own ancestor chain.
  * A process whose cwd cannot be read blocks the release unless it cannot descend from the holder
  * run: a kernel thread, a process started before the holder's Symphony process (descendants of the
- * holder run start after it), or any process when the holder was recorded in an earlier boot.
+ * holder run start after it), a process whose cgroup lies outside the user's delegated cgroup tree,
+ * or any process when the holder was recorded in an earlier boot.
  * A process whose status cannot be read either always blocks.
  */
 export function workspaceProcesses(
@@ -43,6 +58,8 @@ export function workspaceProcesses(
   chain: ReadonlySet<number>,
   /** Start ticks of the holder's Symphony process in this boot; undefined if it held in another boot. */
   descendantsStartAfter: bigint | undefined,
+  /** The cgroup subtree delegated to the hook's user ("/" when unknown: nothing is excluded). */
+  delegatedCgroup: string,
 ): { pid: number; reason: string }[] {
   const found: { pid: number; reason: string }[] = [];
   for (const pid of proc.pids()) {
@@ -61,9 +78,11 @@ export function workspaceProcesses(
       if (pid === 2 || status.ppid === 2) continue; // kernel thread
       if (descendantsStartAfter === undefined || status.startTicks < descendantsStartAfter)
         continue;
+      const cgroup = proc.cgroup(pid);
+      if (!mayDescend(cgroup, delegatedCgroup)) continue;
       found.push({
         pid,
-        reason: `cwd unreadable (${code}), uid ${status.uid}, started after the holder's Symphony`,
+        reason: `cwd unreadable (${code}), uid ${status.uid}, cgroup ${cgroup ?? "unreadable"}, started after the holder's Symphony`,
       });
       continue;
     }
@@ -81,6 +100,8 @@ export interface LaunchContext {
   /** The Symphony process running this hook, or undefined when it was not found. */
   symphony: SymphonyProcess | undefined;
   chain: ReadonlySet<number>;
+  /** cgroup subtree delegated to the hook's user (user@<uid>.service), "/" when unknown. */
+  delegatedCgroup: string;
   proc: ProcReader;
   /** Heads of the task's merge request and target, or undefined if they cannot be read. */
   gitLabHeads: (
@@ -155,6 +176,7 @@ export async function reserveLaunchSlot(
     context.workspace,
     context.chain,
     holder.bootId === context.bootId ? BigInt(holder.symphony.startTicks) : undefined,
+    context.delegatedCgroup,
   );
   const detail = supersededProof(holder, {
     bootId: context.bootId,

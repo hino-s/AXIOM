@@ -58,7 +58,24 @@ const proc: ProcReader = {
       return undefined;
     }
   },
+  cgroup: (pid) => cgroupOf(pid),
 };
+function cgroupOf(pid: number | "self"): string | undefined {
+  try {
+    const line = readFileSync(`/proc/${pid}/cgroup`, "utf8")
+      .split("\n")
+      .find((l) => l.startsWith("0::"));
+    return line?.slice(3);
+  } catch {
+    return undefined;
+  }
+}
+// The subtree delegated to this user by systemd (its user manager), within which any of the user's
+// processes may move; "/" when this hook does not run under one (then nothing is excluded).
+const delegatedCgroup =
+  /^(\/user\.slice\/user-\d+\.slice\/user@\d+\.service)(?:\/|$)/.exec(
+    cgroupOf("self") ?? "",
+  )?.[1] ?? "/";
 // This process and its ancestors up to (excluding) the nearest beam.smp, plus that process.
 const chain = new Set<number>();
 let symphony: SymphonyProcess | undefined;
@@ -113,6 +130,7 @@ try {
     runId: process.env.SYMPHONY_RUN_ID ?? "",
     symphony,
     chain,
+    delegatedCgroup,
     proc,
     gitLabHeads,
     now: () => new Date(),
