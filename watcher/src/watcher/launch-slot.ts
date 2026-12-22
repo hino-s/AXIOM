@@ -202,10 +202,18 @@ export async function reserveLaunchSlot(
     };
   const state = deriveGitLabTaskState(getGitLabTaskEvents(db, context.taskId));
   if (!state) return { reserved: false, reason: "slot held; the task is not bound to GitLab" };
-  const heads = await context
-    .gitLabHeads(state.requirement.mrIid, state.requirement.target)
-    .catch(() => undefined);
-  if (!heads) return { reserved: false, reason: "slot held; GitLab heads could not be read" };
+  let heads: { mergeRequestHead: string; targetHead: string } | undefined;
+  try {
+    heads = await context.gitLabHeads(state.requirement.mrIid, state.requirement.target);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { reserved: false, reason: `slot held; GitLab heads could not be read: ${message}` };
+  }
+  if (!heads)
+    return {
+      reserved: false,
+      reason: "slot held; GitLab heads could not be read: the merge request is not open",
+    };
   const result = recoverGitLabLaunch(db, context.taskId, {
     holder: { proof: "superseded", observedAt: context.now(), detail },
     ...heads,

@@ -97,13 +97,13 @@ for (let pid = process.pid; pid > 1;) {
 async function gitLabHeads(mrIid: number, target: string) {
   const instance = new URL(process.env.AXIOM_GITLAB_INSTANCE ?? "");
   const projectId = Number(process.env.AXIOM_GITLAB_PROJECT_ID);
-  const tokenFile = process.env.AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE ?? "";
-  if (
-    (instance.protocol !== "https:" && instance.origin !== "http://127.0.0.1:8929") ||
-    !Number.isSafeInteger(projectId) ||
-    !isAbsolute(tokenFile)
-  )
-    return undefined;
+  // A read_api token: the implementer token can push but has no API read scope (403
+  // insufficient_scope, measured in Experiment 08 AXL-25).
+  const tokenFile = process.env.AXIOM_GITLAB_READ_TOKEN_FILE ?? "";
+  if (instance.protocol !== "https:" && instance.origin !== "http://127.0.0.1:8929")
+    throw new Error("AXIOM_GITLAB_INSTANCE is not an allowed GitLab origin");
+  if (!Number.isSafeInteger(projectId)) throw new Error("AXIOM_GITLAB_PROJECT_ID is not set");
+  if (!isAbsolute(tokenFile)) throw new Error("AXIOM_GITLAB_READ_TOKEN_FILE is not set");
   const token = readFileSync(tokenFile, "utf8").trim();
   const api = async (suffix: string) => {
     const response = await fetch(`${instance.origin}/api/v4/projects/${projectId}${suffix}`, {
@@ -111,7 +111,8 @@ async function gitLabHeads(mrIid: number, target: string) {
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) throw new Error(`GitLab API request failed: ${response.status}`);
+    if (!response.ok)
+      throw new Error(`GitLab API ${suffix.split("/")[1]} returned ${response.status}`);
     return (await response.json()) as Record<string, unknown>;
   };
   const [mr, branch] = await Promise.all([

@@ -308,6 +308,22 @@ test("GitLab heads that cannot be read, or a submitted candidate, keep the slot 
     ).reserved,
     false,
   );
+  // The reason names the cause (AXL-25: a 403 hidden as "could not be read").
+  assert.deepEqual(
+    await reserveLaunchSlot(
+      db,
+      ctx({
+        runId: run("b"),
+        gitLabHeads: async () => {
+          throw new Error("GitLab API merge_requests returned 403");
+        },
+      }),
+    ),
+    {
+      reserved: false,
+      reason: "slot held; GitLab heads could not be read: GitLab API merge_requests returned 403",
+    },
+  );
   const candidate = await reserveLaunchSlot(
     db,
     ctx({
