@@ -36,9 +36,9 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 Experiment 09（AXIOM ダッシュボード、[記録](experiment-09-real-project.md)）を進行中。チケット準備の資材は `~/.config/axiom/experiments/09/`（`prepare.mjs seed|policies|create <ID>`、`watch.mjs <ID>`、`reverify.mjs <ID> <sha> <mr>`）。
 
-1. HTTP サーバー（`dashboard/server.ts`）のチケットを起票する。起票前に、書式の異なる2つ目の参照実装でも受け入れテストが合格することを確かめる（F1 の対策）。
-2. スナップショットの生成とデプロイのスクリプトを AXIOM リポジトリに作り、OKD に公開して `/healthz` の SHA とマージされた SHA の一致を確かめる。
-3. 使い捨ての `axiom-dashboard-proto`（OKD）は、本番のデプロイができたら削除する。
+1. スナップショットの定期更新を決める（`node scripts/dashboard/deploy-okd.mjs --snapshot-only` を定期実行するか）。公開中: http://axiom-dashboard-hino-s-apps.apps.sno.192.168.0.252.nip.io/（`cdcffcf`）。再デプロイは `node scripts/dashboard/deploy-okd.mjs [--sha <confirmed merge>]`。
+2. ダッシュボードを実際に使って見つけた問題から、次のチケットを起票する（起票前に、書式の異なる2つ目の参照実装と `verifier-dryrun.sh` で受け入れテストを確かめる）。
+3. Experiment 09 の指標を、開始前と比較してまとめる。
 
 ## 未解決の課題
 
