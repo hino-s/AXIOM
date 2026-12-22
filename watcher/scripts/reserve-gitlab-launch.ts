@@ -70,12 +70,16 @@ function cgroupOf(pid: number | "self"): string | undefined {
     return undefined;
   }
 }
-// The subtree delegated to this user by systemd (its user manager), within which any of the user's
-// processes may move; "/" when this hook does not run under one (then nothing is excluded).
+// The user's slice (its user manager's delegated subtree plus its login sessions and cron/at jobs);
+// "/" when this hook does not run under its own user's slice (then nothing is excluded).
+const hookUid = process.getuid?.() ?? -1;
+const userSlice = /^(\/user\.slice\/user-(\d+)\.slice)\/user@(\d+)\.service(?:\/|$)/.exec(
+  cgroupOf("self") ?? "",
+);
 const delegatedCgroup =
-  /^(\/user\.slice\/user-\d+\.slice\/user@\d+\.service)(?:\/|$)/.exec(
-    cgroupOf("self") ?? "",
-  )?.[1] ?? "/";
+  userSlice && Number(userSlice[2]) === hookUid && Number(userSlice[3]) === hookUid
+    ? userSlice[1]!
+    : "/";
 // This process and its ancestors up to (excluding) the nearest beam.smp, plus that process.
 const chain = new Set<number>();
 let symphony: SymphonyProcess | undefined;
@@ -131,6 +135,7 @@ try {
     symphony,
     chain,
     delegatedCgroup,
+    hookUid,
     proc,
     gitLabHeads,
     now: () => new Date(),

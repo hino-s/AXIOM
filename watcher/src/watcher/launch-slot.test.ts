@@ -33,8 +33,8 @@ interface FakeProcess {
   /** cgroup v2 path; false = unreadable. Default: Symphony's service cgroup. */
   cgroup?: string | false;
 }
-const delegated = "/user.slice/user-1000.slice/user@1000.service";
-const symphonyCgroup = `${delegated}/app.slice/axiom-symphonies.service`;
+const delegated = "/user.slice/user-1000.slice";
+const symphonyCgroup = `${delegated}/user@1000.service/app.slice/axiom-symphonies.service`;
 function fakeProc(processes: Record<number, FakeProcess>): ProcReader {
   return {
     pids: () => Object.keys(processes).map(Number),
@@ -104,6 +104,7 @@ async function fixture(context: TestContext) {
     symphony: { pid: 500, startTicks: "5000" },
     chain: new Set([700, 701]),
     delegatedCgroup: delegated,
+    hookUid: 1000,
     proc: fakeProc({ ...base, 700: { cwd: workspace }, 701: { cwd: workspace }, ...processes }),
     gitLabHeads: async () => ({ mergeRequestHead: main, targetHead: main }),
     now: () => new Date(Date.now() + 1_000),
@@ -186,11 +187,13 @@ test("an orphan in the workspace, or an unreadable process that may descend from
 test("unreadable processes started later block only if they could be in the holder's delegated cgroup tree", async (context) => {
   const { db, ctx } = await fixture(context);
   await reserveLaunchSlot(db, ctx());
-  // A descendant of the holder can only be in the user's delegated tree (it may move itself within
-  // it, never out of it). Unknown placement blocks as before.
+  // A descendant of the holder can only be in the user's slice (it may move itself within the
+  // delegated user@ subtree; login sessions and cron/at jobs of the user are in the slice too).
+  // Unknown placement blocks as before.
   for (const cgroup of [
-    `${delegated}/app.slice/run-u7.scope`,
-    `${delegated}/app.slice/axiom-gitlab.service`,
+    `${delegated}/user@1000.service/app.slice/run-u7.scope`,
+    `${delegated}/user@1000.service/app.slice/axiom-gitlab.service`,
+    `${delegated}/session-7.scope`,
     delegated,
     false as const,
     "/user.slice/../user.slice/user-1000.slice/user@1000.service/x",
@@ -203,6 +206,22 @@ test("unreadable processes started later block only if they could be in the hold
     assert.equal(blocked.reserved, false, String(cgroup));
     assert.match((blocked as { reason: string }).reason, /800/);
   }
+  // The hook user's own unreadable processes block wherever they are.
+  const own = await reserveLaunchSlot(
+    db,
+    ctx(
+      { runId: run("b") },
+      {
+        800: {
+          error: "EACCES",
+          uid: 1000,
+          startTicks: 6000n,
+          cgroup: "/system.slice/crond.service",
+        },
+      },
+    ),
+  );
+  assert.equal(own.reserved, false);
   // Without a known delegated tree, every unreadable later process blocks.
   const unknownTree = await reserveLaunchSlot(
     db,
@@ -212,7 +231,8 @@ test("unreadable processes started later block only if they could be in the hold
     ),
   );
   assert.equal(unknownTree.reserved, false);
-  // Root daemons started during the run (system.slice) and other login sessions do not block.
+  // Other users' processes started during the run outside the user's slice (root daemons in
+  // system.slice, another user's session) do not block.
   const result = await reserveLaunchSlot(
     db,
     ctx(
@@ -226,9 +246,9 @@ test("unreadable processes started later block only if they could be in the hold
         },
         801: {
           error: "EACCES",
-          uid: 1000,
+          uid: 1001,
           startTicks: 6000n,
-          cgroup: "/user.slice/user-1000.slice/session-7.scope",
+          cgroup: "/user.slice/user-1001.slice/session-7.scope",
         },
         802: { error: "EACCES", uid: 0, startTicks: 6000n, cgroup: `${delegated}x/y` },
       },
@@ -306,7 +326,7 @@ test("workspace scan: only vanished processes are skipped without a status check
     12: { cwd: workspace },
   });
   assert.deepEqual(
-    workspaceProcesses(proc, workspace, new Set(), 0n, delegated).map((p) => p.pid),
+    workspaceProcesses(proc, workspace, new Set(), 0n, delegated, 1000).map((p) => p.pid),
     [11, 12],
   );
 });

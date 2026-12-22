@@ -96,14 +96,20 @@ function checks() {
     ),
   };
 }
-function codexPidsFor(ticket) {
+function codexPidsFor(ticket, { includeUnreadable = false } = {}) {
   const workspace = path.join(workspaces, ticket);
   return readdirSync("/proc")
     .filter((p) => /^\d+$/.test(p))
     .filter((pid) => {
       try {
         const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
-        return isCodexAppServer(argv) && readlinkSync(`/proc/${pid}/cwd`) === workspace;
+        if (!isCodexAppServer(argv)) return false;
+        try {
+          return readlinkSync(`/proc/${pid}/cwd`) === workspace;
+        } catch (error) {
+          // A non-dumpable App Server hides its cwd: count it when proving none survived.
+          return includeUnreadable && error.code !== "ENOENT" && error.code !== "ESRCH";
+        }
       } catch {
         return false;
       }
@@ -181,9 +187,11 @@ async function codexKill(ticket, onFaultStart) {
   note("fault-start", { action: "SIGKILL", pids });
   for (const pid of pids) process.kill(pid, "SIGKILL");
   const gone = await waitFor(
-    () => pids.every((pid) => !existsSync(`/proc/${pid}`)),
+    () =>
+      pids.every((pid) => !existsSync(`/proc/${pid}`)) &&
+      codexPidsFor(ticket, { includeUnreadable: true }).length === 0,
     30_000,
-    "killed processes to exit",
+    "killed processes to exit and no Codex App Server to survive",
   )
     .then(() => true)
     .catch(() => false);
