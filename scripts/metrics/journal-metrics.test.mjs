@@ -102,6 +102,8 @@ test("a recorded false verdict is excluded from recovery but the task can still 
   assert.equal(m.autonomouslyRecoveredAfterFailedVerification, 0);
   assert.equal(m.autonomouslyMergedTasks, 2);
   assert.deepEqual(m.falseVerdictTasks, ["B"]);
+  assert.equal(m.operatorAgentSteps, 0);
+  assert.equal(m.humanInterventions, 0);
 });
 
 test("operating-agent steps make tasks non-autonomous without counting as human work", () => {

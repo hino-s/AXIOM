@@ -38,6 +38,8 @@
 
 `node scripts/metrics/journal-metrics.mjs --since 2026-12-22T15:00:00Z` で算出する。開始前の全期間の値は [state.md](state.md) を参照。
 
+AXL-32 マージ後（journal id ≤ 482）の全期間の値: 管理タスク 19、confirmed マージ 15、自律完了 12（0.632）、検証失敗からの自律復旧 1/1（AXL-15。誤判定の AXL-2・AXL-32 は除外）、リトライ 3、人間の介入 6、運用エージェントの操作 3。Experiment 09 の範囲では、2チケットとも人間の介入なしでマージした。
+
 ## 未完了
 
 - HTTP サーバー（`dashboard/server.ts`）のチケット
