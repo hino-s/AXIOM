@@ -3,10 +3,12 @@
 //        [--interventions docs/metrics/human-interventions.jsonl]
 // Only journal facts and the intervention log are counted; nothing is inferred from Linear prose or
 // agent reports. "Autonomous" excludes every task that needed a manual launch-slot recovery (proof
-// other than `superseded`) or is named by a human-intervention entry (`tasks`).
+// other than `superseded`) or is named by a human-intervention entry (`tasks`). Records with
+// kind "false-verdict" (`falseVerdictTasks`) only classify a failed verdict as wrong: those tasks
+// leave the failed-verification and recovery counts; the records are not counted as interventions.
 
 /** @typedef {{ id: number, task_id: string, type: string, body: string, created_at: string }} Row */
-/** @typedef {{ at: string, waitedMinutes?: number, tasks?: string[] }} Intervention */
+/** @typedef {{ at: string, kind?: string, actor?: "human" | "hermes", waitedMinutes?: number, tasks?: string[], falseVerdictTasks?: string[] }} Intervention */
 
 const parse = (body) => {
   try {
@@ -86,16 +88,23 @@ const ratio = (a, b) => (b ? round(a / b, 3) : null);
  */
 export function computeMetrics(rows, options = {}) {
   const since = options.since ? Date.parse(options.since) : -Infinity;
-  const interventions = (options.interventions ?? []).filter((i) => Date.parse(i.at) >= since);
+  const records = (options.interventions ?? []).filter((i) => Date.parse(i.at) >= since);
+  // `false-verdict` records classify a verdict; they are not an action by anyone.
+  const interventions = records.filter((i) => i.kind !== "false-verdict");
   // Entries with actor "hermes" are operator steps taken by the operating agent (e.g. starting
   // services after a reboot): they make the named tasks non-autonomous but are not human work.
   const human = interventions.filter((i) => (i.actor ?? "human") === "human");
   const touched = new Set(interventions.flatMap((i) => i.tasks ?? []));
+  // Failed verdicts later shown to be wrong (a verifier or acceptance-test defect, not a candidate
+  // defect): the task's failure and recovery are not evidence of recovery from a real failure.
+  const falseVerdict = new Set(records.flatMap((i) => i.falseVerdictTasks ?? []));
   // A task belongs to the period in which its requirement was recorded.
   const facts = taskFacts(rows).filter((t) => Date.parse(t.requiredAt) >= since);
   const autonomous = (t) => t.manualLaunchRecoveries === 0 && !touched.has(t.identifier);
   const merged = facts.filter((t) => t.mergedAt);
-  const withFailure = facts.filter((t) => t.verifications.some((v) => v.verdict === "failed"));
+  const withFailure = facts.filter(
+    (t) => !falseVerdict.has(t.identifier) && t.verifications.some((v) => v.verdict === "failed"),
+  );
   const recovered = withFailure.filter((t) => {
     const lastFail = Math.max(
       ...t.verifications.filter((v) => v.verdict === "failed").map((v) => v.eventId),
@@ -134,6 +143,7 @@ export function computeMetrics(rows, options = {}) {
       p90: round(quantile(leads, 0.9), 1),
     },
     mergedWithoutMatchingPassedVerdict: mergeHeadMismatch.map((t) => t.taskId),
+    falseVerdictTasks: facts.filter((t) => falseVerdict.has(t.identifier)).map((t) => t.identifier),
     humanInterventions: human.length,
     humanWaitMinutes: human.reduce((n, i) => n + (i.waitedMinutes ?? 0), 0),
     // Entries without waitedMinutes are not counted as zero wait: they are reported separately.

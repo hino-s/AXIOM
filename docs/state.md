@@ -28,15 +28,17 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 ## 確認した事実（2026-12-22）
 
-- 指標（全期間、2026-12-23 00:10 JST・journal id ≤ 455 時点、`journal-metrics.mjs`）: GitLab 管理タスク 18、confirmed マージ 14、うち自律完了 11（自律完了率 0.611）。自律から除いた3件は、手動で起動枠を解放した AXL-2・AXL-3（07B の電源断復旧）と、再起動後に Hermes がサービスを起動した AXL-30。なお AXL-19 は境界ゲートが未証明のままマージされた実行で、指標の定義上は自律完了に入るが、mission の完了判定は満たさない。検証失敗からの復旧は 2件のうち自律で 1件（AXL-15）。もう1件の AXL-2 は検証器の不具合による誤判定の後、手動で復旧した。起動枠の解放は自動 3（AXL-26/28/30）・手動 3（AXL-2/3）。リトライ 2、リードタイム中央値 6.3 分・p90 39.7 分、ゲートが観測したマージのうち合格判定のない head は 0 件。記録した人間の介入 6 件（待ち時間は未記録）、運用エージェントの操作 3 件。マージに達していないのは AXL-1（07B で引き継ぎが消えて Canceled）と AXL-18・24・25（Experiment 08 で隔離）の4件。AXL-31（Experiment 09）は初回合格で自律マージ。
+- 指標（全期間、2026-12-23 00:10 JST・journal id ≤ 455 時点、`journal-metrics.mjs`）: GitLab 管理タスク 18、confirmed マージ 14、うち自律完了 11（自律完了率 0.611）。自律から除いた3件は、手動で起動枠を解放した AXL-2・AXL-3（07B の電源断復旧）と、再起動後に Hermes がサービスを起動した AXL-30。なお AXL-19 は境界ゲートが未証明のままマージされた実行で、指標の定義上は自律完了に入るが、mission の完了判定は満たさない。検証失敗からの自律復旧は 1件中1件（AXL-15）。AXL-2 の不合格は検証器の不具合による誤判定（`falseVerdictTasks`）として集計から除いた（その後、手動で復旧した）。起動枠の解放は自動 3（AXL-26/28/30）・手動 3（AXL-2/3）。リトライ 2、リードタイム中央値 6.3 分・p90 39.7 分、ゲートが観測したマージのうち合格判定のない head は 0 件。記録した人間の介入 6 件（待ち時間は未記録）、運用エージェントの操作 3 件。マージに達していないのは AXL-1（07B で引き継ぎが消えて Canceled）と AXL-18・24・25（Experiment 08 で隔離）の4件。AXL-31（Experiment 09）は初回合格で自律マージ。
 - 運用通知は実環境で発火している（journal の `ops_alert` は Slack が受け付けた後に記録される）: `merged`、`verification-failed`、`verification-not-concluding`、`stalled`、`launch-slot-recovered`、`host-restarted`。境界ゲート失敗の通知は、ゲートが失敗していないため未発火。
 - AXL-6〜11（Slack 通知の改善要求）は Backlog で `axiom:run` がなく、実行されない。AXL-12 は初回合格でマージ済み（自律リトライの証拠にはしていない）。否定対照 AXL-16/17 は Todo のままで、ディスパッチされていない。
 
 ## 次の作業
 
-1. Experiment 09 の対象アプリを決める（[ロードマップ](roadmap.md#次-experiment-09--実プロジェクトへの適用)）。運用者の指定がなければ、Hermes が候補を選んで記録する。
-2. 対象アプリ用の lab GitLab プロジェクト、検証ポリシーの作り方、OKD へのデプロイ経路を Prototype で確かめる。
-3. Experiment 09 の開始前の指標を記録する（`node scripts/metrics/journal-metrics.mjs --since <開始時刻>` を比較に使う）。
+Experiment 09（AXIOM ダッシュボード、[記録](experiment-09-real-project.md)）を進行中。チケット準備の資材は `~/.config/axiom/experiments/09/`（`prepare.mjs seed|policies|create <ID>`、`watch.mjs <ID>`、`reverify.mjs <ID> <sha> <mr>`）。
+
+1. HTTP サーバー（`dashboard/server.ts`）のチケットを起票する。起票前に、書式の異なる2つ目の参照実装でも受け入れテストが合格することを確かめる（F1 の対策）。
+2. スナップショットの生成とデプロイのスクリプトを AXIOM リポジトリに作り、OKD に公開して `/healthz` の SHA とマージされた SHA の一致を確かめる。
+3. 使い捨ての `axiom-dashboard-proto`（OKD）は、本番のデプロイができたら削除する。
 
 ## 未解決の課題
 

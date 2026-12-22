@@ -14,5 +14,6 @@ Reports and machine-readable evidence retain their original identifiers and expe
 | 07         | [Native workflow integration](native-workflow-integration.md)           | [Evidence JSON](native-workflow-integration-evidence.json) for SQLite retry and launch tests with a Linear test transport                                         |
 | 07B        | [Native end-to-end execution](experiment-07b-native-e2e.md)             | [Evidence JSON](experiment-07b-native-e2e-evidence.json) — VM bootstrap; crash recovery after power loss; AXL-2 and AXL-3 merged natively                         |
 | 08         | [Fault-injection recovery](experiment-08-fault-recovery.md)             | [Evidence JSON](experiment-08-fault-recovery-evidence.json) — Watcher/Codex/GitLab/Symphony/VM-reboot faults recovered to a verified merge; Linear outage not run |
+| 09         | [Real project: AXIOM dashboard](experiment-09-real-project.md)          | In progress — dashboard parts built by AXIOM tickets (AXL-31, AXL-32), deployment to OKD                                                                          |
 
 Experiment 07B and subsequent work use the AXIOM repository. Historical reproduction paths and service names describe the environments used at the time.

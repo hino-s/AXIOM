@@ -87,6 +87,25 @@ test("a task named by a human intervention is not autonomous; unrecorded waits a
   assert.equal(m.humanWaitUnrecorded, 1);
 });
 
+test("a recorded false verdict is excluded from recovery but the task can still complete autonomously", () => {
+  const interventions = [
+    {
+      at: "2026-12-22T00:00:00Z",
+      actor: "hermes",
+      kind: "false-verdict",
+      falseVerdictTasks: ["B"],
+    },
+  ];
+  const m = computeMetrics(journal, { interventions });
+  assert.equal(m.tasksWithFailedVerification, 2);
+  assert.equal(m.recoveredAfterFailedVerification, 1);
+  assert.equal(m.autonomouslyRecoveredAfterFailedVerification, 0);
+  assert.equal(m.autonomouslyMergedTasks, 2);
+  assert.deepEqual(m.falseVerdictTasks, ["B"]);
+  assert.equal(m.operatorAgentSteps, 0);
+  assert.equal(m.humanInterventions, 0);
+});
+
 test("operating-agent steps make tasks non-autonomous without counting as human work", () => {
   const m = computeMetrics(journal, {
     interventions: [{ at: "2026-12-22T00:00:00Z", actor: "hermes", tasks: ["B"] }],
