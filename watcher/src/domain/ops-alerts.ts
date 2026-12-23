@@ -56,8 +56,8 @@ export interface OpsAlertOptions {
   stallAfterMs: number;
   /** Consecutive verification dispatches without a verdict before reporting. */
   nonConcludingDispatchLimit: number;
-  /** Web URL of a merge request, when the project URL is known. */
-  mergeRequestUrl?: (mrIid: number) => string | undefined;
+  /** Web URL of a merge request of the given project, when that project's URL is known. */
+  mergeRequestUrl?: (mrIid: number, projectId: number | undefined) => string | undefined;
 }
 
 const short = (sha: string) => sha.slice(0, 12);
@@ -74,8 +74,8 @@ const quote = (text: string) =>
     .map((line) => `> ${line}`)
     .join("\n");
 
-function mrLabel(mrIid: number, options: OpsAlertOptions) {
-  const url = options.mergeRequestUrl?.(mrIid);
+function mrLabel(mrIid: number, projectId: number | undefined, options: OpsAlertOptions) {
+  const url = options.mergeRequestUrl?.(mrIid, projectId);
   return url ? `<${url}|MR !${mrIid}>` : `MR !${mrIid}`;
 }
 
@@ -101,6 +101,7 @@ export function deriveTaskOpsAlerts(
   const ordered = [...events].sort((a, b) => a.id - b.id);
 
   let mrIid: number | undefined;
+  let projectId: number | undefined;
   let nonConcluding: TaskEvent[] = [];
   // Dispatch retries every minute while a runner or rebase keeps failing; report each streak once.
   let unusableReported = false;
@@ -108,13 +109,14 @@ export function deriveTaskOpsAlerts(
   const passedHeads = new Set<string>();
   for (const event of ordered) {
     if (event.type === gitLabRequirementEvent) {
-      mrIid = parseGitLabRequirement(parse(event.body)).mrIid;
+      ({ mrIid, projectId } = parseGitLabRequirement(parse(event.body)));
     } else if (event.type === gitLabVerificationEvent) {
       nonConcluding = [];
       unusableReported = false;
       refusedReported = false;
       const receipt = parseGitLabReceipt(parse(event.body));
       mrIid = receipt.mrIid;
+      projectId = receipt.projectId;
       if (receipt.verification === "passed") passedHeads.add(receipt.head);
       if (receipt.verification === "failed") {
         const attempt = receipt.attempt === undefined ? "" : `（試行 ${receipt.attempt}）`;
@@ -124,7 +126,7 @@ export function deriveTaskOpsAlerts(
         add(
           "verification-failed",
           event.id,
-          `:x: *${id} 検証不合格*${attempt} — ${mrLabel(receipt.mrIid, options)} head \`${short(receipt.head)}\`（ポリシー ${receipt.policyVersion}）${detail}`,
+          `:x: *${id} 検証不合格*${attempt} — ${mrLabel(receipt.mrIid, receipt.projectId, options)} head \`${short(receipt.head)}\`（ポリシー ${receipt.policyVersion}）${detail}`,
         );
       }
     } else if (event.type === verificationDispatchedEvent) {
@@ -184,7 +186,7 @@ export function deriveTaskOpsAlerts(
     } else if (event.type === gitLabObservationEvent) {
       const observation = observedIntent(event);
       if (observation.state === "confirmed") {
-        const link = mrIid === undefined ? "MR" : mrLabel(mrIid, options);
+        const link = mrIid === undefined ? "MR" : mrLabel(mrIid, projectId, options);
         add(
           "merged",
           event.id,

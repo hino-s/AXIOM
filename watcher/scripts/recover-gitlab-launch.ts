@@ -10,6 +10,7 @@ import {
 } from "../src/persistence/gitlab-journal.ts";
 import { services } from "../src/persistence/schema.ts";
 import { taskIdFor, WatcherStore } from "../src/persistence/store.ts";
+import { gitLabEnvFor, readBindingFile } from "../src/config/gitlab-binding.ts";
 
 // Crash recovery for a GitLab-bound task. Releases the current launch reservation when its holder
 // is provably gone and GitLab shows no submitted candidate, letting Symphony resume the same
@@ -20,7 +21,8 @@ import { taskIdFor, WatcherStore } from "../src/persistence/store.ts";
 // working directory inside <workspace>. Reads GitLab with the read-only token in
 // AXIOM_GITLAB_READ_TOKEN_FILE. Prints one JSON line; exit 0 when released, 1 when refused.
 const [path, service, identifier, workspace] = process.argv.slice(2);
-const env = process.env;
+// The named service decides the GitLab project and read token (gitlab-binding.ts).
+const env = gitLabEnvFor(process.env, service ?? "", readBindingFile);
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const projectId = Number(env.AXIOM_GITLAB_PROJECT_ID);
 const tokenFile = env.AXIOM_GITLAB_READ_TOKEN_FILE ?? "";

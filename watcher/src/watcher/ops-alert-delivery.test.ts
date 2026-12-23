@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -8,7 +8,11 @@ import { opsAlertEvent, type BoundaryGateState } from "../domain/ops-alerts.ts";
 import { createDatabase } from "../persistence/database.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "../slack/client-types.ts";
-import { createOpsAlertDelivery, readHostBoot } from "./ops-alert-delivery.ts";
+import {
+  createOpsAlertDelivery,
+  opsAlertOptionsFromEnv,
+  readHostBoot,
+} from "./ops-alert-delivery.ts";
 import { linearTeams } from "./runner.test-support.ts";
 
 const service = "service-a";
@@ -266,4 +270,35 @@ test("the host boot reader parses boot_id and btime", () => {
     readHostBoot(() => ""),
     undefined,
   );
+});
+
+test("merge request links point into the task's own project, or are omitted", async (context) => {
+  const bindings = await mkdtemp(join(tmpdir(), "ops-bindings-"));
+  context.after(() => rm(bindings, { recursive: true, force: true }));
+  await writeFile(
+    join(bindings, "axiom-self.env"),
+    [
+      "AXIOM_GITLAB_PROJECT_ID=2",
+      "AXIOM_GITLAB_PROJECT_PATH=root/lab-self",
+      "AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE=/s/i",
+      "AXIOM_GITLAB_READ_TOKEN_FILE=/s/r",
+      "AXIOM_GITLAB_GATE_TOKEN_FILE=/s/g",
+    ].join("\n"),
+  );
+  await writeFile(join(bindings, "broken.env"), "AXIOM_POLICY_DIR=/tmp\n");
+  const options = opsAlertOptionsFromEnv(
+    {
+      WATCHER_GITLAB_INSTANCE: "http://127.0.0.1:8929/",
+      AXIOM_GITLAB_PROJECT_ID: "1",
+      AXIOM_GITLAB_PROJECT_PATH: "root/lab",
+      AXIOM_GITLAB_SERVICES_DIR: bindings,
+    },
+    service,
+    "C1",
+  );
+  const url = options?.mergeRequestUrl;
+  assert.equal(url?.(3, 1), "http://127.0.0.1:8929/root/lab/-/merge_requests/3");
+  assert.equal(url?.(3, 2), "http://127.0.0.1:8929/root/lab-self/-/merge_requests/3");
+  assert.equal(url?.(3, 9), undefined);
+  assert.equal(url?.(3, undefined), undefined);
 });

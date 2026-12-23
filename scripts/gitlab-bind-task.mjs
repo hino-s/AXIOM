@@ -3,12 +3,14 @@ import { basename, isAbsolute, join } from "node:path";
 
 import { publishReceipt } from "./verification/inbox.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
+import { gitLabEnvFor, readBindingFile } from "../watcher/src/config/gitlab-binding.ts";
 
 // Binds a Linear ticket to its GitLab merge request before the first implementation launch.
 // Run by the trusted Symphony `after_create` hook in the ticket workspace (the directory name is the
 // Linear identifier). Requires a verifier-owned policy for the ticket; without one the ticket is
 // not eligible for autonomous merge and the hook fails.
-const env = process.env;
+// The instance (AXIOM_SERVICE, set per Symphony child) decides the GitLab project and tokens.
+const env = gitLabEnvFor(process.env, process.env.AXIOM_SERVICE ?? "", readBindingFile);
 const identifier = basename(process.cwd());
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const projectId = Number(env.AXIOM_GITLAB_PROJECT_ID);

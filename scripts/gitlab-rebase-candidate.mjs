@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { headHasVerdict } from "./verification/handoff.mjs";
+import {
+  gitLabEnvFor,
+  readBindingFile,
+  serviceOfTask,
+} from "../watcher/src/config/gitlab-binding.ts";
 import { loadPolicy } from "./verification/policy.mjs";
 import { rebaseCandidate } from "./verification/rebase.mjs";
 
@@ -13,7 +18,8 @@ import { rebaseCandidate } from "./verification/rebase.mjs";
 // the implementer credential (lab-* branches only) using a lease on the old head. Prints one JSON
 // line. Exit 0: rebased or nothing to do. Exit 5: refused (conflict, scope, unexpected history).
 const [taskId] = process.argv.slice(2);
-const env = process.env;
+// The task's own instance decides the GitLab project and tokens (gitlab-binding.ts).
+const env = gitLabEnvFor(process.env, serviceOfTask(taskId ?? ""), readBindingFile);
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const projectPath = env.AXIOM_GITLAB_PROJECT_PATH ?? "";
 const paths = {

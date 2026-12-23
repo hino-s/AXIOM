@@ -5,6 +5,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
 import { injectFirstCandidate } from "./verification/fault-injection.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
+import { gitLabEnvFor, readBindingFile } from "../watcher/src/config/gitlab-binding.ts";
 
 // Trusted Symphony workspace hook for GitLab-bound tickets.
 //   clone   (after_create): clone the lab project into the empty ticket workspace.
@@ -13,7 +14,8 @@ import { loadPolicy } from "./verification/policy.mjs";
 //                           and push it to the ticket's MR branch. Otherwise leave the workspace as is.
 // Codex's sandbox cannot write .git or read the implementer credential; only this hook pushes.
 const [action] = process.argv.slice(2);
-const env = process.env;
+// The instance (AXIOM_SERVICE, set per Symphony child) decides the GitLab project and tokens.
+const env = gitLabEnvFor(process.env, process.env.AXIOM_SERVICE ?? "", readBindingFile);
 const identifier = basename(process.cwd());
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const { AXIOM_GITLAB_PROJECT_PATH: projectPath, AXIOM_POLICY_DIR: policyDirectory } = env;
