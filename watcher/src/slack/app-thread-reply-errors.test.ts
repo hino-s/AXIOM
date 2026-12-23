@@ -2,8 +2,106 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { LinearRateLimitError } from "../integrations/linear/client.ts";
-import { handleThreadReply, publishWatcherEvent } from "./app.ts";
+import { handleThreadReply, publishWatcherEvent, type SlackThreadReply } from "./app.ts";
 import { fakeClient, reactionClient, withStore } from "./app.test-support.ts";
+
+describe("Slack thread reply text", () => {
+  it("decodes only Slack escapes once and preserves code, mentions, and links", async () => {
+    await withStore(async (store) => {
+      await publishWatcherEvent(fakeClient([]), store, "C123", {
+        type: "started",
+        service: "service-a",
+        issueIdentifier: "ENG-62",
+        state: "In Progress",
+      });
+      const replies: string[] = [];
+      const messages = [
+        "  ```\n  if a &lt; b &amp;&amp; c &gt; d\n    return a &amp; b\n```\n",
+        "&amp;lt;tag&amp;gt; and &amp;amp; &amp;&amp;lt; &lt;&lt;",
+        "&lt;b&gt; &quot;x&quot; &#39;y&#39; &#60; &nbsp; &LT; &Amp; &amp",
+        "<@U123> see <https://example.com/a?b=1&amp;c=2|docs &amp; notes> &lt;3",
+      ];
+      for (const [index, text] of messages.entries()) {
+        const ts = `2.00${index}`;
+        await handleThreadReply(
+          {
+            message: { channel: "C123", thread_ts: "1.000", ts, user: "U123", text },
+            client: reactionClient([]),
+            logger: { error: (error: unknown) => assert.fail(String(error)) },
+          },
+          store,
+          async (_task, reply) => {
+            replies.push(reply.text);
+            return true;
+          },
+        );
+        const event = store.getLatestEvent("service-a:ENG-62", "workpad_replied");
+        assert.equal(event?.body, text);
+        assert.equal(event?.slackThreadTs, ts);
+      }
+
+      assert.deepEqual(replies, [
+        "  ```\n  if a < b && c > d\n    return a & b\n```\n",
+        "&lt;tag&gt; and &amp; &&lt; <<",
+        "<b> &quot;x&quot; &#39;y&#39; &#60; &nbsp; &LT; &Amp; &amp",
+        "<@U123> see <https://example.com/a?b=1&c=2|docs & notes> <3",
+      ]);
+    });
+  });
+
+  it("keeps the author, files, and idempotency key intact even for file-only replies", async () => {
+    await withStore(async (store) => {
+      const client = fakeClient([], { U123: "Tom &amp; Jerry" });
+      await publishWatcherEvent(client, store, "C123", {
+        type: "started",
+        service: "service-a",
+        issueIdentifier: "ENG-62",
+        state: "In Progress",
+      });
+      const copies: Array<{ reply: SlackThreadReply; key: string }> = [];
+      const file = {
+        name: "a &amp; b.png",
+        mimetype: "image/png",
+        size: 42,
+        url_private: "https://files.slack.com/image",
+        url_private_download: "https://files.slack.com/image?a=1&amp;b=2",
+      };
+      for (const [ts, text] of [
+        ["2.000", "Tom &amp; Jerry &lt;3"],
+        ["3.000", ""],
+      ] as const) {
+        await handleThreadReply(
+          {
+            message: { channel: "C123", thread_ts: "1.000", ts, user: "U123", text, files: [file] },
+            client,
+            logger: { error: (error: unknown) => assert.fail(String(error)) },
+          },
+          store,
+          async (_task, reply, key) => {
+            copies.push({ reply, key });
+            return true;
+          },
+        );
+      }
+
+      const metadata = {
+        authorName: "Tom &amp; Jerry",
+        files: [
+          {
+            filename: "a &amp; b.png",
+            contentType: "image/png",
+            downloadUrl: "https://files.slack.com/image?a=1&amp;b=2",
+            size: 42,
+          },
+        ],
+      };
+      assert.deepEqual(copies, [
+        { reply: { text: "Tom & Jerry <3", ...metadata }, key: "C123:2.000" },
+        { reply: { text: "", ...metadata }, key: "C123:3.000" },
+      ]);
+    });
+  });
+});
 
 describe("Slack thread reply errors", () => {
   it("filters commands for this bot without dropping replies that mention another user", async () => {
@@ -83,15 +181,28 @@ describe("Slack thread reply errors", () => {
         },
         "UBOT",
       );
+      await handleThreadReply(
+        args("4.000", "&lt;@UBOT&gt; assign me"),
+        store,
+        async (_task, reply) => {
+          replies.push(reply.text);
+          return true;
+        },
+        "UBOT",
+      );
 
       assert.deepEqual(replies, [
         "<@UBOT> help me understand this failure",
         "<@UCOLLEAGUE> status is still blocked",
+        "<@UBOT> assign me",
       ]);
       assert.deepEqual(reactions, [
         { channel: "C123", name: "white_check_mark", timestamp: "2.900" },
         { channel: "C123", name: "white_check_mark", timestamp: "3.000" },
+        { channel: "C123", name: "white_check_mark", timestamp: "4.000" },
       ]);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_replied"), 3);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_reply_acknowledged"), 3);
     });
   });
 
