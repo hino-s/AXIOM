@@ -3,13 +3,19 @@ import { createHash } from "node:crypto";
 import type { KnownBlock } from "@slack/web-api";
 
 import type { PullRequest } from "../domain/github.ts";
+import { gitLabRequirementEvent, parseGitLabRequirement } from "../domain/gitlab-reconciliation.ts";
 import type { Task, TaskActivity, TaskEvent } from "../domain/task.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "./client-types.ts";
 import { withTaskCardQueue } from "./task-card-queue.ts";
 import { resolveSlackDisplayName } from "./users.ts";
 import { escapeSlack, truncate } from "./view-formatting.ts";
-import { formatParentPullRequestField } from "./views.ts";
+import {
+  buildTextSection,
+  formatMergeRequestField,
+  formatParentPullRequestField,
+  type MergeRequestFact,
+} from "./views.ts";
 
 const STATUS_TIMELINE_EVENT = "status_timeline";
 const MAX_TIMELINE_HISTORY_EVENTS = 10;
@@ -37,6 +43,7 @@ type StatusEventSource =
 
 interface StatusCardFacts {
   pullRequest?: PullRequest;
+  mergeRequest?: MergeRequestFact;
   activity?: TaskActivity;
 }
 
@@ -125,7 +132,7 @@ async function deliverStatusTimelineEvent(
   const fallbackText = storedEvents[0]?.body ?? `${latest.fromStatus} → ${latest.toStatus}`;
   const card = {
     events: [latest, ...history],
-    facts: loadStatusCardFacts(task),
+    facts: loadStatusCardFacts(store, task),
   } satisfies StatusCard;
   const blocks = buildStatusCard(card);
 
@@ -179,7 +186,7 @@ export async function reloadStatusTimeline(
     text: storedEvents[0]?.body ?? `${latest.fromStatus} → ${latest.toStatus}`,
     blocks: buildStatusCard({
       events: [latest, ...history],
-      facts: loadStatusCardFacts(task),
+      facts: loadStatusCardFacts(store, task),
     }),
   });
   return true;
@@ -218,10 +225,9 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
     });
   }
   if (card.facts.pullRequest) {
-    blocks.push({
-      type: "section",
-      text: { type: "mrkdwn", text: formatParentPullRequestField(card.facts.pullRequest) },
-    });
+    blocks.push(buildTextSection(formatParentPullRequestField(card.facts.pullRequest)));
+  } else if (card.facts.mergeRequest) {
+    blocks.push(buildTextSection(formatMergeRequestField(card.facts.mergeRequest)));
   }
   if (source.type === "automatic" && source.error) {
     blocks.push({
@@ -273,11 +279,24 @@ async function toStatusCardEvent(client: SlackClient, event: TaskEvent): Promise
   };
 }
 
-function loadStatusCardFacts(task: Task): StatusCardFacts {
-  return {
+function loadStatusCardFacts(store: WatcherStore, task: Task): StatusCardFacts {
+  const facts = {
     pullRequest: task.pullRequest,
     activity: task.currentActivity,
   };
+  let latest: TaskEvent | undefined;
+  for (const event of store.getGitLabTaskEvents(task.id)) {
+    if (event.type === gitLabRequirementEvent && (!latest || event.id > latest.id)) {
+      latest = event;
+    }
+  }
+  if (!latest?.body) return facts;
+  try {
+    const { mrIid } = parseGitLabRequirement(JSON.parse(latest.body));
+    return { ...facts, mergeRequest: { iid: mrIid } };
+  } catch {
+    return facts;
+  }
 }
 
 function formatCurrentActivity(activity: TaskActivity): string {

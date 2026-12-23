@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 
-import type { WatcherStore } from "../persistence/store.ts";
+import { gitLabRequirementEvent } from "../domain/gitlab-reconciliation.ts";
 import type { TaskEvent } from "../domain/task.ts";
+import type { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "./client-types.ts";
 import {
   buildStatusCard,
   deliverPendingStatusTimelines,
   publishStatusTimeline,
+  reloadStatusTimeline,
   type StatusCardEvent,
 } from "./status-timeline.ts";
 
@@ -114,6 +116,95 @@ it("shows concise current activity and truncates the changed-file list upstream"
   assert.ok(rendered.indexOf("Current activity") < rendered.indexOf("PR#42"));
 });
 
+it("uses the PR section for an MR only when there is no PR", () => {
+  const event: StatusCardEvent = {
+    fromStatus: "In Progress",
+    toStatus: "In Review",
+    occurredAt: "2026-08-16T01:00:00.000Z",
+    source: { type: "automatic", label: "Updated", error: "Check failed" },
+  };
+  const mergeRequest = { iid: 3, url: "https://gitlab.example/p/-/merge_requests/3" };
+  const pullRequest = { number: 42, url: "https://github.com/example/app/pull/42" };
+  const blocks = buildStatusCard({ events: [event], facts: { mergeRequest } });
+  assert.deepEqual(blocks[2], {
+    type: "section",
+    text: { type: "mrkdwn", text: `*MR !3*\n<${mergeRequest.url}|Open merge request>` },
+  });
+  assert.match(JSON.stringify(blocks[3]), /Check failed/);
+
+  const both = buildStatusCard({ events: [event], facts: { pullRequest, mergeRequest } });
+  assert.match(JSON.stringify(both[2]), /PR#42/);
+  assert.deepEqual(both, buildStatusCard({ events: [event], facts: { pullRequest } }));
+});
+
+function requirementEvent(id: number, mrIid: number): TaskEvent {
+  const { taskId, createdAt } = storedTimelineEvent();
+  return {
+    id,
+    taskId,
+    createdAt,
+    type: gitLabRequirementEvent,
+    body: JSON.stringify({
+      kind: "requirement",
+      generation: 1,
+      instance: "https://gitlab.example",
+      projectId: 1,
+      mrIid,
+      target: "main",
+      policyVersion: "test-v1",
+      taskId,
+    }),
+  };
+}
+
+async function reloadBlocks(gitLabEvents: TaskEvent[]) {
+  const anchor = { ...storedTimelineEvent(), slackThreadTs: "20.000" };
+  const store = {
+    getTask: () => ({ id: anchor.taskId, parentChannelId: "C123" }),
+    getLatestDeliveredEventsByType: () => [anchor],
+    getLatestDeliveredStatusChanges: () => [anchor],
+    getGitLabTaskEvents: (taskId: string) => (taskId === anchor.taskId ? gitLabEvents : []),
+  } as unknown as WatcherStore;
+  let updated: unknown[] | undefined;
+  const client = {
+    chat: {
+      update: async ({ blocks }: { blocks: unknown[] }) => {
+        updated = blocks;
+        return { ok: true };
+      },
+    },
+  } as unknown as SlackClient;
+
+  assert.equal(await reloadStatusTimeline(client, store, anchor.taskId), true);
+  assert.ok(updated);
+  return updated;
+}
+
+it("loads only the MR number from the requirement with the greatest event id", async () => {
+  const blocks = await reloadBlocks([
+    requirementEvent(1, 8),
+    requirementEvent(3, 5),
+    { ...requirementEvent(4, 9), type: "gitlab_verification" },
+    requirementEvent(2, 7),
+  ]);
+  assert.deepEqual(blocks[2], { type: "section", text: { type: "mrkdwn", text: "*MR !5*" } });
+});
+
+it("reloads the card without an MR when no requirement exists", async () => {
+  const blocks = await reloadBlocks([{ ...requirementEvent(1, 8), type: "gitlab_verification" }]);
+  assert.match(JSON.stringify(blocks), /Todo → In Progress/);
+  assert.doesNotMatch(JSON.stringify(blocks), /MR !/);
+});
+
+it("does not fall back to an older MR when the latest requirement is unreadable", async () => {
+  for (const body of ["{", '{"mrIid":6}', undefined]) {
+    const latest = { ...requirementEvent(2, 6), body };
+    const blocks = await reloadBlocks([requirementEvent(1, 8), latest]);
+    assert.match(JSON.stringify(blocks), /Todo → In Progress/);
+    assert.doesNotMatch(JSON.stringify(blocks), /MR !/);
+  }
+});
+
 it("rejects a new timeline card when Slack omits its timestamp", async () => {
   let eventStored = false;
   const store = {
@@ -124,7 +215,7 @@ it("rejects a new timeline card when Slack omits its timestamp", async () => {
     }),
     getLatestDeliveredEventsByType: () => [],
     getLatestDeliveredStatusChanges: () => [],
-    getTaskAssignees: () => [],
+    getGitLabTaskEvents: () => [],
     addEvent: () => {
       eventStored = true;
       return storedTimelineEvent();
@@ -163,7 +254,7 @@ it("recovers after Slack succeeds but recording its timestamp fails", async () =
     }),
     getLatestDeliveredEventsByType: () => [],
     getLatestDeliveredStatusChanges: () => [],
-    getTaskAssignees: () => [],
+    getGitLabTaskEvents: () => [],
     addEvent: () => event,
     getUndeliveredStatusTimelineEvents: () => (delivered ? [] : [event]),
     setTaskEventSlackThreadTs: () => {
@@ -231,7 +322,7 @@ it("reuses the delivered anchor when newer pending events exceed the history lim
     getLatestEventsByType: () => [event, ...pendingEvents],
     getLatestDeliveredEventsByType: () => [deliveredEvent],
     getLatestDeliveredStatusChanges: () => [deliveredEvent],
-    getTaskAssignees: () => [],
+    getGitLabTaskEvents: () => [],
     addEvent: () => event,
     setTaskEventSlackThreadTs: () => undefined,
   } as unknown as WatcherStore;
