@@ -81,7 +81,10 @@ export function formatParentPullRequestField(pullRequest: PullRequest): string {
   return `*${pullRequestLabel(pullRequest)}*\n<${pullRequest.url}|${escapeSlack(title)}>`;
 }
 
-export function dashboardProofUrl(base: string | undefined, identifier: string): string | undefined {
+export function dashboardProofUrl(
+  base: string | undefined,
+  identifier: string,
+): string | undefined {
   if (!base || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(identifier)) return undefined;
   const root = base.replace(/\/+$/, "");
   if (!/^https?:\/\/[^/]/.test(root) || /[\s<>|#?]/.test(root)) return undefined;
