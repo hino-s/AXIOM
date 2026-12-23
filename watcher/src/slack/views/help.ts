@@ -2,7 +2,7 @@ export function buildHelpMessage(botName: string): string {
   const commandPrefix = `@${botName.replaceAll("`", "'").replace(/\s+/g, " ")}`;
   return [
     "*Available commands*",
-    `• \`${commandPrefix} status\`\n  Show tracked Todo, In Progress, and In Review tasks.`,
+    `• \`${commandPrefix} status [service]\`\n  Show tracked Todo, In Progress, and In Review tasks. Add a service name to show only that service.`,
     `• \`${commandPrefix} assign @user-or-group|username|me\`\n  Add a user or user group to notifications for a tracked task. Run this in the task thread.`,
     `• \`${commandPrefix} unassign @user-or-group|username|me\`\n  Remove a user or user group from notifications for a tracked task. Run this in the task thread.`,
     `• \`${commandPrefix} take-pr <GitHub PR URL>\`\n  Create a Linear issue for an existing open pull request.`,
