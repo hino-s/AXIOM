@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyCandidate } from "./verification/candidate.mjs";
+import {
+  gitLabEnvFor,
+  readBindingFile,
+  serviceOfTask,
+} from "../watcher/src/config/gitlab-binding.ts";
 import { isGitLabUnreachable, UNREACHABLE_EXIT_CODE } from "./verification/gitlab-reachability.mjs";
 import {
   RUNTIME_CHECKOUT_EXIT_CODE,
@@ -19,7 +24,8 @@ import {
 // Exit 5: this job's own checkout is not clean main at origin/main (runtime-checkout.mjs).
 // Exit 6: GitLab unreachable (gitlab-reachability.mjs).
 const [taskId] = process.argv.slice(2);
-const env = process.env;
+// The task's own instance decides the GitLab project and tokens (gitlab-binding.ts).
+const env = gitLabEnvFor(process.env, serviceOfTask(taskId ?? ""), readBindingFile);
 const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const projectId = Number(env.AXIOM_GITLAB_PROJECT_ID);
 const paths = {

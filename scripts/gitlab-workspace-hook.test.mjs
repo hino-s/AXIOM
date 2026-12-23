@@ -44,6 +44,7 @@ test("submit leaves a run that was not handed off untouched in the workspace", (
     env: {
       PATH: process.env.PATH,
       HOME: root,
+      AXIOM_SERVICE: "axiom-lab",
       AXIOM_GITLAB_INSTANCE: "http://127.0.0.1:8929",
       AXIOM_GITLAB_PROJECT_PATH: "root/trust-boundary-lab-test",
       AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE: join(root, "implementer.token"),

@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveSupervisorConfig, type SupervisorInstance } from "../config/runtime.ts";
+import { gitLabEnvFor, readBindingFile } from "../config/gitlab-binding.ts";
 import type { OrchestratorConfig } from "axiom-config";
 
 const currentFile = fileURLToPath(import.meta.url);
@@ -65,6 +66,9 @@ export async function superviseServices(
     let child: ChildProcess | undefined;
 
     try {
+      // Each instance gets its own AXIOM_SERVICE and GitLab binding; an instance without a binding
+      // is not started (gitlab-binding.ts never falls back to another instance's project).
+      const instanceEnv = gitLabEnvFor(process.env, runtime.name, readBindingFile);
       await mkdir(runtime.logsRoot, { recursive: true });
       stderr = openSync(resolve(runtime.logsRoot, "stderr.log"), "a");
       child = spawnProcess(
@@ -80,7 +84,7 @@ export async function superviseServices(
         {
           cwd: runtime.workingDirectory,
           env: {
-            ...process.env,
+            ...instanceEnv,
             LINEAR_API_KEY: runtime.linearApiKey,
           },
           stdio: ["ignore", "ignore", stderr],

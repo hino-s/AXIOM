@@ -11,6 +11,7 @@ import type { SymphonyProcess } from "../src/domain/gitlab-launch-holder.ts";
 import { createDatabase } from "../src/persistence/database.ts";
 import { taskIdFor } from "../src/persistence/store.ts";
 import { readGitLabHeads, type HeadsRequirement } from "../src/watcher/gitlab-heads.ts";
+import { gitLabEnvFor, readBindingFile } from "../src/config/gitlab-binding.ts";
 import { reserveLaunchSlot, type ProcReader } from "../src/watcher/launch-slot.ts";
 
 const [path, service] = process.argv.slice(2);
@@ -97,7 +98,8 @@ for (let pid = process.pid; pid > 1;) {
 
 const gitLabHeads = (requirement: HeadsRequirement) =>
   readGitLabHeads(requirement, {
-    env: process.env,
+    // The service given by the hook decides the GitLab project and read token.
+    env: gitLabEnvFor(process.env, service, readBindingFile),
     readFile: (file) => readFileSync(file, "utf8"),
     fetch,
   });
