@@ -206,7 +206,38 @@ try {
     );
     const results = topLevelResults(run.stdout);
     if (results.length === 0) throw new Error("The regression run reported no results");
-    regression = { passed: run.status === 0, failed: results.filter((r) => !r.passed) };
+    const expected = policy.runner.regressionNames;
+    const failedResults = results.filter((r) => !r.passed);
+    const names = results.map(({ name }) => name).sort();
+    // Multiset difference against main's names (both sorted).
+    const difference = (from, other) => {
+      const rest = [...other];
+      return from.filter((name) => {
+        const at = rest.indexOf(name);
+        if (at < 0) return true;
+        rest.splice(at, 1);
+        return false;
+      });
+    };
+    const missing = expected ? difference(expected, names) : [];
+    const unexpected = expected ? difference(names, expected) : [];
+    const sameNames = expected !== undefined && !missing.length && !unexpected.length;
+    regression = {
+      passed: run.status === 0 && sameNames && failedResults.length === 0,
+      cases: results.length,
+      names,
+      failed: failedResults,
+      problem:
+        expected === undefined
+          ? "no expected regression test names in the policy"
+          : sameNames
+            ? undefined
+            : [
+                `Regression: results differ from main (${results.length} results, expected ${expected.length})`,
+                ...missing.slice(0, 3).map((name) => `- missing: ${name}`),
+                ...unexpected.slice(0, 3).map((name) => `- unexpected: ${name}`),
+              ].join("\n"),
+    };
   }
   const passed =
     candidateTestsPassed &&
@@ -233,8 +264,13 @@ try {
             `Candidate tests exit ${testRun.status}`,
             ...(regression && !regression.passed
               ? [
-                  `Regression: ${regression.failed.length || "some"} failing tests in ` +
-                    `${regressionTests.length} protected regression test files`,
+                  ...(regression.problem ? [regression.problem] : []),
+                  ...(regression.failed.length || !regression.problem
+                    ? [
+                        `Regression: ${regression.failed.length || "some"} failing tests in ` +
+                          `${regressionTests.length} protected regression test files`,
+                      ]
+                    : []),
                   ...regression.failed.slice(0, 5).map(({ name }) => `- ${name}`),
                 ]
               : []),
@@ -253,7 +289,11 @@ try {
       protectedAcceptance,
       acceptanceCases: cases.map(({ name, passed: ok }) => ({ name, passed: ok })),
       candidateTestsPassed,
-      ...(regression && { regressionTestsPassed: regression.passed }),
+      ...(regression && {
+        regressionTestsPassed: regression.passed,
+        regressionCases: regression.cases,
+        regressionNames: regression.names,
+      }),
       ...(failure && { failure }),
     }),
   );

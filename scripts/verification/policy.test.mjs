@@ -130,3 +130,39 @@ test("regression tests are preserved test files run against the candidate", () =
   ])
     assert.throws(() => parsePolicy(withRegression(regressionTests), "/p"), /regressionTests/);
 });
+
+test("the expected regression names are a non-empty list of test names and need regression tests", () => {
+  const base = {
+    ...valid,
+    preservedPaths: [...valid.preservedPaths, "src/other.test.ts"],
+    runner: { ...valid.runner, regressionTests: ["src/other.test.ts"] },
+  };
+  // Stored sorted, duplicates kept (a multiset: two files may hold tests of the same name).
+  assert.deepEqual(
+    parsePolicy({ ...base, runner: { ...base.runner, regressionNames: ["b", "a", "b"] } }, "/p")
+      .runner.regressionNames,
+    ["a", "b", "b"],
+  );
+  assert.equal(parsePolicy(base, "/p").runner.regressionNames, undefined);
+  for (const regressionNames of [[], "a", [1], [""], ["a\nb"], ["x".repeat(1001)]])
+    assert.throws(
+      () => parsePolicy({ ...base, runner: { ...base.runner, regressionNames } }, "/p"),
+      /regressionNames/,
+    );
+  assert.throws(
+    () => parsePolicy({ ...valid, runner: { ...valid.runner, regressionNames: ["a"] } }, "/p"),
+    /regressionNames/,
+  );
+});
+
+test("policy paths may not start with a dash (no option injection into git or node)", () => {
+  assert.throws(() => parsePolicy({ ...valid, paths: ["-x.ts"] }, "/p"), /paths/);
+  assert.throws(
+    () => parsePolicy({ ...valid, preservedPaths: ["-r.test.ts"] }, "/p"),
+    /preservedPaths/,
+  );
+  assert.throws(
+    () => parsePolicy({ ...valid, paths: ["src/slug.ts", "src/-x.ts"] }, "/p"),
+    /paths/,
+  );
+});

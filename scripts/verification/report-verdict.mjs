@@ -12,11 +12,22 @@ export function reportVerdict({ report, policy, files, head, expectedBase, obser
     (path) => createHash("sha256").update(files[path]).digest("hex") === report.blobs?.[path],
   );
   if (!matched) return "report-mismatch";
-  // A policy with protected regression tests passes only on a report that ran them and passed
-  // (a report from a verifier that does not know them never passes such a policy).
+  // A policy with protected regression tests passes only on a report that ran them, passed, and
+  // reported exactly main's result names (a report from a verifier that does not know them never
+  // passes such a policy; the names are checked again here behind the verifier).
   const regressionRequired = (policy.runner?.regressionTests?.length ?? 0) > 0;
+  const expectedNames = Array.isArray(policy.runner?.regressionNames)
+    ? [...policy.runner.regressionNames].sort()
+    : undefined;
+  const regressionOk =
+    !regressionRequired ||
+    (report.regressionTestsPassed === true &&
+      expectedNames !== undefined &&
+      Array.isArray(report.regressionNames) &&
+      report.regressionNames.length === expectedNames.length &&
+      [...report.regressionNames].sort().every((name, i) => name === expectedNames[i]));
   return report.candidateTestsPassed === true &&
-    (!regressionRequired || report.regressionTestsPassed === true) &&
+    regressionOk &&
     Array.isArray(report.protectedAcceptance) &&
     report.protectedAcceptance.length === policy.acceptanceCount &&
     report.protectedAcceptance.every((pass) => pass === true)

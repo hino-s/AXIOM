@@ -162,3 +162,13 @@ test("every preserved Watcher test file runs as a protected regression test", ()
   assert.ok(!runner.regressionTests.includes("watcher/src/slack/views.test.ts"));
   assert.ok(runner.regressionTests.every((p) => preservedPaths.includes(p)));
 });
+
+test("the expected regression names are carried into the policy, and bad ones are refused", () => {
+  const paths = ["watcher/src/slack/views.ts", "watcher/src/slack/views.test.ts"];
+  assert.deepEqual(build(paths, { regressionNames: ["z", "a"] }).runner.regressionNames, [
+    "a",
+    "z",
+  ]);
+  assert.equal(build(paths).runner.regressionNames, undefined);
+  assert.throws(() => build(paths, { regressionNames: [] }), /regressionNames/);
+});

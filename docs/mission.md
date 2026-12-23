@@ -60,6 +60,7 @@ AXIOM は、SDD ベースの Orchestrator を発展させた、検証証拠駆�
 
 - **AXIOM が実行したチケット**: 独立検証の合格（journal の `gitlab_verification` が `passed`）、検証済み SHA = マージ意図の SHA = マージされた SHA = 対象ブランチの head、マージ実行者が bot（自動の検査はなく、GitLab API の `merged_by` を実験ごとに確認して証拠に書く）、journal 不変条件が成立、境界ゲートの記録が現在の入力と一致。
 - **Hermes が行う AXIOM 自体の変更**: 回帰テスト（RED → GREEN）、typecheck・lint・knip・format・関連テストの合格、独立レビュー（読み取り専用のサブエージェント）の合格。指摘を直したら差分を再レビューする。統合は MR 経由。
+- **AXIOM が実装した自己改善の本番への統合**（Experiment 10）: lab での検証済みマージに加えて、候補を実行しない独立レビューの合格と、隔離環境での全検査の合格。検証器の合格は意図的な偽装に対して頑健ではない（[F4](experiment-10-self-improvement.md#f4-候補と同じプロセスでの判定は意図的な偽装に対して頑健ではない2026-12-23)）。そのため、変更可能なソース（テスト以外）の差分に、`node:test` の import、`process.exit`・`process.reallyExit`・`process.exitCode`、`process.argv` の参照、標準出力（fd 1）への直接の書き込み、`v8` のシリアライズのいずれかがあれば、レビューで不合格とする（運用上の規則で、仕組みでは強制していない）。
 - **実験**: 判定は決定論的なコード（例: `scripts/experiments/exp08-evaluate.mjs`）で行い、実験中に基準を変えない。モックや代替応答を成功として扱わない（`mocksUsedAsSuccess: false`）。初回で合格した実行を、自律リトライの証拠にしない。
 
 ## 行動規範（Hermes）
