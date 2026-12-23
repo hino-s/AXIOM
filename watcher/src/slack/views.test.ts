@@ -12,6 +12,7 @@ import {
   dashboardProofUrl,
   formatMergeRequestField,
   STATUS_SUMMARY_STATUSES,
+  type MergeRequestFact,
   type VerificationFact,
 } from "./views.ts";
 
@@ -97,6 +98,49 @@ describe("formatMergeRequestField", () => {
       formatMergeRequestField({ iid: 3, verification: { passed: true, head } }),
       "*MR !3*\n検証: 合格（`0123456789ab`）",
     );
+  });
+
+  it("rounds durations to minutes without requiring a verdict or converting to hours", () => {
+    for (const [durationMs, expected] of [
+      [0, "1 分未満"],
+      [29_999, "1 分未満"],
+      [30_000, "1 分"],
+      [89_999, "1 分"],
+      [90_000, "2 分"],
+      [150_000, "3 分"],
+      [7_230_000, "121 分"],
+      [7_500_000, "125 分"],
+    ] as const) {
+      const mr: MergeRequestFact = { iid: 3, durationMs };
+      assert.equal(formatMergeRequestField(mr), `*MR !3*\n所要: ${expected}`, String(durationMs));
+    }
+  });
+
+  it("places duration after the head, verdict or reason and before links", () => {
+    const proofUrl = "https://h/#ev-AXL-9";
+    const mr = { iid: 3, head, durationMs: 720_000, url, proofUrl };
+    const links = `<${url}|Open merge request>\n<${proofUrl}|完了の証拠>`;
+    const title = "*MR !3*\nhead `0123456789ab`";
+    assert.equal(formatMergeRequestField(mr), `${title}\n所要: 12 分\n${links}`);
+    assert.equal(
+      formatMergeRequestField({ ...mr, verification }),
+      `${title}\n検証: 合格（2 回目、\`56c06d2f2bdd\`）\n所要: 12 分\n${links}`,
+    );
+    const failed = { ...verification, passed: false, reason: "timeout" };
+    assert.equal(
+      formatMergeRequestField({ ...mr, verification: failed }),
+      `${title}\n検証: 不合格（2 回目、\`56c06d2f2bdd\`）\n理由: timeout\n所要: 12 分\n${links}`,
+    );
+  });
+
+  it("leaves the field unchanged for invalid durations", () => {
+    const mr = { iid: 3, head, verification, url };
+    for (const value of [-1, NaN, Infinity, -Infinity, "60000", null, true, {}]) {
+      assert.equal(
+        formatMergeRequestField({ ...mr, durationMs: value as number }),
+        formatMergeRequestField(mr),
+      );
+    }
   });
 
   it("shows only the first nonblank reason line after a failure and before both links", () => {
@@ -215,6 +259,7 @@ describe("formatMergeRequestField", () => {
     for (const iid of [0, -1, 1.5, NaN, Infinity]) {
       assert.throws(() => formatMergeRequestField({ iid }), RangeError);
       assert.throws(() => formatMergeRequestField({ iid, verification }), RangeError);
+      assert.throws(() => formatMergeRequestField({ iid, durationMs: 0 }), RangeError);
       assert.throws(() => formatMergeRequestField({ iid, proofUrl: "https://h" }), RangeError);
     }
   });

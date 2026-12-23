@@ -294,7 +294,8 @@ function loadStatusCardFacts(store: WatcherStore, task: Task): StatusCardFacts {
   };
   let requirement: TaskEvent | undefined;
   let verification: TaskEvent | undefined;
-  for (const event of store.getGitLabTaskEvents(task.id)) {
+  const events = store.getGitLabTaskEvents(task.id);
+  for (const event of events) {
     if (event.type === gitLabRequirementEvent && (!requirement || event.id > requirement.id)) {
       requirement = event;
     }
@@ -308,6 +309,8 @@ function loadStatusCardFacts(store: WatcherStore, task: Task): StatusCardFacts {
     const mergeRequest: MergeRequestFact = { iid: mrIid };
     const result = verificationForMr(verification?.body, mrIid);
     if (result) mergeRequest.verification = result;
+    const durationMs = verificationDurationMs(store, task.id, events, mrIid);
+    if (durationMs !== undefined) mergeRequest.durationMs = durationMs;
     const proofUrl = dashboardProofUrl(process.env.WATCHER_DASHBOARD_URL, task.issueIdentifier);
     if (proofUrl) mergeRequest.proofUrl = proofUrl;
     return { ...facts, mergeRequest };
@@ -330,6 +333,28 @@ function verificationForMr(body: string | undefined, mrIid: number): Verificatio
       ...(attempt === undefined ? {} : { attempt }),
       ...(reason ? { reason } : {}),
     };
+  } catch {
+    return undefined;
+  }
+}
+
+function verificationDurationMs(
+  store: WatcherStore,
+  taskId: string,
+  events: TaskEvent[],
+  mrIid: number,
+): number | undefined {
+  try {
+    let passed: TaskEvent | undefined;
+    for (const event of events) {
+      if (event.type !== gitLabVerificationEvent || (passed && event.id <= passed.id)) continue;
+      if (verificationForMr(event.body, mrIid)?.passed) passed = event;
+    }
+    if (!passed) return undefined;
+    const started = store.getLatestEvent(taskId, "started");
+    if (!started) return undefined;
+    const durationMs = Date.parse(passed.createdAt) - Date.parse(started.createdAt);
+    return durationMs >= 0 ? durationMs : undefined;
   } catch {
     return undefined;
   }

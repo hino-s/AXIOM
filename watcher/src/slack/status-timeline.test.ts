@@ -130,6 +130,7 @@ it("uses the PR section for an MR only when there is no PR", () => {
   const mergeRequest = {
     iid: 3,
     verification: { passed: true, head: "a".repeat(40) },
+    durationMs: 300_000,
     url: "https://gitlab.example/p/-/merge_requests/3",
     proofUrl: "https://dashboard.example/#ev-ENG-62",
   };
@@ -139,7 +140,7 @@ it("uses the PR section for an MR only when there is no PR", () => {
     type: "section",
     text: {
       type: "mrkdwn",
-      text: `*MR !3*\n検証: 合格（\`aaaaaaaaaaaa\`）\n<${mergeRequest.url}|Open merge request>\n<${mergeRequest.proofUrl}|完了の証拠>`,
+      text: `*MR !3*\n検証: 合格（\`aaaaaaaaaaaa\`）\n所要: 5 分\n<${mergeRequest.url}|Open merge request>\n<${mergeRequest.proofUrl}|完了の証拠>`,
     },
   });
   assert.match(JSON.stringify(blocks[3]), /Check failed/);
@@ -200,13 +201,24 @@ function verificationEvent(
   };
 }
 
-async function reloadBlocks(gitLabEvents: TaskEvent[], dashboardUrl?: string) {
+function latestStart(createdAt: string): WatcherStore["getLatestEvent"] {
+  const { taskId } = storedTimelineEvent();
+  return (id, type) =>
+    id === taskId && type === "started" ? { id: 1, taskId, type, createdAt } : undefined;
+}
+
+async function reloadBlocks(
+  gitLabEvents: TaskEvent[],
+  dashboardUrl?: string,
+  getLatestEvent?: WatcherStore["getLatestEvent"],
+) {
   const anchor = { ...storedTimelineEvent(), slackThreadTs: "20.000" };
   const store = {
     getTask: () => ({ id: anchor.taskId, issueIdentifier: "ENG-62", parentChannelId: "C123" }),
     getLatestDeliveredEventsByType: () => [anchor],
     getLatestDeliveredStatusChanges: () => [anchor],
     getGitLabTaskEvents: (taskId: string) => (taskId === anchor.taskId ? gitLabEvents : []),
+    getLatestEvent,
   } as unknown as WatcherStore;
   let updated: unknown[] | undefined;
   const client = {
@@ -255,6 +267,91 @@ it("loads only the MR number from the requirement with the greatest event id", a
 });
 
 const failure = { expected: "pass", observed: "old reason", reproduce: "npm test" };
+
+it("times the highest-id matching pass from the latest start even after a failure", async () => {
+  const blocks = await reloadBlocks(
+    [
+      requirementEvent(2, 5),
+      requirementEvent(1, 8),
+      verificationEvent(3, 5, "passed"),
+      { ...verificationEvent(5, 5, "passed"), createdAt: "2026-08-15T12:17:00Z" },
+      { ...verificationEvent(4, 5, "passed"), createdAt: "2026-08-15T12:30:00Z" },
+      verificationEvent(6, 8, "passed"),
+      { ...verificationEvent(7, 5, "passed"), body: "{" },
+      verificationEvent(8, 5, "failed", 2, failure),
+    ],
+    "https://h",
+    latestStart("2026-08-15T12:05:00Z"),
+  );
+  assert.deepEqual(blocks[2], {
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*MR !5*\n検証: 不合格（2 回目、`8aaaaaaaaaaa`）\n理由: old reason\n所要: 12 分\n<https://h/#ev-ENG-62|完了の証拠>",
+    },
+  });
+});
+
+it("shows zero duration even when the latest receipt hides the verdict", async () => {
+  const pass = verificationEvent(2, 5, "passed");
+  const other = verificationEvent(3, 8, "passed");
+  for (const latest of [other, { ...other, body: "{" }]) {
+    const blocks = await reloadBlocks(
+      [requirementEvent(1, 5), latest, pass],
+      undefined,
+      latestStart(pass.createdAt),
+    );
+    assert.deepEqual(blocks[2], {
+      type: "section",
+      text: { type: "mrkdwn", text: "*MR !5*\n所要: 1 分未満" },
+    });
+  }
+});
+
+it("omits duration without a readable passing verification for this MR", async () => {
+  const pass = verificationEvent(2, 5, "passed");
+  for (const receipts of [
+    [],
+    [verificationEvent(2, 5, "failed")],
+    [verificationEvent(2, 8, "passed")],
+    [{ ...pass, type: "gitlab_merge_intent" }],
+    [{ ...pass, body: "{" }],
+    [{ ...pass, body: '{"mrIid":5,"verification":"passed"}' }],
+  ]) {
+    const events = [requirementEvent(1, 5), ...receipts];
+    const blocks = await reloadBlocks(events, undefined, latestStart(pass.createdAt));
+    assert.doesNotMatch(JSON.stringify(blocks), /所要:/);
+  }
+});
+
+it("keeps the verdict when timing is unavailable, invalid or negative", async () => {
+  const pass = verificationEvent(3, 5, "passed");
+  const events = [requirementEvent(1, 5), verificationEvent(2, 5, "passed"), pass];
+  const started = latestStart("2026-08-15T11:55:00Z");
+  const timed = await reloadBlocks(events, "https://h", started);
+  assert.deepEqual(timed[2], {
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*MR !5*\n検証: 合格（`3aaaaaaaaaaa`）\n所要: 5 分\n<https://h/#ev-ENG-62|完了の証拠>",
+    },
+  });
+  const expected = await reloadBlocks(events, "https://h");
+  assert.match(JSON.stringify(expected), /検証: 合格/);
+  assert.doesNotMatch(JSON.stringify(expected), /所要:/);
+  for (const lookup of [
+    () => undefined,
+    () => {
+      throw new Error("unavailable");
+    },
+    latestStart("invalid"),
+    latestStart("2026-08-15T12:00:01Z"),
+  ]) {
+    assert.deepEqual(await reloadBlocks(events, "https://h", lookup), expected);
+  }
+  const invalid = [...events.slice(0, 2), { ...pass, createdAt: "invalid" }];
+  assert.deepEqual(await reloadBlocks(invalid, "https://h", started), expected);
+});
 
 it("shows only the first nonblank observation from the latest failure", async () => {
   const observed = "\r\n \t\n  Acceptance: 7/8 & *failed*  \r\nmore details".padEnd(1000, "x");
