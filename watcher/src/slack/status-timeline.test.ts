@@ -123,12 +123,19 @@ it("uses the PR section for an MR only when there is no PR", () => {
     occurredAt: "2026-08-16T01:00:00.000Z",
     source: { type: "automatic", label: "Updated", error: "Check failed" },
   };
-  const mergeRequest = { iid: 3, url: "https://gitlab.example/p/-/merge_requests/3" };
+  const mergeRequest = {
+    iid: 3,
+    url: "https://gitlab.example/p/-/merge_requests/3",
+    proofUrl: "https://dashboard.example/#ev-ENG-62",
+  };
   const pullRequest = { number: 42, url: "https://github.com/example/app/pull/42" };
   const blocks = buildStatusCard({ events: [event], facts: { mergeRequest } });
   assert.deepEqual(blocks[2], {
     type: "section",
-    text: { type: "mrkdwn", text: `*MR !3*\n<${mergeRequest.url}|Open merge request>` },
+    text: {
+      type: "mrkdwn",
+      text: `*MR !3*\n<${mergeRequest.url}|Open merge request>\n<${mergeRequest.proofUrl}|完了の証拠>`,
+    },
   });
   assert.match(JSON.stringify(blocks[3]), /Check failed/);
 
@@ -157,10 +164,10 @@ function requirementEvent(id: number, mrIid: number): TaskEvent {
   };
 }
 
-async function reloadBlocks(gitLabEvents: TaskEvent[]) {
+async function reloadBlocks(gitLabEvents: TaskEvent[], dashboardUrl?: string) {
   const anchor = { ...storedTimelineEvent(), slackThreadTs: "20.000" };
   const store = {
-    getTask: () => ({ id: anchor.taskId, parentChannelId: "C123" }),
+    getTask: () => ({ id: anchor.taskId, issueIdentifier: "ENG-62", parentChannelId: "C123" }),
     getLatestDeliveredEventsByType: () => [anchor],
     getLatestDeliveredStatusChanges: () => [anchor],
     getGitLabTaskEvents: (taskId: string) => (taskId === anchor.taskId ? gitLabEvents : []),
@@ -175,10 +182,31 @@ async function reloadBlocks(gitLabEvents: TaskEvent[]) {
     },
   } as unknown as SlackClient;
 
-  assert.equal(await reloadStatusTimeline(client, store, anchor.taskId), true);
-  assert.ok(updated);
-  return updated;
+  const previous = process.env.WATCHER_DASHBOARD_URL;
+  try {
+    if (dashboardUrl === undefined) delete process.env.WATCHER_DASHBOARD_URL;
+    else process.env.WATCHER_DASHBOARD_URL = dashboardUrl;
+    assert.equal(await reloadStatusTimeline(client, store, anchor.taskId), true);
+    assert.ok(updated);
+    return updated;
+  } finally {
+    if (previous === undefined) delete process.env.WATCHER_DASHBOARD_URL;
+    else process.env.WATCHER_DASHBOARD_URL = previous;
+  }
 }
+
+it("reads the dashboard URL on each reload and links the task's issue identifier", async () => {
+  const events = [requirementEvent(1, 5)];
+  const linked = await reloadBlocks(events, "http://h:8090/dashboard///");
+  assert.deepEqual(linked[2], {
+    type: "section",
+    text: { type: "mrkdwn", text: "*MR !5*\n<http://h:8090/dashboard/#ev-ENG-62|完了の証拠>" },
+  });
+  for (const base of [undefined, "", "https://h/?query", "https://h|label"]) {
+    const blocks = await reloadBlocks(events, base);
+    assert.deepEqual(blocks[2], { type: "section", text: { type: "mrkdwn", text: "*MR !5*" } });
+  }
+});
 
 it("loads only the MR number from the requirement with the greatest event id", async () => {
   const blocks = await reloadBlocks([
@@ -191,17 +219,20 @@ it("loads only the MR number from the requirement with the greatest event id", a
 });
 
 it("reloads the card without an MR when no requirement exists", async () => {
-  const blocks = await reloadBlocks([{ ...requirementEvent(1, 8), type: "gitlab_verification" }]);
+  const blocks = await reloadBlocks(
+    [{ ...requirementEvent(1, 8), type: "gitlab_verification" }],
+    "https://h",
+  );
   assert.match(JSON.stringify(blocks), /Todo → In Progress/);
-  assert.doesNotMatch(JSON.stringify(blocks), /MR !/);
+  assert.doesNotMatch(JSON.stringify(blocks), /MR !|完了の証拠/);
 });
 
 it("does not fall back to an older MR when the latest requirement is unreadable", async () => {
   for (const body of ["{", '{"mrIid":6}', undefined]) {
     const latest = { ...requirementEvent(2, 6), body };
-    const blocks = await reloadBlocks([requirementEvent(1, 8), latest]);
+    const blocks = await reloadBlocks([requirementEvent(1, 8), latest], "https://h");
     assert.match(JSON.stringify(blocks), /Todo → In Progress/);
-    assert.doesNotMatch(JSON.stringify(blocks), /MR !/);
+    assert.doesNotMatch(JSON.stringify(blocks), /MR !|完了の証拠/);
   }
 });
 

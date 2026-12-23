@@ -81,20 +81,32 @@ export function formatParentPullRequestField(pullRequest: PullRequest): string {
   return `*${pullRequestLabel(pullRequest)}*\n<${pullRequest.url}|${escapeSlack(title)}>`;
 }
 
+export function dashboardProofUrl(
+  base: string | undefined,
+  identifier: string,
+): string | undefined {
+  if (!base || !/^[A-Z][A-Z0-9]*-[1-9][0-9]*$/.test(identifier)) return undefined;
+  const root = base.replace(/\/+$/, "");
+  if (!/^https?:\/\/[^/]/.test(root) || /[\s<>|#?]/.test(root)) return undefined;
+  return `${root}/#ev-${identifier}`;
+}
+
 export interface MergeRequestFact {
   iid: number;
   url?: string;
   head?: string;
+  proofUrl?: string;
 }
 
 export function formatMergeRequestField(mergeRequest: MergeRequestFact): string {
-  const { iid, head, url } = mergeRequest;
+  const { iid, head, url, proofUrl } = mergeRequest;
   if (!Number.isInteger(iid) || iid <= 0) {
     throw new RangeError("Merge request iid must be a positive integer");
   }
   const lines = [`*MR !${iid}*`];
   if (isGitLabSha(head)) lines.push(`head \`${head.slice(0, 12)}\``);
   if (url && /^https?:\/\/[^\s<>|]+$/.test(url)) lines.push(`<${url}|Open merge request>`);
+  if (proofUrl && /^https?:\/\/[^\s<>|]*$/.test(proofUrl)) lines.push(`<${proofUrl}|完了の証拠>`);
   return lines.join("\n");
 }
 
