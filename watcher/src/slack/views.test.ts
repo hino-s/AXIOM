@@ -9,8 +9,55 @@ import {
   buildTaskCard,
   buildThreadMessage,
   buildThreadMessageBlocks,
+  formatMergeRequestField,
   STATUS_SUMMARY_STATUSES,
 } from "./views.ts";
+
+describe("formatMergeRequestField", () => {
+  const head = "0123456789abcdef0123456789abcdef01234567";
+  const url = "https://gitlab.example/root/p/-/merge_requests/3";
+
+  it("shows the MR number followed by the short head and link when supplied", () => {
+    assert.equal(formatMergeRequestField({ iid: 1 }), "*MR !1*");
+    assert.equal(
+      formatMergeRequestField({ iid: 3, head, url }),
+      `*MR !3*\nhead \`0123456789ab\`\n<${url}|Open merge request>`,
+    );
+  });
+
+  it("omits invalid heads and keeps the HTTP link", () => {
+    const http = "http://localhost:8929/p/-/merge_requests/3";
+    const invalidHeads = [
+      head.slice(1),
+      head + "0",
+      head.toUpperCase(),
+      head + "\n",
+      "g".repeat(40),
+    ];
+    for (const invalid of invalidHeads) {
+      assert.equal(
+        formatMergeRequestField({ iid: 3, head: invalid, url: http }),
+        `*MR !3*\n<${http}|Open merge request>`,
+      );
+    }
+  });
+
+  it("omits non-HTTP links, whitespace and Slack delimiters while keeping the head", () => {
+    const unsafe = [" ", "\t", "\n", "<", ">", "|label"].map((suffix) => url + suffix);
+    for (const invalid of ["ftp://gitlab.example", "prefix" + url, ...unsafe]) {
+      assert.equal(
+        formatMergeRequestField({ iid: 3, head, url: invalid }),
+        "*MR !3*\nhead `0123456789ab`",
+      );
+    }
+  });
+
+  it("rejects any iid that is not a positive integer", () => {
+    for (const iid of [0, -1, 1.5, NaN, Infinity]) {
+      assert.throws(() => formatMergeRequestField({ iid }), RangeError);
+    }
+  });
+});
 
 describe("Slack rendering", () => {
   const task = {

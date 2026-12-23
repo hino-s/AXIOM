@@ -1,4 +1,5 @@
 import type { PullRequest } from "../../domain/github.ts";
+import { isGitLabSha } from "../../domain/gitlab-reconciliation.ts";
 import type { Task } from "../../domain/task.ts";
 import type { WatcherEvent } from "../../domain/watcher-event.ts";
 import { EVENT_LABELS } from "./help.ts";
@@ -78,6 +79,23 @@ export function truncateThreadBody(body: string): string {
 export function formatParentPullRequestField(pullRequest: PullRequest): string {
   const title = pullRequest.title?.trim() || "View pull request";
   return `*${pullRequestLabel(pullRequest)}*\n<${pullRequest.url}|${escapeSlack(title)}>`;
+}
+
+export interface MergeRequestFact {
+  iid: number;
+  url?: string;
+  head?: string;
+}
+
+export function formatMergeRequestField(mergeRequest: MergeRequestFact): string {
+  const { iid, head, url } = mergeRequest;
+  if (!Number.isInteger(iid) || iid <= 0) {
+    throw new RangeError("Merge request iid must be a positive integer");
+  }
+  const lines = [`*MR !${iid}*`];
+  if (isGitLabSha(head)) lines.push(`head \`${head.slice(0, 12)}\``);
+  if (url && /^https?:\/\/[^\s<>|]+$/.test(url)) lines.push(`<${url}|Open merge request>`);
+  return lines.join("\n");
 }
 
 function pullRequestLabel(pullRequest: PullRequest): string {
