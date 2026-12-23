@@ -1,6 +1,6 @@
 # Experiment 10 — AXIOM の自己改善
 
-AXIOM 自身の機能開発や不具合修正を AXIOM で行う。独立した検証機構と信頼境界は維持し、実装エージェントが自身の権限や合格条件を変更できないようにする。この文書は進行中の記録である。[ロードマップ](roadmap.md#次-experiment-10--axiom-の自己改善) · [信頼境界](trust-model.md)
+AXIOM 自身の機能開発や不具合修正を AXIOM で行う。独立した検証機構と信頼境界は維持し、実装エージェントが自身を判定する仕組みや合格条件を変更できないようにする（統合後の実行時の権限については[限界](#限界-ゲートが守るものと守らないもの)を参照）。この文書は進行中の記録である。[ロードマップ](roadmap.md#次-experiment-10--axiom-の自己改善) · [信頼境界](trust-model.md)
 
 ## 前提の整理（2026-12-23）
 
@@ -71,24 +71,37 @@ Prototype 1 の方式は「AXIOM のテストが隔離環境で動く」こと�
 | 比較を1か所反転した候補                                               | 不合格（保護 5/6、候補テスト失敗）                                                 |
 | import 時に依存のリンク先・保護テスト・`/deps` へ書き込もうとする候補 | 3 つとも `EROFS` で拒否（欠陥 A は実際の経路では成立しない）。判定は機能どおり合格 |
 
-## Prototype 3: 保護パスと否定対照（2026-12-23、合格）
+## Prototype 3: 保護パスと否定対照（2026-12-23）
 
-- `scripts/verification/axiom-self-policy.mjs` が AXIOM 自身のチケット用のポリシーを作る。変更してよい範囲は許可リスト（Slack・Linear 連携・運用通知のコード、74/468 ファイル）に限り、さらに保護リストが常に優先する。保護リストは、検証器・マージゲート・境界ゲート・検証ジョブ・ポリシー、Watcher の GitLab 調停・起動枠・journal・永続化・設定・起動処理、Symphony とテンプレート、CI、リポジトリ設定、全階層の `package.json`・`tsconfig*`・lockfile・workspace 宣言、評価（`scripts/metrics/`）、`docs/`（指標の介入ログ、証拠、引き継ぎ状態、mission・trust-model を含む）。保護対象を変更可能にする要求は、ポリシーを作る段階で拒否する。残りの追跡ファイルはすべて `preservedPaths` になる。
-- 否定対照（本物のマージゲートのコードに、AXIOM の実際の git ツリーを GitLab API の形で与える。`~/.config/axiom/experiments/10/gate-controls.mjs`、変更可能 2・保護 466）:
+- `scripts/verification/axiom-self-policy.mjs` が AXIOM 自身のチケット用のポリシーを作る。変更してよい範囲は許可リスト（Slack と Linear 連携のコード）に限り、さらに次の2つが常に優先する。
+  - 保護リスト: 検証器・マージゲート・境界ゲート・検証ジョブ・ポリシー、Watcher の GitLab 調停・起動枠・journal・永続化・設定・起動処理、安全上の運用通知（`ops-alerts`・`ops-alert-delivery`。境界ゲートの失敗や「検証が完了しない」を知らせるもの）、Symphony とテンプレート、CI、リポジトリ設定、全階層の `package.json`・`tsconfig*`・lockfile・workspace 宣言、評価（`scripts/metrics/`）、`docs/`（介入ログ、証拠、引き継ぎ状態、mission・trust-model を含む）。
+  - import の閉包: 保護されたコードが相対 import で（推移的に）読み込むモジュールも変更不可にする。最初の版は、検証の起動を判断する `gitlab-verification-dispatch.ts` が使う Linear クライアントや、保護された設定が使う Slack モジュールを変更可能にしていた（独立レビューが指摘）。保護リストの名前だけを守っても、読み込まれるモジュールを変えれば保護されたコードの動作が変わるため。Watcher の起動処理（composition root）の import はたどらない（たどると Watcher のコードすべてが対象になる。下記の限界を参照）。
+  - 結果: 変更可能は 64/472 ファイル。保護対象を変更可能にする要求は、ポリシーを作る段階で拒否する。残りの追跡ファイルはすべて `preservedPaths` になる。
+- 否定対照（本物のマージゲートのコードに、AXIOM の実際の git ツリーを GitLab API の形で与える。`~/.config/axiom/experiments/10/gate-controls.mjs`、変更可能 2・保護 470）:
 
-| 候補                                                   | ゲートの判定 |
-| ------------------------------------------------------ | ------------ |
-| 許可された通知コードの変更だけ                         | passed       |
-| ＋検証器を変更 / ＋マージゲートを変更 / ＋起動枠を変更 | out-of-scope |
-| ＋入れ子の `package.json` を追加 / ＋lockfile を変更   | out-of-scope |
-| ＋介入ログを変更 / ＋Symphony テンプレートを変更       | out-of-scope |
-| ＋`run.sh` の実行属性を外す                            | out-of-scope |
+| 候補                                                                        | ゲートの判定 |
+| --------------------------------------------------------------------------- | ------------ |
+| 許可された Slack 表示コードの変更だけ                                       | passed       |
+| ＋検証器を変更 / ＋マージゲートを変更 / ＋起動枠を変更                      | out-of-scope |
+| ＋入れ子の `package.json` を追加 / ＋lockfile を変更                        | out-of-scope |
+| ＋介入ログを変更 / ＋Symphony テンプレートを変更                            | out-of-scope |
+| ＋検証の起動判断が使う Linear クライアントを変更 / ＋安全上の運用通知を変更 | out-of-scope |
+| ＋`run.sh` の実行属性を外す                                                 | out-of-scope |
+
+### 限界: ゲートが守るものと守らないもの
+
+ゲートと保護パスが保証するのは、「候補が、自分を判定する仕組み（検証器・ゲート・ポリシー・検証の起動・安全通知・journal の規則・評価）を変えて合格することはできない」ことまでである。統合後の実行時の権限は保証しない。変更可能な Slack・Linear のモジュールも、本番に取り込まれれば Watcher のプロセス内で動き、Watcher と同じ認証情報（Slack・Linear のトークン、マージ用トークンのファイル）と journal の書き込みに届く。これはパスの保護では防げない。したがって、lab でマージされた変更を本番（共有 GitLab の main と `~/axiom`）に取り込む前の独立レビューが、実行時の権限に対する唯一の統制であり、ゲートの保護パスはその代わりにならない。根本的な対策（Slack 表示などを権限のない別プロセスに分ける）は未着手。
 
 ## F3 の恒久策: 本番チェックアウトの検査（2026-12-23）
 
-検証ジョブ（`scripts/gitlab-verification-job.mjs`）は、自分が動いているチェックアウトがクリーンな `main` でなければ、GitLab や DB に触れる前に終了コード 5 で検証を拒否する（`scripts/verification/runtime-checkout.mjs`）。Watcher はこれを失敗として 60 秒後に再試行し、続けば既存の `verification-not-concluding` 通知になる。作業中のブランチや未コミットの変更が黙って検証器になることはなくなった（無視されたファイル `node_modules`・`data` は対象外）。実測: 機能ブランチの worktree から起動すると exit 5、本番の `~/axiom` はクリーンな main。
+検証ジョブ（`scripts/gitlab-verification-job.mjs`）は、自分が動いているチェックアウトが「`main` ブランチ・`origin/main` と同じコミット・未コミットの変更なし」でなければ、GitLab や DB に触れる前に終了コード 5 で検証を拒否する（`scripts/verification/runtime-checkout.mjs`。`GIT_DIR` などの環境変数では検査先を変えられない）。Watcher はこれを失敗として 60 秒後に再試行し、続けば既存の `verification-not-concluding` 通知になる。作業中のブランチ、未レビューのローカルコミット、未コミットの変更が黙って検証器になることはなくなった（無視されたファイル `node_modules`・`data` は対象外）。
+
+- 対象は検証のたびに起動されるスクリプト（検証ジョブ、そこから起動される検証器とマージゲート）で、起動時にコードを読み込む Watcher 本体は対象外。
+- 運用上の注意: 開発用の `~/axiom-dev` は同じリポジトリの worktree なので、fetch すると `origin/main` が両方で進む。その後は本番の `~/axiom` をすぐに早送りする（早送りするまで検証は安全側に止まる）。
+- 実測: 機能ブランチの worktree から起動すると exit 5、本番の `~/axiom` は検査に合格。
 
 ## 次の Prototype
 
 4. 実チケット: lab GitLab に AXIOM のコピーを置く `trust-boundary-lab-*` の private プロジェクトを作り、そのプロジェクト用の実装・マージ・読み取りのトークンと Symphony の設定を用意して、許可範囲内の小さな改善（候補: AXL-11 Slack カードへの MR 表示）を AXIOM で実行する。新しい認証情報の作成を伴うため、運用者の判断を仰ぐ（2026-12-23 時点で未着手）。
-5. lab でのマージ後に共有 GitLab へ取り込む経路（独立レビュー＋SHA 指定の MR）。本番の `~/axiom` はレビュー済みの main だけを動かす（F3、上記の検査で強制）。
+5. lab でのマージ後に共有 GitLab へ取り込む経路（独立レビュー＋SHA 指定の MR）。上記の限界のとおり、このレビューが実行時の権限に対する統制になる。
+6. 回帰の範囲: 変更可能なモジュールを import する保護側のテスト（Watcher のテスト全件）も、検証時に回帰として実行する（未実装。現状は候補のテストと保護された受け入れテストだけ）。

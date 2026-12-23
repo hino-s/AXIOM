@@ -1,10 +1,18 @@
 // Builds a verification policy for a change to AXIOM itself. The trusted side chooses which files
 // a ticket may change; this module refuses any choice that would let a candidate change the
-// verification mechanism, its own permissions or its dependencies, and preserves every other
-// tracked file (the merge gate requires the candidate tree to equal paths + preservedPaths).
+// mechanism that judges it (verifier, merge gate, verification dispatch, policies, safety alerts,
+// journal, launch slots, evaluation) or its dependencies, including any module that such code
+// imports, and preserves every other tracked file (the merge gate requires the candidate tree to
+// equal paths + preservedPaths).
+//
+// Limit (see docs/experiment-10-self-improvement.md): changeable modules still run inside the
+// Watcher process once integrated, with its credentials and journal access. The gate cannot
+// constrain that; the independent review before integration into the runtime checkout is the
+// control for it.
 //   node scripts/verification/axiom-self-policy.mjs ID TRUSTED_CHECKOUT ACCEPTANCE COUNT IMAGE PATH...
 import { execFileSync } from "node:child_process";
-import { basename } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, dirname, join, normalize } from "node:path";
 
 import { parsePolicy } from "./policy.mjs";
 
@@ -13,10 +21,6 @@ export const changeableAreas = [
   "watcher/src/slack/",
   "watcher/src/integrations/linear/",
   "watcher/src/integrations/slack/",
-  "watcher/src/watcher/ops-alert-delivery.ts",
-  "watcher/src/watcher/ops-alert-delivery.test.ts",
-  "watcher/src/domain/ops-alerts.ts",
-  "watcher/src/domain/ops-alerts.test.ts",
 ];
 
 // Never changeable, even inside a changeable area. Prefixes end with "/"; other entries are exact.
@@ -33,12 +37,17 @@ export const protectedPaths = [
   "scripts/gitlab-bind-task.mjs",
   "scripts/gitlab-rebase-candidate.mjs",
   "scripts/gitlab-workspace-hook.mjs",
-  // Watcher: merge observation, reconciliation, launch slots, journal, persistence, configuration.
+  // Watcher: merge observation, reconciliation, launch slots, journal, persistence, configuration,
+  // and the operational safety alerts (boundary gate failure, verification not concluding).
   "watcher/src/watcher/gitlab-heads.ts",
   "watcher/src/watcher/gitlab-linear-mirror.ts",
   "watcher/src/watcher/gitlab-reconciliation.ts",
   "watcher/src/watcher/gitlab-verification-dispatch.ts",
   "watcher/src/watcher/launch-slot.ts",
+  "watcher/src/watcher/ops-alert-delivery.ts",
+  "watcher/src/watcher/ops-alert-delivery.test.ts",
+  "watcher/src/domain/ops-alerts.ts",
+  "watcher/src/domain/ops-alerts.test.ts",
   "watcher/src/domain/gitlab-launch-holder.ts",
   "watcher/src/domain/gitlab-reconciliation.ts",
   "watcher/src/domain/gitlab-task-state.ts",
@@ -69,15 +78,44 @@ export const protectedPaths = [
   "docs/",
 ];
 
+// Composition roots wire every Watcher module together; they are protected files, but their
+// imports are not followed (that would make all Watcher code protected). Runtime privileges of
+// integrated code are the integration review's concern (see the header).
+export const compositionRoots = ["watcher/src/entrypoints/"];
+
 const matches = (path, entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry);
+const isProtected = (path) => protectedPaths.some((entry) => matches(path, entry));
+
+const relativeImport = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
+
+/** Tracked modules reachable through relative imports from protected (non-root) modules. */
+export function protectedImportClosure(tracked, read) {
+  const modules = new Set(tracked.filter((p) => /\.(?:m?[jt]s)$/.test(p)));
+  const queue = [...modules].filter(
+    (p) => isProtected(p) && !compositionRoots.some((r) => matches(p, r)),
+  );
+  const reached = new Set();
+  while (queue.length) {
+    const file = queue.pop();
+    for (const [, spec] of read(file).matchAll(relativeImport)) {
+      const target = normalize(join(dirname(file), spec));
+      if (modules.has(target) && !reached.has(target)) {
+        reached.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  return reached;
+}
 
 /** Why a path may not be changeable, or undefined when it may. */
-export function refusal(path) {
+export function refusal(path, importedByProtected = new Set()) {
   const name = basename(path);
   if (name === "package.json" || /^tsconfig.*\.json$/.test(name) || name.startsWith(".npmrc"))
     return "dependency or compiler configuration";
   const hit = protectedPaths.find((entry) => matches(path, entry));
   if (hit) return `protected (${hit})`;
+  if (importedByProtected.has(path)) return "imported by protected code";
   if (!changeableAreas.some((entry) => matches(path, entry))) return "outside the changeable areas";
   return undefined;
 }
@@ -86,6 +124,7 @@ export function refusal(path) {
 export function buildSelfPolicy({
   id,
   tracked,
+  read,
   paths,
   acceptance,
   acceptanceCount,
@@ -93,7 +132,8 @@ export function buildSelfPolicy({
   candidateTests,
   policyDirectory,
 }) {
-  const refused = paths.map((path) => [path, refusal(path)]).filter(([, why]) => why);
+  const closure = protectedImportClosure(tracked, read);
+  const refused = paths.map((path) => [path, refusal(path, closure)]).filter(([, why]) => why);
   if (refused.length)
     throw new Error(`refused: ${refused.map(([p, why]) => `${p}: ${why}`).join("; ")}`);
   const missing = paths.filter((path) => !tracked.includes(path));
@@ -127,14 +167,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     .split("\n")
     .filter(Boolean);
   const candidateTests = paths.filter((path) => path.endsWith(".test.ts"));
+  if (!candidateTests.length) throw new Error("name at least one changeable .test.ts file");
   const policy = buildSelfPolicy({
     id,
     tracked,
+    read: (file) => readFileSync(join(checkout, file), "utf8"),
     paths,
     acceptance,
     acceptanceCount: Number(count),
     image,
-    candidateTests: candidateTests.length ? candidateTests : paths.slice(0, 1),
+    candidateTests,
     policyDirectory: "/trusted/policies",
   });
   console.log(JSON.stringify(policy, null, 2));
