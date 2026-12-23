@@ -1,6 +1,11 @@
 import type { App } from "@slack/bolt";
 
 import type { Task } from "../domain/task.ts";
+import { isLinearRateLimitError } from "../integrations/linear/client.ts";
+import {
+  LinearApiKeyMissingError,
+  LinearStatusNotFoundError,
+} from "../integrations/linear/status.ts";
 import type { TaskEventInput, WatcherStore } from "../persistence/store.ts";
 import { buildStatusChangedMessage, buildTaskCard } from "./views.ts";
 import { TASK_STATUS_ACTION_ID, taskIdFromBlockId } from "./interactions.ts";
@@ -105,7 +110,7 @@ export async function handleStatusAction(
             channel: existingTask.parentChannelId,
             threadTs: existingTask.parentMessageTs,
           },
-          `Failed to confirm the Linear status update to ${escapeSlack(selectedStatus)}. The watcher still shows ${escapeSlack(existingTask.status)}; the Linear status may have changed. ${linearStatusErrorDetails(error)} Please check Linear before trying again.`,
+          linearStatusErrorMessage(error, selectedStatus, existingTask),
           logger,
         );
         throw error;
@@ -161,7 +166,31 @@ export async function handleStatusAction(
   }
 }
 
+function linearStatusErrorMessage(error: unknown, selectedStatus: string, task: Task): string {
+  const selected = escapeSlack(selectedStatus);
+  const current = escapeSlack(task.status);
+  const failure = `Could not change the Linear status to ${selected}:`;
+  const unchanged = `The Linear status was not changed, and the watcher still shows ${current}.`;
+
+  if (error instanceof LinearStatusNotFoundError) {
+    return `${failure} the Linear team of ${escapeSlack(task.issueIdentifier)} has no status named ${selected}. ${unchanged}`;
+  }
+  if (error instanceof LinearApiKeyMissingError) {
+    return `${failure} the Linear API key is not configured for this service. ${unchanged}`;
+  }
+  if (isLinearRateLimitError(error)) {
+    return `${failure} the Linear API rate limit was reached. ${unchanged} Please try again later.`;
+  }
+  return `Failed to confirm the Linear status update to ${selected}. The watcher still shows ${current}; the Linear status may have changed. ${linearStatusErrorDetails(error)} Please check Linear before trying again.`;
+}
+
 function linearStatusErrorDetails(error: unknown): string {
+  if (
+    error instanceof DOMException &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  ) {
+    return "Error: Linear did not respond in time.";
+  }
   const message = error instanceof Error ? error.message : String(error);
   return /^Linear returned HTTP \d{3}\.$/.test(message)
     ? `Error: ${message}`
