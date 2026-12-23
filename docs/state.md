@@ -34,10 +34,13 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 ## 次の作業
 
-Experiment 09 は完了（[記録](experiment-09-real-project.md)）。ダッシュボードは http://axiom-dashboard-hino-s-apps.apps.sno.192.168.0.252.nip.io/（`cdcffcf`）で公開中で、スナップショットは user timer `axiom-dashboard-snapshot.timer`（10 分ごと、`deploy-okd.mjs --snapshot-only`）が更新する。再デプロイは `node scripts/dashboard/deploy-okd.mjs --sha <confirmed merge>`。チケット準備の資材は `~/.config/axiom/experiments/09/`（`prepare.mjs`、`watch.mjs`、`reverify.mjs`、`verifier-dryrun.sh`。候補コードはすべて `scripts/dashboard/sandbox.mjs` 経由で実行する）。
+Experiment 10 は Prototype 4 まで合格（[記録](experiment-10-self-improvement.md#prototype-4-最初の自己改善チケット-axl-342026-12-23合格)）。Symphony は2インスタンス: `axiom-lab`（ポート 4105、lab project 1、`axiom:run`）と `axiom-self`（4106、lab project 2 `root/trust-boundary-lab-axiom`、`axiom:run`＋`axiom:self`）。結び付けは `~/.config/axiom/services/<instance>.env`（`lab.env` の `AXIOM_GITLAB_SERVICES_DIR`）。自己改善チケットの準備は `~/.config/axiom/experiments/10/prepare-self.mjs`（Linear のプロジェクト `c50ba1512fa5` に入れないとディスパッチされない）。lab のマージを本番に入れるのは、独立レビュー（候補は実行しない）→ `experiments/10/sandbox-suite.sh` → 検証済み lab SHA 自体の MR、の順。開発は `~/axiom-dev`（独自の `node_modules`。本番にリンクしない）。
 
-1. Experiment 10 の Prototype（[ロードマップ](roadmap.md#次-experiment-10--axiom-の自己改善)）: AXIOM のコードを lab GitLab の別プロジェクトに置き、保護パスの変更が検証器に拒否されることを否定対照で確かめる。
-2. 最初の自己改善チケットを決める（候補: AXL-11 Slack カードへの MR 表示）。
+ダッシュボード（Experiment 09）は http://axiom-dashboard-hino-s-apps.apps.sno.192.168.0.252.nip.io/（`cdcffcf`）で公開中で、スナップショットは user timer `axiom-dashboard-snapshot.timer`（10 分ごと、`deploy-okd.mjs --snapshot-only`）が更新する。再デプロイは `node scripts/dashboard/deploy-okd.mjs --sha <confirmed merge>`。候補コードはすべて隔離環境（`scripts/dashboard/sandbox.mjs` または `experiments/10/sandbox-suite.sh`）で実行する。
+
+1. 回帰の範囲: 保護側の Watcher テスト全件を検証時に回帰として実行する。
+2. 2件目以降の自己改善チケット（検証不合格からの自律復旧、同一プロジェクト内の並行実行）。
+3. 境界ゲートの WORKFLOW 順序への依存をなくす。project 1・2 の project access token は 2027-01-15 に失効（更新は運用者に確認）。
 
 ## 未解決の課題
 
