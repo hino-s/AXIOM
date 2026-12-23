@@ -6,6 +6,9 @@ import { escapeSlack, truncate } from "../view-formatting.ts";
 const MAX_SECTION_TEXT_LENGTH = 3_000;
 const MAX_MESSAGE_BLOCKS = 50;
 const MAX_MESSAGE_TEXT_LENGTH = 40_000;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 export const STATUS_SUMMARY_STATUSES = ["Todo", "In Progress", "In Review"] as const;
 const MAX_SERVICE_STATUS_BLOCKS = MAX_MESSAGE_BLOCKS - STATUS_SUMMARY_STATUSES.length;
 type MrkdwnText = { type: "mrkdwn"; text: string };
@@ -24,9 +27,10 @@ export function buildStatusSummary(
   tasks: Task[],
   slackLinks: ReadonlyMap<string, string>,
   context?: StatusSummaryContext,
+  now: Date = new Date(),
 ): string {
   const statusSections = STATUS_SUMMARY_STATUSES.map((status) =>
-    statusSectionText(tasks, status, slackLinks, MAX_SECTION_TEXT_LENGTH),
+    statusSectionText(tasks, status, slackLinks, now),
   );
   if (!context) return statusSections.join("\n\n");
 
@@ -39,9 +43,10 @@ export function buildStatusSummaryBlocks(
   tasks: Task[],
   slackLinks: ReadonlyMap<string, string>,
   context?: StatusSummaryContext,
+  now: Date = new Date(),
 ): SectionBlock[] {
   const statusBlocks = STATUS_SUMMARY_STATUSES.map((status) =>
-    buildTextSection(statusSectionText(tasks, status, slackLinks, MAX_SECTION_TEXT_LENGTH)),
+    buildTextSection(statusSectionText(tasks, status, slackLinks, now)),
   );
   const serviceBlocks = context
     ? serviceStatusSections(context).map((text) => buildTextSection(text))
@@ -125,7 +130,7 @@ function statusSectionText(
   tasks: Task[],
   status: string,
   slackLinks: ReadonlyMap<string, string>,
-  maxLength: number,
+  now: Date,
 ): string {
   const matching = tasks
     .filter((task) => normalizeStatus(task.status) === normalizeStatus(status))
@@ -134,7 +139,7 @@ function statusSectionText(
         left.serviceName.localeCompare(right.serviceName) ||
         left.issueIdentifier.localeCompare(right.issueIdentifier),
     );
-  const taskLines = matching.map((task) => statusTaskText(task, slackLinks.get(task.id)));
+  const taskLines = matching.map((task) => statusTaskText(task, now, slackLinks.get(task.id)));
   if (taskLines.length === 0) return `*${status} (0)*\n• None`;
 
   const heading = `*${status} (${matching.length})*`;
@@ -150,15 +155,16 @@ function statusSectionText(
 
   for (const line of taskLines) {
     visibleTaskLines.push(line);
-    if (render().length <= maxLength) continue;
+    if (render().length <= MAX_SECTION_TEXT_LENGTH) continue;
     visibleTaskLines.pop();
     break;
   }
   return render();
 }
 
-function statusTaskText(task: Task, slackUrl?: string): string {
+function statusTaskText(task: Task, now: Date, slackUrl?: string): string {
   const label = escapeSlack(`[${task.serviceName}] ${task.issueIdentifier}: ${task.title}`);
+  const duration = statusDurationSuffix(task.statusChangedAt, now);
   const links = [
     formatStatusLink(slackUrl, "Slack"),
     formatStatusLink(task.linkUrl, "Linear"),
@@ -167,7 +173,20 @@ function statusTaskText(task: Task, slackUrl?: string): string {
       : undefined,
   ].filter((link): link is string => link !== undefined);
   const linkLine = links.length > 0 ? `\n  ${links.join(" | ")}` : "";
-  return `• ${label}${linkLine}`;
+  return `• ${label}${duration}${linkLine}`;
+}
+
+function statusDurationSuffix(statusChangedAt: Task["statusChangedAt"], now: Date): string {
+  if (typeof statusChangedAt !== "string" || !(now instanceof Date)) return "";
+  const elapsed = now.getTime() - Date.parse(statusChangedAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return "";
+
+  let duration: string;
+  if (elapsed < MINUTE_MS) duration = "1 分未満";
+  else if (elapsed < HOUR_MS) duration = `${Math.floor(elapsed / MINUTE_MS)} 分`;
+  else if (elapsed < DAY_MS) duration = `${Math.floor(elapsed / HOUR_MS)} 時間`;
+  else duration = `${Math.floor(elapsed / DAY_MS)} 日`;
+  return `（この状態で ${duration}）`;
 }
 
 function formatStatusLink(url: string | undefined, label: string): string | undefined {

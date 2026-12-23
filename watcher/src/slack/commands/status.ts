@@ -34,10 +34,11 @@ export async function handleStatusCommand({
     }),
   );
 
+  const now = new Date();
   await client.chat.postMessage({
     channel: event.channel,
-    text: buildStatusSummary(tasks, slackLinks, statusSummaryContext),
-    blocks: buildStatusSummaryBlocks(tasks, slackLinks, statusSummaryContext),
+    text: buildStatusSummary(tasks, slackLinks, statusSummaryContext, now),
+    blocks: buildStatusSummaryBlocks(tasks, slackLinks, statusSummaryContext, now),
     unfurl_links: false,
     unfurl_media: false,
   });
