@@ -1,6 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
-import { parseGitLabBinding } from "../config/gitlab-binding.ts";
+import { listGitLabBindings } from "../config/gitlab-binding.ts";
 import { isTerminalLinearStateType } from "../domain/linear.ts";
 import {
   gitLabIntentEvent,
@@ -257,26 +257,8 @@ export function opsAlertOptionsFromEnv(
   const projectPaths = new Map<number, string>();
   if (env.AXIOM_GITLAB_PROJECT_ID && env.AXIOM_GITLAB_PROJECT_PATH)
     projectPaths.set(Number(env.AXIOM_GITLAB_PROJECT_ID), env.AXIOM_GITLAB_PROJECT_PATH);
-  const bindings = env.AXIOM_GITLAB_SERVICES_DIR;
-  if (bindings?.startsWith("/")) {
-    let names: string[] = [];
-    try {
-      names = readdirSync(bindings).filter((name) => name.endsWith(".env"));
-    } catch {
-      names = [];
-    }
-    for (const name of names) {
-      try {
-        const binding = parseGitLabBinding(readFileSync(`${bindings}/${name}`, "utf8"));
-        projectPaths.set(
-          Number(binding.AXIOM_GITLAB_PROJECT_ID),
-          binding.AXIOM_GITLAB_PROJECT_PATH,
-        );
-      } catch {
-        // An unreadable or invalid binding only loses links; the services themselves refuse it.
-      }
-    }
-  }
+  for (const [id, binding] of listGitLabBindings(env.AXIOM_GITLAB_SERVICES_DIR))
+    projectPaths.set(id, binding.AXIOM_GITLAB_PROJECT_PATH);
   const mergeRequestUrl = (iid: number, projectId: number | undefined) => {
     const path = projectId === undefined ? undefined : projectPaths.get(projectId);
     return instance && path && /^[\w.-]+(\/[\w.-]+)+$/.test(path)

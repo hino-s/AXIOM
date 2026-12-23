@@ -165,6 +165,36 @@ describe("enabledServiceRuntimes", () => {
     });
   });
 
+  it("leaves the lab.env instance's environment unchanged in single-project mode", async () => {
+    await withRuntime(async (runtime) => {
+      const saved = { ...process.env };
+      try {
+        delete process.env.AXIOM_GITLAB_SERVICES_DIR;
+        Object.assign(process.env, {
+          AXIOM_SERVICE: "service-a",
+          AXIOM_GITLAB_PROJECT_ID: "1",
+          AXIOM_GITLAB_PROJECT_PATH: "root/lab",
+        });
+        let env: NodeJS.ProcessEnv | undefined;
+        const stop = await superviseServices([runtime], {
+          spawnProcess: ((
+            _c: string,
+            _a: readonly string[],
+            options: { env: NodeJS.ProcessEnv },
+          ) => {
+            env = options.env;
+            return fakeChild();
+          }) as never,
+        });
+        stop();
+        assert.deepEqual(env, { ...process.env, LINEAR_API_KEY: "lin_test" });
+      } finally {
+        for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+        Object.assign(process.env, saved);
+      }
+    });
+  });
+
   it("cancels a pending restart when the supervisor stops", async () => {
     await withRuntime(async (runtime) => {
       let spawnCount = 0;

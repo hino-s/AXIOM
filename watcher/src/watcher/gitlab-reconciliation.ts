@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { listGitLabBindings } from "../config/gitlab-binding.ts";
 import {
   gitLabAttemptEvent,
   gitLabInstance,
@@ -23,6 +25,40 @@ const maxAttempts = 3;
 const recoveryDelaysMs = [5 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
 const maxReceiptBytes = 8 * 1024;
 
+type Observer = ReturnType<typeof createGitLabObserver>;
+
+/**
+ * Merge observation that reads each project with its own read-only token: a project with a
+ * per-instance binding (gitlab-binding.ts) uses that binding's read token, any other project the
+ * Watcher's read token. A project-scoped token cannot read another project, so a wrong or missing
+ * token only yields "unconfirmed", never a confirmation.
+ */
+export function createProjectObserver(
+  instance: string,
+  defaultToken: string,
+  bindingsDirectory: string | undefined,
+  request: typeof fetch,
+  report: (message: string) => void,
+): Observer {
+  const fallback = createGitLabObserver(instance, defaultToken, request);
+  const byProject = new Map<number, Observer>();
+  for (const [projectId, binding] of listGitLabBindings(bindingsDirectory, report)) {
+    let token = "";
+    try {
+      token = readFileSync(binding.AXIOM_GITLAB_READ_TOKEN_FILE, "utf8").trim();
+    } catch {
+      report(`GitLab read token for project ${projectId} could not be read`);
+    }
+    byProject.set(
+      projectId,
+      token
+        ? createGitLabObserver(instance, token, request)
+        : async (): Promise<GitLabObservation> => ({ state: "unconfirmed", reason: "unavailable" }),
+    );
+  }
+  return (revision) => (byProject.get(revision.projectId) ?? fallback)(revision);
+}
+
 export function createGitLabReconciliation(
   store: WatcherStore,
   env = process.env,
@@ -45,7 +81,13 @@ export function createGitLabReconciliation(
   }
   const instance = gitLabInstance(WATCHER_GITLAB_INSTANCE);
   const inbox = WATCHER_GITLAB_INBOX;
-  const observe = createGitLabObserver(instance, WATCHER_GITLAB_READ_TOKEN, request);
+  const observe = createProjectObserver(
+    instance,
+    WATCHER_GITLAB_READ_TOKEN,
+    env.AXIOM_GITLAB_SERVICES_DIR,
+    request,
+    report,
+  );
   let inFlight: Promise<void> | undefined;
 
   async function importReceipts() {

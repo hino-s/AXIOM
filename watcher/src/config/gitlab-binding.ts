@@ -4,7 +4,7 @@
 // configured, every service needs its own file; without it (single-project mode) only the service
 // named by AXIOM_SERVICE may run, with the AXIOM_GITLAB_* values of lab.env. No service may ever
 // fall back to another instance's project or tokens.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 export const BINDING_KEYS = [
   "AXIOM_GITLAB_PROJECT_ID",
@@ -63,10 +63,52 @@ export function gitLabEnvFor(
   }
   // Single-project mode (no bindings directory): only the service named in the environment.
   if (service === env.AXIOM_SERVICE) return { ...env };
-  // No GitLab binding configured at all (a deployment without the GitLab trust boundary).
-  if (env.AXIOM_SERVICE === undefined && env.AXIOM_GITLAB_PROJECT_ID === undefined)
+  // No GitLab binding configured at all (a deployment without the GitLab trust boundary). Any
+  // leftover project or token setting means a GitLab-bound deployment: refuse rather than hand
+  // those values to an unnamed service.
+  const gitLabKeys = Object.keys(env).filter(
+    (key) =>
+      key.startsWith("AXIOM_GITLAB_") && key !== "AXIOM_GITLAB_INSTANCE" && env[key] !== undefined,
+  );
+  if (env.AXIOM_SERVICE === undefined && gitLabKeys.length === 0)
     return { ...env, AXIOM_SERVICE: service };
   throw new Error(`GitLab binding: no binding for service ${service}`);
+}
+
+/**
+ * Every valid binding in the bindings directory, keyed by project id. Invalid or unreadable files
+ * are reported and skipped (the services they name refuse to run anyway); two bindings for the
+ * same project are both dropped, since their tokens would be ambiguous.
+ */
+export function listGitLabBindings(
+  directory: string | undefined,
+  report: (message: string) => void = () => {},
+): Map<number, Record<(typeof BINDING_KEYS)[number], string>> {
+  const result = new Map<number, Record<(typeof BINDING_KEYS)[number], string>>();
+  if (!directory?.startsWith("/")) return result;
+  let names: string[];
+  try {
+    names = readdirSync(directory).filter((name) => name.endsWith(".env"));
+  } catch {
+    report(`GitLab bindings directory could not be read`);
+    return result;
+  }
+  const duplicated = new Set<number>();
+  for (const name of names.sort()) {
+    try {
+      const binding = parseGitLabBinding(readFileSync(`${directory}/${name}`, "utf8"));
+      const id = Number(binding.AXIOM_GITLAB_PROJECT_ID);
+      if (result.has(id)) duplicated.add(id);
+      result.set(id, binding);
+    } catch (error) {
+      report(`GitLab binding ${name} ignored: ${error instanceof Error ? error.message : "error"}`);
+    }
+  }
+  for (const id of duplicated) {
+    report(`GitLab bindings for project ${id} are ambiguous; ignored`);
+    result.delete(id);
+  }
+  return result;
 }
 
 /** Reads a binding file; undefined when it does not exist (any other error propagates). */

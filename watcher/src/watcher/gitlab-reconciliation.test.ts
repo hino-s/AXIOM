@@ -22,7 +22,7 @@ import { createDatabase } from "../persistence/database.ts";
 import { gitLabLaunchIsCurrent } from "../persistence/gitlab-journal.ts";
 import { deriveGitLabTaskState } from "../domain/gitlab-task-state.ts";
 import { WatcherStore } from "../persistence/store.ts";
-import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
+import { createGitLabReconciliation, createProjectObserver } from "./gitlab-reconciliation.ts";
 import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
 import { createPendingStatusHookEvent, deliverPendingStatusHooks } from "./status-hooks.ts";
 import { linearTeams } from "./runner.test-support.ts";
@@ -705,3 +705,47 @@ test(
     assert.equal(lab.requests.length, 0);
   },
 );
+
+// Review of 391cdc4: merge observation used one (project-1-scoped) read token for every project, so
+// merges in a second instance's project were never confirmed.
+test("merge observation reads each project with that project's own read token", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "watcher-bindings-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const binding = (id: number, readToken: string) =>
+    [
+      `AXIOM_GITLAB_PROJECT_ID=${id}`,
+      `AXIOM_GITLAB_PROJECT_PATH=root/p${id}`,
+      `AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE=${directory}/unused`,
+      `AXIOM_GITLAB_READ_TOKEN_FILE=${readToken}`,
+      `AXIOM_GITLAB_GATE_TOKEN_FILE=${directory}/unused`,
+    ].join("\n");
+  await writeFile(join(directory, "p2-read.token"), "token-p2\n");
+  await writeFile(join(directory, "axiom-self.env"), binding(2, join(directory, "p2-read.token")));
+  await writeFile(join(directory, "broken.env"), binding(3, join(directory, "missing.token")));
+  const seen: string[] = [];
+  const request: typeof fetch = async (input, options) => {
+    const token = (options?.headers as Record<string, string>)["PRIVATE-TOKEN"];
+    seen.push(`${new URL(String(input)).pathname.split("/")[4]}:${token}`);
+    return new Response(null, { status: 404 });
+  };
+  const reports: string[] = [];
+  const observe = createProjectObserver(instance, "default-read", directory, request, (m) =>
+    reports.push(m),
+  );
+  const revision = (projectId: number) => ({
+    instance,
+    projectId,
+    mrIid: 1,
+    target: "main" as const,
+    head,
+    base,
+    policyVersion: "p",
+  });
+  for (const id of [1, 2, 9]) await observe(revision(id));
+  assert.deepEqual([...new Set(seen)].sort(), ["1:default-read", "2:token-p2", "9:default-read"]);
+  // A binding whose read token cannot be read never confirms and sends no request.
+  seen.length = 0;
+  assert.deepEqual(await observe(revision(3)), { state: "unconfirmed", reason: "unavailable" });
+  assert.equal(seen.length, 0);
+  assert.ok(reports.some((m) => /project 3 could not be read/.test(m)));
+});

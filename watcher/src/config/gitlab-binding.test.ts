@@ -47,6 +47,20 @@ test("a service without a binding never falls back to another project's values",
     () => gitLabEnvFor({ AXIOM_GITLAB_PROJECT_ID: "1" }, "axiom-self", read),
     /no binding/,
   );
+  // Review of 391cdc4: leftover path/token settings without service and id must not leak.
+  for (const key of [
+    "AXIOM_GITLAB_PROJECT_PATH",
+    "AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE",
+    "AXIOM_GITLAB_GATE_TOKEN_FILE",
+    "AXIOM_GITLAB_READ_TOKEN_FILE",
+    "AXIOM_GITLAB_INBOX",
+  ])
+    assert.throws(() => gitLabEnvFor({ [key]: "/s/lab" }, "axiom-self", read), /no binding/, key);
+  // The instance URL alone carries no project or credential.
+  assert.equal(
+    gitLabEnvFor({ AXIOM_GITLAB_INSTANCE: "http://127.0.0.1:8929" }, "plain", read).AXIOM_SERVICE,
+    "plain",
+  );
 });
 
 test("without any GitLab configuration, an instance only gets its own service name", () => {
