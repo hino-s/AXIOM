@@ -1,6 +1,12 @@
 import type { Task } from "../domain/task.ts";
 import type { SlackCommandConfig } from "axiom-config";
 import { isLinearRateLimitError } from "../integrations/linear/client.ts";
+import {
+  SlackFileHtmlError,
+  SlackFileHttpError,
+  SlackFileSizeMismatchError,
+  SlackFileTooLargeError,
+} from "../integrations/slack/files.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import { withQueue } from "./async-queue.ts";
 import { postSlackOperationError } from "./errors.ts";
@@ -113,10 +119,7 @@ async function createWorkpadReply(
     );
   } catch (error) {
     logger.error(error);
-    const reason = isLinearRateLimitError(error)
-      ? "The Linear API rate limit was reached. Please try again later."
-      : "An error occurred while copying the reply to Linear.";
-    await postLinearReplyFailure(client, reply, reason, logger);
+    await postLinearReplyFailure(client, reply, linearReplyFailureReason(error), logger);
     return false;
   }
 
@@ -149,6 +152,25 @@ async function createWorkpadReply(
     );
     return false;
   }
+}
+
+function linearReplyFailureReason(error: unknown): string {
+  if (isLinearRateLimitError(error)) {
+    return "The Linear API rate limit was reached. Please try again later.";
+  }
+  if (error instanceof SlackFileHtmlError) {
+    return "Slack returned a web page instead of the attached file. Check that the Slack app has the files:read scope.";
+  }
+  if (error instanceof SlackFileTooLargeError) {
+    return "An attached file is larger than 25 MiB, the largest file that can be copied to Linear.";
+  }
+  if (error instanceof SlackFileHttpError) {
+    return `Slack returned HTTP ${error.status} when downloading the attached file.`;
+  }
+  if (error instanceof SlackFileSizeMismatchError) {
+    return "The attached file downloaded from Slack did not have the size Slack reported. Please try again.";
+  }
+  return "An error occurred while copying the reply to Linear.";
 }
 
 async function postLinearReplyFailure(
