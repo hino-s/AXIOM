@@ -36,10 +36,11 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 Experiment 10 は Prototype 4 まで合格（[記録](experiment-10-self-improvement.md#prototype-4-最初の自己改善チケット-axl-342026-12-23合格)）。Symphony は2インスタンス: `axiom-lab`（ポート 4105、lab project 1、`axiom:run`）と `axiom-self`（4106、lab project 2 `root/trust-boundary-lab-axiom`、`axiom:run`＋`axiom:self`）。結び付けは `~/.config/axiom/services/<instance>.env`（`lab.env` の `AXIOM_GITLAB_SERVICES_DIR`）。自己改善チケットの準備は `~/.config/axiom/experiments/10/prepare-self.mjs`（Linear のプロジェクト `c50ba1512fa5` に入れないとディスパッチされない）。lab のマージを本番に入れるのは、独立レビュー（候補は実行しない）→ `experiments/10/sandbox-suite.sh` → 検証済み lab SHA 自体の MR、の順。開発は `~/axiom-dev`（独自の `node_modules`。本番にリンクしない）。
 
-ダッシュボード（Experiment 09）は http://axiom-dashboard-hino-s-apps.apps.sno.192.168.0.252.nip.io/（`cdcffcf`）で公開中で、スナップショットは user timer `axiom-dashboard-snapshot.timer`（10 分ごと、`deploy-okd.mjs --snapshot-only`）が更新する。再デプロイは `node scripts/dashboard/deploy-okd.mjs --sha <confirmed merge>`。候補コードはすべて隔離環境（`scripts/dashboard/sandbox.mjs` または `experiments/10/sandbox-suite.sh`）で実行する。
+ダッシュボードは VM から配信している: http://192.168.200.48:8090/（user unit `axiom-dashboard-vm.service`、`scripts/dashboard/serve-vm.mjs`。描画は `axiom-dashboard-vm-render.timer` が30秒ごと。いまは `~/.config/axiom/experiments/11/` の暫定版で、v2 のページを含む検証済みマージができたら `scripts/dashboard/render-vm.mjs` に切り替える。[Experiment 11](experiment-11-dashboard-vm.md)）。OKD での公開は終了した。候補コードはすべて隔離環境（`scripts/dashboard/sandbox.mjs` または `experiments/10/sandbox-suite.sh`）で実行する。
 
+1. ダッシュボード v2 の画面を AXIOM のチケットで作る（lab project 1、`dashboard/v2/`。[Experiment 11 の次の作業](experiment-11-dashboard-vm.md#次の作業)）。
 1. 2件目以降の自己改善チケット（検証不合格からの自律復旧、同一プロジェクト内の並行実行）。自己改善のポリシーは保護側の Watcher テスト全件を回帰テストとして検証器が実行し、ゲートは回帰の合格を要求する（[記録](experiment-10-self-improvement.md#保護された回帰テスト2026-12-23)）。
-2. 境界ゲートの WORKFLOW 順序への依存をなくす。project 1・2 の project access token は 2027-01-15 に失効（更新は運用者に確認）。
+1. 境界ゲートの WORKFLOW 順序への依存をなくす。project 1・2 の project access token は 2027-01-15 に失効（更新は運用者に確認）。
 
 ## 未解決の課題
 

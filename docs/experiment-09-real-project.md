@@ -66,6 +66,8 @@
 
 読み方: 3 件という小さな標本で、自律完了率の差は統計的な主張にならない。Experiment 09 の主な成果は数値ではなく、実プロジェクトで初めて表に出た2つの欠陥（F1: 受け入れテストの過剰適合、F2: 信頼された側による候補コードの隔離外実行）を見つけて直したこと。どちらも journal の指標には現れない種類の欠陥で、独立レビューと実際の運用で見つかった。
 
+> 2026-12-23: OKD での公開は終了し、ダッシュボードは VM から配信する形に移った（[Experiment 11](experiment-11-dashboard-vm.md)）。以下の記述は Experiment 09 当時のもの。
+
 ## 結論（2026-12-23）
 
 ゴール（公開 URL での表示、マージされた SHA と公開中の SHA の一致、ダッシュボードに認証情報も journal も渡さない、部品を AXIOM のチケットで開発）は満たした。スナップショットは user timer `axiom-dashboard-snapshot.timer`（10 分ごと、`deploy-okd.mjs --snapshot-only`。デプロイ中の SHA の `parseSnapshot` で隔離コンテナ内で検査してから ConfigMap だけを更新する。他の SHA は拒否）で更新する。
