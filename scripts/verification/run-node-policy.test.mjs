@@ -390,6 +390,40 @@ test("a base run that reports nothing is unusable, never a verdict", (context) =
   assert.match(result.stderr, /base regression run reported no results/);
 });
 
+// Security review of 875af3b: on a base where a protected file crashes, TAP reports only one
+// file-level result named after the file. A candidate that exits early in that file's import path
+// reports the same name as ok; taking a failing base run's names would let it pass.
+test("a base run that fails is unusable, so an early exit cannot match a crashing base file", (context) => {
+  const crashingBase =
+    'if (process.argv.some((a) => a.includes("uses-double"))) throw new Error("base defect");\n' +
+    "export const double = (n: number) => n * 2;\n";
+  const evasive =
+    'if (process.argv.some((a) => a.includes("uses-double"))) process.exit(0);\n' + broken;
+  const { run } = fixture(context, {
+    policy: (shas) => ({
+      preservedPaths: ["src/uses-double.test.ts", "src/other.test.ts"],
+      runner: {
+        regressionTests: ["src/uses-double.test.ts", "src/other.test.ts"],
+        regressionNames: mainNames,
+        regressionNamesBase: shas[0],
+      },
+    }),
+    extraFiles: { "src/uses-double.test.ts": usesDouble, "src/other.test.ts": otherCaller },
+    history: [{ ...movedMain, "src/double.ts": crashingBase }, { "src/double.ts": evasive }],
+  });
+  const result = run();
+  assert.equal(result.status, 2, result.stderr + result.stdout);
+  assert.equal(result.stdout, "", "no report means no receipt can be published");
+  assert.match(result.stderr, /base regression run did not pass/);
+});
+
+test("a measured base is reported as passed", (context) => {
+  const report = JSON.parse(movedBaseFixture(context, correct).run().stdout);
+  assert.equal(report.regressionBasePassed, true);
+  const own = movedBaseFixture(context, correct, (s) => ({ regressionNamesBase: s[1] })).run();
+  assert.equal(JSON.parse(own.stdout).regressionBasePassed, undefined, "not measured");
+});
+
 test("with the trusted target head given, a candidate on another parent is never measured", (context) => {
   // A candidate could put its own commit under itself so that its "base" reports its names; the
   // job passes the target head it read from GitLab, and the verifier refuses any other parent.

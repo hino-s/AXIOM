@@ -93,10 +93,15 @@ test("on a base other than the policy's, the report's names must equal those mea
     regressionNames: ["a", "b", "c"],
     regressionBase: base,
     regressionExpectedNames: ["c", "b", "a"],
+    regressionBasePassed: true,
   };
   assert.equal(verdict(report(ok), moved), "passed");
   for (const [why, extra] of [
     ["failed", { regressionTestsPassed: false }],
+    // Names of a base run that failed (security review of 875af3b) or of an older verifier.
+    ["base run not reported as passed", { regressionBasePassed: undefined }],
+    ["base run failed", { regressionBasePassed: false }],
+    ["base run passed as a string", { regressionBasePassed: "true" }],
     ["measured on another base", { regressionBase: "d".repeat(40) }],
     ["measured on the policy's base", { regressionBase: policyBase }],
     ["no base", { regressionBase: undefined }],

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { loadPolicy } from "./policy.mjs";
+import { verifierTimeouts } from "./time-budget.mjs";
 
 // Independent verification for `node-test` policies. The candidate's files are read from Git
 // objects, staged with the verifier's protected acceptance test, and executed in a container
@@ -70,8 +71,9 @@ function cpuControllerAvailable() {
 const cpuLimit = cpuControllerAvailable() ? ["--cpus", "1"] : [];
 const limit = (text, size = 900) => (text.length > size ? text.slice(0, size - 1) + "…" : text);
 
-// `directory` is the staged tree mounted at /trial (the candidate's, or the base's).
-function execute(args, timeout = 120_000, directory = stage) {
+// `directory` is the staged tree mounted at /trial (the candidate's, or the base's). Every call
+// names its timeout from time-budget.mjs, which keeps their sum under the runner timeout.
+function execute(args, timeout, directory = stage) {
   const name = `axiom-verification-${randomUUID()}`;
   const mount =
     cli === "podman"
@@ -130,7 +132,10 @@ function execute(args, timeout = 120_000, directory = stage) {
     throw new Error("Isolated node command failed");
   } finally {
     try {
-      execFileSync(cli, ["rm", "-f", name], { stdio: "ignore", timeout: 10_000 });
+      execFileSync(cli, ["rm", "-f", name], {
+        stdio: "ignore",
+        timeout: verifierTimeouts.containerRemoval,
+      });
     } catch {
       /* already removed */
     }
@@ -213,14 +218,20 @@ try {
   chmodSync(join(stage, acceptanceName), 0o644);
   const nodeArgs = policy.runner.nodeArgs;
 
-  const acceptanceRun = execute([...nodeArgs, "--test", "--test-reporter=tap", acceptanceName]);
+  const acceptanceRun = execute(
+    [...nodeArgs, "--test", "--test-reporter=tap", acceptanceName],
+    verifierTimeouts.acceptance,
+  );
   const cases = topLevelResults(acceptanceRun.stdout);
   // The acceptance file always holds at least one case, and even a candidate that fails to load
   // is reported as a failing file. No TAP result at all means the runner itself did not work;
   // that must never become a verdict about the candidate.
   if (cases.length === 0) throw new Error("The acceptance run reported no results");
   const protectedAcceptance = cases.map(({ passed }) => passed);
-  const testRun = execute([...nodeArgs, "--test", ...policy.runner.candidateTests]);
+  const testRun = execute(
+    [...nodeArgs, "--test", ...policy.runner.candidateTests],
+    verifierTimeouts.candidateTests,
+  );
   const candidateTestsPassed = testRun.status === 0;
   // Protected regression tests (preserved files, so unchanged by the candidate), one file at a
   // time to stay within the container's process limit. Like the acceptance run, a run without
@@ -235,14 +246,16 @@ try {
       "--test-concurrency=1",
       ...regressionTests,
     ];
-    // Whether main's names must be measured on the candidate's base (see below). Every run's
-    // timeout together stays under the job's runner timeout (gitlab-verification-job.mjs), so the
-    // two regression runs share what one gets otherwise (the Watcher suite takes about 30 s).
+    // Whether main's names must be measured on the candidate's base (see below). The two
+    // regression runs then get a shorter timeout each, so that every run fits the job's runner
+    // timeout (time-budget.mjs).
     const measureBase =
       policy.runner.regressionNames !== undefined &&
       policy.runner.regressionNamesBase !== undefined &&
       base !== policy.runner.regressionNamesBase;
-    const regressionTimeout = measureBase ? 160_000 : 240_000;
+    const regressionTimeout = measureBase
+      ? verifierTimeouts.measuredRegression
+      : verifierTimeouts.regression;
     const run = execute(regressionArgs, regressionTimeout);
     const results = topLevelResults(run.stdout);
     if (results.length === 0) throw new Error("The regression run reported no results");
@@ -252,6 +265,10 @@ try {
     // files equal the base's, which the merge gate checks), and those names are expected instead.
     // The base is never the candidate's: the gate merges only onto a parent equal to its target
     // head and requires the report to name exactly that base.
+    // Only a base run in which every protected file ran and passed may define the names: when a
+    // file crashes or exits early, TAP reports one file-level result named after the file, and a
+    // candidate exiting early in that file's import path reports the same name as ok. A failing
+    // base is main's state, not the candidate's doing, so it is unusable, never a verdict.
     const namesBase = policy.runner.regressionNamesBase;
     let expected = policy.runner.regressionNames;
     let measured;
@@ -262,6 +279,11 @@ try {
       const baseRun = execute(regressionArgs, regressionTimeout, baseStage);
       const baseResults = topLevelResults(baseRun.stdout);
       if (baseResults.length === 0) throw new Error("The base regression run reported no results");
+      if (baseRun.status !== 0 || baseResults.some((result) => !result.passed))
+        throw new Error(
+          `The base regression run did not pass on ${base} (exit ${baseRun.status}, ` +
+            `${baseResults.filter((result) => !result.passed).length} failed results)`,
+        );
       measured = baseResults.map(({ name }) => name).sort();
       expected = measured;
     }
@@ -308,14 +330,17 @@ try {
   let format;
   if (policy.runner.formatCheck) {
     // Only the root configuration, one thread (the container's process limit), every file named.
-    const run = execute([
-      "/deps/node_modules/oxfmt/bin/oxfmt",
-      "--check",
-      "--threads=1",
-      "--disable-nested-config",
-      "--config=.oxfmtrc.json",
-      ...policy.paths,
-    ]);
+    const run = execute(
+      [
+        "/deps/node_modules/oxfmt/bin/oxfmt",
+        "--check",
+        "--threads=1",
+        "--disable-nested-config",
+        "--config=.oxfmtrc.json",
+        ...policy.paths,
+      ],
+      verifierTimeouts.format,
+    );
     // oxfmt reports unformatted files on stdout and parse errors on stderr.
     const lines = `${run.stdout}\n${run.stderr ?? ""}`.split("\n").map((line) => line.trim());
     const named = policy.paths.filter((path) =>
@@ -401,7 +426,11 @@ try {
         regressionCases: regression.cases,
         regressionNames: regression.names,
         ...(regression.base && { regressionBase: regression.base }),
-        ...(regression.measured && { regressionExpectedNames: regression.measured }),
+        ...(regression.measured && {
+          regressionExpectedNames: regression.measured,
+          // Reached only when the base run passed completely (else the run is unusable).
+          regressionBasePassed: true,
+        }),
       }),
       ...(format && { formatPassed: format.passed }),
       ...(failure && { failure }),
