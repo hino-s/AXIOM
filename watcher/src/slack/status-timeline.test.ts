@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 
 import {
+  gitLabIntentEvent,
+  gitLabObservationEvent,
   gitLabRequirementEvent,
   gitLabVerificationEvent,
   type GitLabReceipt,
@@ -157,7 +159,7 @@ const gitLabBinding = {
   policyVersion: "test-v1",
 };
 
-function requirementEvent(id: number, mrIid: number): TaskEvent {
+function requirementEvent(id: number, mrIid: number, generation = 1): TaskEvent {
   const { taskId, createdAt } = storedTimelineEvent();
   return {
     id,
@@ -166,7 +168,7 @@ function requirementEvent(id: number, mrIid: number): TaskEvent {
     type: gitLabRequirementEvent,
     body: JSON.stringify({
       kind: "requirement",
-      generation: 1,
+      generation,
       ...gitLabBinding,
       mrIid,
       taskId,
@@ -180,6 +182,7 @@ function verificationEvent(
   verification: "passed" | "failed",
   attempt?: number,
   failure?: GitLabReceipt["failure"],
+  generation = 1,
 ): TaskEvent {
   const { taskId, createdAt } = storedTimelineEvent();
   return {
@@ -196,7 +199,7 @@ function verificationEvent(
       verificationId: `verification-${id}`,
       verification,
       failure,
-      ...(attempt === undefined ? {} : { generation: 1, attempt }),
+      ...(attempt === undefined ? {} : { generation, attempt }),
     }),
   };
 }
@@ -267,6 +270,103 @@ it("loads only the MR number from the requirement with the greatest event id", a
 });
 
 const failure = { expected: "pass", observed: "old reason", reproduce: "npm test" };
+
+function mergeEvents(pass: TaskEvent) {
+  const intent = { ...pass, id: pass.id + 1, type: gitLabIntentEvent };
+  const confirmation = {
+    intentEventId: intent.id,
+    state: "confirmed",
+    mergedHead: JSON.parse(pass.body!).head,
+  };
+  const observed = {
+    ...intent,
+    id: intent.id + 1,
+    type: gitLabObservationEvent,
+    body: JSON.stringify(confirmation),
+  };
+  return { intent, confirmation, observed };
+}
+
+it("shows the confirmed first pass after the duration and before the proof link", async () => {
+  const pass = verificationEvent(3, 5, "passed", 1);
+  const { intent, observed } = mergeEvents(pass);
+  const blocks = await reloadBlocks(
+    [requirementEvent(2, 5), pass, intent, observed],
+    "https://h",
+    latestStart("2026-08-15T11:55:00Z"),
+  );
+  assert.deepEqual(blocks[2], {
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*MR !5*\n検証: 合格（1 回目、`3aaaaaaaaaaa`）\n所要: 5 分\nマージ: 確認済み（`3aaaaaaaaaaa`）\n<https://h/#ev-ENG-62|完了の証拠>",
+    },
+  });
+});
+
+it("shows the merged revision of the successful retry", async () => {
+  const pass = verificationEvent(4, 5, "passed", 2);
+  const { intent, observed } = mergeEvents(pass);
+  const blocks = await reloadBlocks([
+    requirementEvent(2, 5),
+    verificationEvent(3, 5, "failed", 1, failure),
+    pass,
+    intent,
+    observed,
+  ]);
+  assert.deepEqual(blocks[2], {
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*MR !5*\n検証: 合格（2 回目、`4aaaaaaaaaaa`）\nマージ: 確認済み（`4aaaaaaaaaaa`）",
+    },
+  });
+});
+
+it("keeps the verdict, duration and proof when the merge cannot be confirmed", async () => {
+  const pass = verificationEvent(3, 5, "passed", 1);
+  const { intent, confirmation, observed } = mergeEvents(pass);
+  const events = [requirementEvent(2, 5), pass];
+  const observe = (body: object) => [intent, { ...observed, body: JSON.stringify(body) }];
+  for (const tail of [
+    [],
+    [observed],
+    [intent],
+    observe({ intentEventId: intent.id, state: "unconfirmed", reason: "unavailable" }),
+    observe({ intentEventId: intent.id, state: "exhausted" }),
+    observe({ ...confirmation, mergedHead: "a".repeat(40) }),
+    observe({ ...confirmation, intentEventId: 99 }),
+    [{ ...intent, body: undefined }, observed],
+    [{ ...intent, body: "{" }, observed],
+    [{ ...intent, body: "{}" }, observed],
+  ]) {
+    const blocks = await reloadBlocks(
+      [...events, ...tail],
+      "https://h",
+      latestStart("2026-08-15T11:55:00Z"),
+    );
+    assert.deepEqual(blocks[2], {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: "*MR !5*\n検証: 合格（1 回目、`3aaaaaaaaaaa`）\n所要: 5 分\n<https://h/#ev-ENG-62|完了の証拠>",
+      },
+    });
+  }
+});
+
+it("does not attach a confirmed merge to a different MR selected by event id", async () => {
+  const pass = verificationEvent(3, 5, "passed", 1, undefined, 2);
+  const { intent, observed } = mergeEvents(pass);
+  const blocks = await reloadBlocks([
+    requirementEvent(2, 5, 2),
+    pass,
+    intent,
+    observed,
+    requirementEvent(6, 8),
+  ]);
+  assert.deepEqual(blocks[2], { type: "section", text: { type: "mrkdwn", text: "*MR !8*" } });
+});
 
 it("times the highest-id matching pass from the latest start even after a failure", async () => {
   const blocks = await reloadBlocks(
