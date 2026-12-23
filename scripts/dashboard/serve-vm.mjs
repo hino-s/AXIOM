@@ -24,7 +24,16 @@ export function createSiteServer({
   now = Date.now,
 }) {
   return createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://dashboard.invalid").pathname;
+    // Absolute-form targets such as `http://[/` make URL throw: answer 400, never reject.
+    let path;
+    try {
+      path = new URL(req.url ?? "/", "http://dashboard.invalid").pathname;
+    } catch {
+      res
+        .writeHead(400, { ...securityHeaders, "Content-Type": "text/plain; charset=utf-8" })
+        .end("bad request");
+      return;
+    }
     const head = req.method === "HEAD";
     if (req.method !== "GET" && !head) {
       res.writeHead(405, { ...securityHeaders, Allow: "GET, HEAD" }).end();

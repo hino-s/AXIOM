@@ -78,6 +78,26 @@ test("healthz reports when the page was rendered and whether it is fresh", async
   assert.equal((await (await request("/healthz")).json()).ok, false);
 });
 
+test("a malformed request target gets 400 and the server keeps serving", async (context) => {
+  const { connect } = await import("node:net");
+  const { request } = await withServer(context, { files: { "index.html": "x" } });
+  const port = Number(new URL((await request("/healthz")).url).port);
+  for (const target of ["http://[/", "http://a:99999/"]) {
+    const reply = await new Promise((resolve, reject) => {
+      const socket = connect(port, "127.0.0.1", () =>
+        socket.end(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`),
+      );
+      let data = "";
+      socket.on("data", (chunk) => (data += chunk));
+      socket.on("end", () => resolve(data));
+      socket.on("error", reject);
+      socket.setTimeout(3000, () => reject(new Error("no response")));
+    });
+    assert.match(reply, /^HTTP\/1\.1 400 /, target);
+  }
+  assert.equal((await request("/")).status, 200);
+});
+
 test("before the first render the server answers 503 without details", async (context) => {
   const { request } = await withServer(context);
   const res = await request("/");

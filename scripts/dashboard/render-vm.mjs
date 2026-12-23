@@ -49,12 +49,27 @@ export function confirmedHeadsOf(rows, service) {
   return heads.reverse();
 }
 
-/** The page is accepted only as a bounded HTML document with no script element. */
+// CSP (default-src 'none') stops scripts, frames, objects and every subresource fetch, but not
+// top-level navigation: a meta refresh or a link can still send viewers elsewhere with data in the
+// URL. So the page may not contain elements that navigate, load or submit, and every URL-bearing
+// attribute must be an in-page fragment ("#...").
+const forbiddenElements =
+  /<\s*(script|meta|link|base|iframe|frame|frameset|object|embed|applet|form|portal|svg|math|noscript|template)\b/i;
+const urlAttribute =
+  /[\s/"'](href|xlink:href|src|srcset|action|formaction|ping|poster|data|background|cite|longdesc|manifest|codebase)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]*))/gi;
+
+/** The page is accepted only as a bounded HTML document that cannot run, load or navigate. */
 export function validatePage(output) {
   if (typeof output !== "string" || output.length === 0) return "empty output";
   if (Buffer.byteLength(output) > maxPageBytes) return "page too large";
   if (!/^\s*<!doctype html>/i.test(output)) return "not an HTML document";
-  if (/<script\b/i.test(output)) return "page contains a script element";
+  const element = forbiddenElements.exec(output);
+  if (element) return `page contains a ${element[1].toLowerCase()} element`;
+  for (const match of output.matchAll(urlAttribute)) {
+    const value = (match[3] ?? match[4] ?? match[5] ?? "").trim();
+    if (!value.startsWith("#"))
+      return `page contains a ${match[1].toLowerCase()} that leaves the page`;
+  }
   return null;
 }
 
@@ -143,13 +158,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error("no confirmed head of lab project 1 contains the v2 page yet");
     process.exit(3);
   }
+  if (head !== heads[0])
+    console.error(
+      `newest confirmed head ${heads[0].slice(0, 12)} has no ${pagePath}; rendering with ${head.slice(0, 12)}`,
+    );
 
   const work = mkdtempSync(join(tmpdir(), "axiom-dashboard-render-"));
   try {
     execFileSync(
       "sh",
       ["-c", `git -C "$1" archive "$2" dashboard/v2 | tar -x -C "$3"`, "sh", repo, head, work],
-      { stdio: "ignore" },
+      { stdio: "ignore", timeout: 60_000 },
     );
     writeFileSync(join(work, "snapshot.json"), readFileSync(snapshotFile));
     writeFileSync(join(work, "render.mjs"), runnerSource);
