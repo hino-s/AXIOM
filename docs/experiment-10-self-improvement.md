@@ -214,7 +214,7 @@ Slack・Linear 連携（変更可能な範囲）の改善を、`axiom-self` イ�
 
 ### F8: 検証器が整形を確かめていなかった（修正済み）
 
-AXL-40（ステータスカードの MR 欄に、ダッシュボードの「完了の証拠」へのリンクを表示）は、17:34 に開始し、17:40 に初回の検証で合格して lab でマージされた（`d9a11d3`、journal id 643〜658）。ところが統合前の隔離環境の全検査では、整形の検査（`oxfmt`）だけが不合格だった（`watcher/src/slack/views/shared.ts` が未整形）。検証器は整形を見ていなかったため、リポジトリ自身の検査に通らない候補が lab でマージされた。共有 main には、検証済みの `d9a11d3` に Hermes が整形だけのコミット `4c12f14`（4 行）を足して入れた（MR !24 → `d658a00`）。lab のマージまでは人も Hermes も手を入れていないが、共有 main への統合には Hermes の修正コミットが必要だった。`human-interventions.jsonl` に AXL-40 の記録はなく（実行中のチケットにも受け入れテストにも触れていないため）、指標の定義上は自律完了に数えられている。
+AXL-40（ステータスカードの MR 欄に、ダッシュボードの「完了の証拠」へのリンクを表示）は、17:34 に開始し、17:40 に初回の検証で合格して lab でマージされた（`d9a11d3`、journal id 643〜658）。ところが統合前の隔離環境の全検査では、整形の検査（`oxfmt`）だけが不合格だった（`watcher/src/slack/views/shared.ts` が未整形）。検証器は整形を見ていなかったため、リポジトリ自身の検査に通らない候補が lab でマージされた。共有 main には、検証済みの `d9a11d3` に Hermes が整形だけのコミット `4c12f14`（4 行）を足して入れた（MR !24 → `d658a00`）。lab のマージまでは人も Hermes も手を入れていないが、共有 main への統合には Hermes の修正コミットが必要だった。この修正を `human-interventions.jsonl` に Hermes の操作（`actor: "hermes"`、`kind: "integration-fixup"`、`tasks: ["AXL-40"]`）として記録したので、指標上 AXL-40 は自律完了に数えない（全期間の自律完了は 27 → 26、journal id ≤ 827）。
 
 対策（`6faacb6`、レビュー指摘の修正 `1fc6037`、MR !25 → `0634afe`）:
 
@@ -239,8 +239,8 @@ AXL-41 以降の 8 件は、どれも整形だけの修正コミットなしで�
 | AXL-48   | タスクのスレッドの `@bot status <引数>` を Linear の Workpad にコピーしない | `a9e804a`               | 22:49:04 → 22:54:53（5.8 分） | MR !33 → `b7e00c0` |
 | AXL-49   | Workpad へのコピーで Slack のエスケープ（`&amp;` `&lt;` `&gt;`）を戻す      | `3ed3485`               | 23:02:13 → 23:07:30（5.3 分） | MR !35 → `0aba570` |
 
-- 「開始」は Watcher の `started`、「lab マージ」は `gitlab_merge_observed`（confirmed）の時刻。9 件とも journal の `gitlab_verification` は 1 件だけで、初回の検証で合格した。起票後に人も Hermes も受け入れテストやチケットに手を入れていない（初回合格、起票後の人・Hermes の編集なし）。AXL-49 はこの文書の作成中に lab でマージされ（journal id 811〜825）、共有 main に統合された（23:08:39）。AXL-49 の統合前のレビューと全検査の記録は、この文書では確かめていない。AXL-41〜49 の範囲の `journal-metrics.mjs --since 2026-12-23T18:20:00+09:00`（journal id ≤ 827）: GitLab 管理タスク 9、confirmed マージ 9、自律完了 9、検証の不合格 0、`retries` 0、手動の起動枠解放 0、人間の介入 0、運用エージェントの操作 0、リードタイム中央値 5.8 分・p90 6.7 分。検証の不合格がなかったので、これらは自律復旧の証拠にはならない。
-- 統合は AXL-41〜48 で毎回、(1) 候補を実行しない独立レビュー（静的、合格）、(2) `experiments/10/sandbox-suite.sh` による隔離環境の全検査（Watcher のテストは 435 件 → 477 件に増加、scripts 95 件、型検査・lint・整形・knip）、(3) 検証済みの lab コミットそのものを指定した共有 GitLab の MR、の順で行った。マージ後のツリーは検査したツリーと一致した。共有 main へのマージ時刻は、AXL-41 が 20:05（lab マージの約 1.5 時間後。Hermes が気付くのが遅れた。下記の運用の変更の理由）、AXL-42〜48 は lab マージの約 1〜2.5 分後。
+- 「開始」は Watcher の `started`、「lab マージ」は `gitlab_merge_observed`（confirmed）の時刻。9 件とも journal の `gitlab_verification` は 1 件だけで、初回の検証で合格した。起票後に人も Hermes も受け入れテストやチケットに手を入れていない（初回合格、起票後の人・Hermes の編集なし）。AXL-49（journal id 811〜825）も、独立の静的レビュー合格と隔離環境の全検査の合格（`suite-axl49.log`: Watcher 479、scripts 95）の後に共有 main に統合し（23:08:39）、Watcher は 23:09:58 に自動で再起動した（`auto-deploy.log`）。AXL-41〜49 の範囲の `journal-metrics.mjs --since 2026-12-23T18:20:00+09:00`（journal id ≤ 827）: GitLab 管理タスク 9、confirmed マージ 9、自律完了 9、検証の不合格 0、`retries` 0、手動の起動枠解放 0、人間の介入 0、運用エージェントの操作 0、リードタイム中央値 5.8 分・p90 6.7 分。検証の不合格がなかったので、これらは自律復旧の証拠にはならない。
+- 統合は毎回、(1) 候補を実行しない独立レビュー（静的、合格）、(2) `experiments/10/sandbox-suite.sh` による隔離環境の全検査（Watcher のテストは 435 件 → 479 件に増加、scripts 95 件、型検査・lint・整形・knip）、(3) 検証済みの lab コミットそのものを指定した共有 GitLab の MR、の順で行った。マージ後のツリーは検査したツリーと一致した。共有 main へのマージ時刻は、AXL-41 が 20:05（lab マージの約 1.5 時間後。Hermes が気付くのが遅れた。下記の運用の変更の理由）、AXL-42〜49 は lab マージの約 1〜2.5 分後。
 - 起票前の確認（F1・F6 の対策）: 9 件とも本物の検証器で、参照実装 8/8、チケットの文面だけを見て書いた独立の別実装 8/8、変更前の main 0/8 を確かめてから起票した。AXL-41 は最初の確認で main が 4/8 だった。「表示しない」ことだけを確かめるテストは、何もしない実装（変更前の main）でも通るためで、各テストの冒頭に「正しい入力では表示される」ことの確認を加えてから起票した。
 
 ### AXL-46 が持ち込み、AXL-48 が直した欠陥
@@ -256,7 +256,7 @@ AXL-48 の統合前の全検査で、AXL-48 が触れていない保護テスト
 AXL-41 は 18:31 に lab でマージされていたが、Hermes が気付いたのはユーザーに「どう？」と聞かれた 20:10 で、その間キューも空だった。ユーザーから「毎回チェックを入れないと進まない」と指摘された。原因は、Hermes が会話のターンの中でしか動かないのに、起票後に自分を起こす仕掛けを置いていなかったことと、Watcher の再起動をユーザーのターン待ちにしていたこと。次を `~/.config/axiom/` に追加した（いずれもリポジトリ外の運用スクリプト）。
 
 - `pulse.mjs`: journal と両インスタンスの状態 API を読むだけのスクリプト。lab のマージ確認（MERGED）、検証の不合格、運用通知、両インスタンスが一定時間空き（QUEUE_EMPTY）、タイムアウトのどれかで終了し、Hermes のバックグラウンドジョブの終了通知で Hermes を起こす。
-- `axiom-auto-deploy.timer`（2 分ごと）→ `auto-deploy-watcher.sh`: `~/axiom` の HEAD が Watcher の起動時から `watcher/` を変えていて、両インスタンスの `running` と `retrying` が空のときだけ Watcher を再起動する（記録は `worklog/auto-deploy.log`。21:26〜22:59 に 8 回）。`~/axiom` に入るのはレビュー済みで MR 経由の main だけなので、新しいものを本番に入れる仕組みではなく、人のターン待ちをなくすだけである。
+- `axiom-auto-deploy.timer`（2 分ごと）→ `auto-deploy-watcher.sh`: `~/axiom` の HEAD が Watcher の起動時から `watcher/` を変えていて、両インスタンスの `running` と `retrying` が空のときだけ Watcher を再起動する（記録は `worklog/auto-deploy.log`。21:26〜23:09 に 9 回）。`~/axiom` に入るのはレビュー済みで MR 経由の main だけなので、新しいものを本番に入れる仕組みではなく、人のターン待ちをなくすだけである。
 - `experiments/10/integrate-lab.mjs`: マージ結果のツリーの再確認、ブランチの push、SHA を指定した MR のマージ、ツリーの確認、両インスタンスが空のときの `~/axiom` の早送りを1回で行う。
 - `experiments/10/fetch-lab-main.mjs`: lab project 2 の main を `~/axiom-dev` の `refs/remotes/lab2/main` に取得する（トークンはコマンドラインに出さず環境変数のヘッダーで渡す）。
 - `experiments/10/prefile-check.sh`: 起票前の確認（変更前の lab main から回帰の期待結果名を取り、参照実装・別実装・main を本物の検証器で検証）をまとめたもの。
@@ -264,7 +264,8 @@ AXL-41 は 18:31 に lab でマージされていたが、Hermes が気付いた
 ### 残る限界
 
 - 整形の検査（F8 の再レビューの非ブロッキング指摘、未対応）: 極端に深い入れ子などで `oxfmt` 自体が異常終了（segfault）すると、報告がないので「使用不能」になり、無制限の再ディスパッチに戻る。読めないファイルは名前が挙がらない。変更可能なパスに JS/TS 以外（`oxfmt` が扱わない種類）があると、件数が合わないので毎回「使用不能」になる（現在の自己改善ポリシーの変更可能なファイルはすべて TS）。
-- 運用スクリプトの弱点: `prefile-check.sh` は `~/.hermes/cache/scratch/policy-flag.mjs` を呼ぶ（scratch は 24 時間使わないと消える）。`fetch-lab-main.mjs` は読み取りに lab project 2 のマージ用トークン（`gitlab-axiom-merge.token`）を使っており、最小権限ではない（読み取り専用の `gitlab-axiom-watcher-read.token` に替えるべき）。`axiom-auto-deploy.timer` の結果は状態確認（`axiom-status.mjs`）に出ない。
+- Slack のスレッドから実装エージェントへの指示（AXL-49 のレビューの指摘。AXL-49 以前からあり、AXL-49 は変えていない）: タスクのスレッドへの返信は Linear の Workpad にコピーされ、実装エージェント（Codex）はそれを読む。したがって、タスクのスレッドに書き込める人は誰でもエージェントに指示できる。
+- 運用スクリプトの弱点: `fetch-lab-main.mjs` は読み取りに lab project 2 のマージ用トークン（`gitlab-axiom-merge.token`）を使っており、最小権限ではない（読み取り専用の `gitlab-axiom-watcher-read.token` に替えるべき）。`axiom-auto-deploy.timer` の結果は状態確認（`axiom-status.mjs`）に出ない。
 - F4（同じプロセスでの判定は意図的な偽装に頑健ではない）と、統合後の実行時の権限は変わらない。統合前の独立レビューが唯一の統制である。
 
 ## 次の作業
