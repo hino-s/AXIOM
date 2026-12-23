@@ -202,7 +202,7 @@ try {
   if (regressionTests.length) {
     const run = execute(
       [...nodeArgs, "--test", "--test-reporter=tap", "--test-concurrency=1", ...regressionTests],
-      300_000,
+      240_000,
     );
     const results = topLevelResults(run.stdout);
     if (results.length === 0) throw new Error("The regression run reported no results");
