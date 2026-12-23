@@ -72,6 +72,15 @@ export function buildSnapshotV2(input) {
   }
 
   const taskEntries = [];
+  // "<instance>:<identifier>" of every ticket a Symphony instance reports as running right now.
+  const runningNow = new Set(
+    instances.flatMap((inst) =>
+      (Array.isArray(inst.state?.running) ? inst.state.running : [])
+        .map((r) => r?.issue_identifier)
+        .filter((id) => typeof id === "string" && /^[A-Z]+-\d+$/.test(id))
+        .map((id) => `${inst.name}:${id}`),
+    ),
+  );
   for (const t of tasks) {
     const identifier = identifierOf(t.id);
     const instance = String(t.id).split(":")[0];
@@ -94,7 +103,13 @@ export function buildSnapshotV2(input) {
     const acceptance =
       passedAttempt?.report?.protectedAcceptance ?? attempts.at(-1)?.report?.protectedAcceptance;
     const merged = Boolean(mergeEvent);
-    const active = !merged && t.linear_state_type === "started";
+    // Active: Symphony is running it now (authoritative), or Linear still has it in Todo/In Progress
+    // (Symphony runs tickets while Linear says Todo, and moves them to In Review at the end).
+    const active =
+      !merged &&
+      (runningNow.has(`${instance}:${identifier}`) ||
+        t.linear_state_type === "started" ||
+        t.linear_state_type === "unstarted");
     taskEntries.push({
       identifier,
       title: String(t.title).slice(0, 200),
