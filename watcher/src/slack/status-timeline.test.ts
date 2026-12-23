@@ -29,6 +29,97 @@ function timelineText(...events: [StatusCardEvent, ...StatusCardEvent[]]) {
   return timeline.text.text;
 }
 
+it("escapes an unchanged status once in the heading and the recording start", () => {
+  const blocks = buildStatusCard({
+    events: [transition("A&B <x>", "A&B <x>", "2026-08-15T09:05")],
+    facts: {},
+  });
+  assert.deepEqual(blocks[0], {
+    type: "section",
+    text: { type: "mrkdwn", text: "*A&amp;B &lt;x&gt;*" },
+  });
+  assert.deepEqual(blocks.at(-1), {
+    type: "section",
+    text: { type: "mrkdwn", text: "*Timeline*\n09:05\u2003A&amp;B &lt;x&gt;（記録開始）" },
+  });
+});
+
+it("uses the last supplied event for the start and the first for the heading and fields", () => {
+  const blocks = buildStatusCard({
+    events: [
+      {
+        ...transition("In Progress", "In Progress", "2026-08-15T11:00"),
+        source: { type: "automatic", label: "Running" },
+      },
+      transition("Todo", "Todo", "2026-08-15T09:00"),
+      transition("Backlog", "Backlog", "2026-08-15T09:45"),
+    ],
+    facts: {},
+  });
+  assert.deepEqual(blocks, [
+    { type: "section", text: { type: "mrkdwn", text: "*In Progress*" } },
+    {
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: "*Event*\nRunning" },
+        { type: "mrkdwn", text: "*Updated at*\n`11:00`" },
+      ],
+    },
+    { type: "divider" },
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: "*Timeline*\n09:45\u2003Backlog（記録開始）" },
+    },
+  ]);
+});
+
+it("keeps only real transitions in the timeline under an unchanged heading", () => {
+  const blocks = buildStatusCard({
+    events: [
+      transition("Todo", "Todo", "2026-08-15T12:00"),
+      transition("Backlog", "Todo", "2026-08-15T11:00"),
+      transition("Backlog", "Backlog", "2026-08-15T10:00"),
+    ],
+    facts: {},
+  });
+  assert.deepEqual(blocks[0], { type: "section", text: { type: "mrkdwn", text: "*Todo*" } });
+  assert.deepEqual(blocks.at(-1), {
+    type: "section",
+    text: { type: "mrkdwn", text: "*Timeline*\n11:00\u2003Backlog → Todo" },
+  });
+});
+
+it("compares status names exactly, including case, whitespace and empty strings", () => {
+  for (const [from, to, heading, row] of [
+    ["A&B", "<QA>", "*A&amp;B → &lt;QA&gt;*", "A&amp;B → &lt;QA&gt;"],
+    ["Todo", "todo", "*Todo → todo*", "Todo → todo"],
+    ["Todo", "Todo ", "*Todo → Todo *", "Todo → Todo "],
+    ["", "", "**", "（記録開始）"],
+  ] as const) {
+    const blocks = buildStatusCard({
+      events: [transition(from, to, "2026-08-15T09:12")],
+      facts: {},
+    });
+    assert.deepEqual(blocks[0], { type: "section", text: { type: "mrkdwn", text: heading } });
+    assert.deepEqual(blocks.at(-1), {
+      type: "section",
+      text: { type: "mrkdwn", text: `*Timeline*\n09:12\u2003${row}` },
+    });
+  }
+});
+
+it("counts the recording start and newline toward the 2,900 character limit", () => {
+  const status = "x".repeat(2_900 - "09:05\u2003（記録開始）\n".length);
+  assert.equal(
+    timelineText(transition(status, status, "2026-08-15T09:05")),
+    `*Timeline*\n09:05\u2003${status}（記録開始）`,
+  );
+  assert.equal(
+    timelineText(transition(status + "x", status + "x", "2026-08-15T09:05")),
+    "*Timeline*\n\n…",
+  );
+});
+
 it("times consecutive transitions across unchanged events and leaves the oldest row bare", () => {
   const timeline = timelineText(
     transition("In Progress", "In Review", "2026-08-15T09:30"),
@@ -343,6 +434,50 @@ async function reloadBlocks(
     else process.env.WATCHER_DASHBOARD_URL = previous;
   }
 }
+
+it("reloads the recording start without changing the stored fallback text", async () => {
+  const anchor = {
+    ...storedTimelineEvent(),
+    fromStatus: "In Progress",
+    createdAt: "2026-08-15T09:30",
+    slackThreadTs: "20.000",
+    body: "*Started*",
+  };
+  const store = {
+    getTask: () => ({ id: anchor.taskId, parentChannelId: "C123" }),
+    getLatestDeliveredEventsByType: () => [anchor],
+    getLatestDeliveredStatusChanges: () => [],
+    getGitLabTaskEvents: () => [],
+  } as unknown as WatcherStore;
+  const updates: unknown[] = [];
+  const client = {
+    chat: { update: async (message: unknown) => updates.push(message) },
+  } as unknown as SlackClient;
+
+  assert.equal(await reloadStatusTimeline(client, store, anchor.taskId), true);
+  assert.deepEqual(updates, [
+    {
+      channel: "C123",
+      ts: "20.000",
+      text: "*Started*",
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text: "*In Progress*" } },
+        {
+          type: "section",
+          fields: [
+            { type: "mrkdwn", text: "*Event*\nStarted" },
+            { type: "mrkdwn", text: "*Updated at*\n`09:30`" },
+          ],
+        },
+        { type: "divider" },
+        {
+          type: "section",
+          text: { type: "mrkdwn", text: "*Timeline*\n09:30\u2003In Progress（記録開始）" },
+        },
+      ],
+    },
+  ]);
+});
 
 it("reloads durations while preserving the latest heading, fields and fallback text", async () => {
   const anchor = {

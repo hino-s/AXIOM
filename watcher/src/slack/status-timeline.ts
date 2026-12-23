@@ -217,7 +217,10 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*${escapeSlack(latest.fromStatus)} → ${escapeSlack(latest.toStatus)}*`,
+        text:
+          latest.fromStatus === latest.toStatus
+            ? `*${escapeSlack(latest.toStatus)}*`
+            : `*${escapeSlack(latest.fromStatus)} → ${escapeSlack(latest.toStatus)}*`,
       },
     },
   ];
@@ -255,6 +258,10 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
       const duration = formatStatusDuration(event, changes[index + 1]);
       return `${formatTimelineTime(occurredAt)}\u2003${escapeSlack(fromStatus)} → ${escapeSlack(toStatus)}${attribution}${duration}`;
     });
+  if (lines.length === 0) {
+    const { occurredAt, toStatus } = card.events[card.events.length - 1];
+    lines.push(`${formatTimelineTime(occurredAt)}\u2003${escapeSlack(toStatus)}（記録開始）`);
+  }
   const timeline = truncateTimeline(lines);
   return [
     ...blocks,
