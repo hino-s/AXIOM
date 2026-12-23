@@ -9,9 +9,53 @@ import {
   buildTaskCard,
   buildThreadMessage,
   buildThreadMessageBlocks,
+  dashboardProofUrl,
   formatMergeRequestField,
   STATUS_SUMMARY_STATUSES,
 } from "./views.ts";
+
+describe("dashboardProofUrl", () => {
+  it("preserves the host, port and path and removes all trailing slashes", () => {
+    assert.equal(
+      dashboardProofUrl("http://192.168.200.48:8090/", "AXL-39"),
+      "http://192.168.200.48:8090/#ev-AXL-39",
+    );
+    assert.equal(
+      dashboardProofUrl("https://h/team//dashboard///", "ENG2-105"),
+      "https://h/team//dashboard/#ev-ENG2-105",
+    );
+    assert.equal(dashboardProofUrl("http://h", "A-1"), "http://h/#ev-A-1");
+  });
+
+  it("requires an HTTP(S) host and rejects unsafe characters, queries and fragments", () => {
+    for (const base of [undefined, "", "h", "ftp://h", "HTTPS://h", "http://", "https:///path"]) {
+      assert.equal(dashboardProofUrl(base, "AXL-39"), undefined, base);
+    }
+    for (const char of [" ", "\t", "\n", "<", ">", "|", "#", "?"]) {
+      const base = `https://h/path${char}x/`;
+      assert.equal(dashboardProofUrl(base, "AXL-39"), undefined, base);
+    }
+  });
+
+  it("requires an uppercase issue key and a positive number without leading zeros", () => {
+    for (const id of [
+      "",
+      "1A-1",
+      "axl-9",
+      "Ax-1",
+      "A_B-1",
+      "A-0",
+      "A-09",
+      "A-",
+      "A--1",
+      "A-1.5",
+      " A-1",
+      "A-1\n",
+    ]) {
+      assert.equal(dashboardProofUrl("https://h", id), undefined, id);
+    }
+  });
+});
 
 describe("formatMergeRequestField", () => {
   const head = "0123456789abcdef0123456789abcdef01234567";
@@ -22,6 +66,25 @@ describe("formatMergeRequestField", () => {
     assert.equal(
       formatMergeRequestField({ iid: 3, head, url }),
       `*MR !3*\nhead \`0123456789ab\`\n<${url}|Open merge request>`,
+    );
+  });
+
+  it("places the proof link last with or without a head and MR link", () => {
+    assert.equal(
+      formatMergeRequestField({ iid: 5, proofUrl: "http://h:8090/#ev-AXL-9" }),
+      "*MR !5*\n<http://h:8090/#ev-AXL-9|完了の証拠>",
+    );
+    const proofUrl = "https://h/path?x=1#ev-AXL-9";
+    assert.equal(
+      formatMergeRequestField({ iid: 3, head, url, proofUrl }),
+      `*MR !3*\nhead \`0123456789ab\`\n<${url}|Open merge request>\n<${proofUrl}|完了の証拠>`,
+    );
+  });
+
+  it("checks only the HTTP(S) prefix and Slack delimiters for a supplied proof link", () => {
+    assert.equal(
+      formatMergeRequestField({ iid: 1, url: "http://", proofUrl: "https://" }),
+      "*MR !1*\n<https://|完了の証拠>",
     );
   });
 
@@ -44,10 +107,14 @@ describe("formatMergeRequestField", () => {
 
   it("omits non-HTTP links, whitespace and Slack delimiters while keeping the head", () => {
     const unsafe = [" ", "\t", "\n", "<", ">", "|label"].map((suffix) => url + suffix);
-    for (const invalid of ["ftp://gitlab.example", "prefix" + url, ...unsafe]) {
+    for (const invalid of ["", "ftp://gitlab.example", "prefix" + url, ...unsafe]) {
       assert.equal(
         formatMergeRequestField({ iid: 3, head, url: invalid }),
         "*MR !3*\nhead `0123456789ab`",
+      );
+      assert.equal(
+        formatMergeRequestField({ iid: 3, head, url, proofUrl: invalid }),
+        `*MR !3*\nhead \`0123456789ab\`\n<${url}|Open merge request>`,
       );
     }
   });
@@ -55,6 +122,7 @@ describe("formatMergeRequestField", () => {
   it("rejects any iid that is not a positive integer", () => {
     for (const iid of [0, -1, 1.5, NaN, Infinity]) {
       assert.throws(() => formatMergeRequestField({ iid }), RangeError);
+      assert.throws(() => formatMergeRequestField({ iid, proofUrl: "https://h" }), RangeError);
     }
   });
 });

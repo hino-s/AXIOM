@@ -12,6 +12,7 @@ import { resolveSlackDisplayName } from "./users.ts";
 import { escapeSlack, truncate } from "./view-formatting.ts";
 import {
   buildTextSection,
+  dashboardProofUrl,
   formatMergeRequestField,
   formatParentPullRequestField,
   type MergeRequestFact,
@@ -293,7 +294,10 @@ function loadStatusCardFacts(store: WatcherStore, task: Task): StatusCardFacts {
   if (!latest?.body) return facts;
   try {
     const { mrIid } = parseGitLabRequirement(JSON.parse(latest.body));
-    return { ...facts, mergeRequest: { iid: mrIid } };
+    const mergeRequest: MergeRequestFact = { iid: mrIid };
+    const proofUrl = dashboardProofUrl(process.env.WATCHER_DASHBOARD_URL, task.issueIdentifier);
+    if (proofUrl) mergeRequest.proofUrl = proofUrl;
+    return { ...facts, mergeRequest };
   } catch {
     return facts;
   }
