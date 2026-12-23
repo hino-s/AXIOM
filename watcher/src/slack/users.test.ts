@@ -1,9 +1,104 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { resolveSlackAssigneeId, resolveSlackAssigneeLabels } from "./users.ts";
+import {
+  resolveSlackAssignee,
+  resolveSlackAssigneeId,
+  resolveSlackAssigneeLabels,
+} from "./users.ts";
 
 describe("Slack users", () => {
+  it("counts distinct active IDs across every page and preserves the input name", async () => {
+    const pages = [
+      [
+        { id: "U1", name: "hiroppy", real_name: "Solo" },
+        { id: "U2", name: "tanaka", deleted: true },
+        { id: "U3", name: "tanaka", is_bot: true },
+        { id: "U4", name: "tanaka", is_app_user: true },
+      ],
+      [
+        { id: "U5", profile: { real_name: "HIROPPY" } },
+        { id: "USLACKBOT", name: "tanaka" },
+        { name: "tanaka" },
+      ],
+      [
+        { id: "U1", name: "solo", profile: { display_name: "Solo" } },
+        { id: "U6", name: "Tanaka2" },
+      ],
+    ];
+    const requests: Array<{ limit?: number; cursor?: string }> = [];
+    const client = {
+      users: {
+        async info() {
+          return { ok: true };
+        },
+        async list(args: { limit?: number; cursor?: string }) {
+          requests.push(args);
+          const page = Number(args.cursor ?? 0);
+          return {
+            ok: true,
+            members: pages[page],
+            response_metadata: { next_cursor: page < 2 ? String(page + 1) : "" },
+          };
+        },
+      },
+    };
+
+    for (const [input, expected] of [
+      ["@Tanaka", { kind: "not-found", name: "Tanaka" }],
+      ["@@Ta`na`ka", { kind: "not-found", name: "@Ta`na`ka" }],
+      ["Hiroppy", { kind: "ambiguous", name: "Hiroppy" }],
+      ["@SOLO", { kind: "resolved", id: "U1" }],
+    ] as const) {
+      requests.length = 0;
+      assert.deepEqual(await resolveSlackAssignee(client, input), expected);
+      assert.deepEqual(requests, [
+        { limit: 200 },
+        { limit: 200, cursor: "1" },
+        { limit: 200, cursor: "2" },
+      ]);
+    }
+    assert.equal(await resolveSlackAssigneeId(client, "Tanaka"), undefined);
+  });
+
+  it("distinguishes unavailable lookups and missing senders from no matches", async () => {
+    const users = {
+      async info() {
+        return { ok: true };
+      },
+    };
+    assert.deepEqual(await resolveSlackAssignee({}, "Tanaka"), { kind: "invalid" });
+    assert.deepEqual(await resolveSlackAssignee({ users }, "Tanaka"), { kind: "invalid" });
+    const failure = new Error("users.list failed");
+    const client = {
+      users: {
+        ...users,
+        async list() {
+          throw failure;
+        },
+      },
+    };
+    assert.deepEqual(await resolveSlackAssignee(client, "Me"), { kind: "invalid" });
+    assert.equal(await resolveSlackAssigneeId(client, "ME", "U123"), "U123");
+    await assert.rejects(resolveSlackAssignee(client, "Tanaka"), failure);
+  });
+
+  it("rejects malformed Slack markup even when it matches a username", async () => {
+    for (const name of ["<#C123|general>", "<!subteam^s123>"]) {
+      const client = {
+        users: {
+          async info() {
+            return { ok: true };
+          },
+          async list() {
+            return { ok: true, members: [{ id: "U123", name }] };
+          },
+        },
+      };
+      assert.equal(await resolveSlackAssigneeId(client, name), undefined);
+    }
+  });
+
   it("resolves mentions, me, and a bare username", async () => {
     const cursors: Array<string | undefined> = [];
     const client = {

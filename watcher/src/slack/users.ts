@@ -3,19 +3,35 @@ import type { SlackClient } from "./client-types.ts";
 
 const USERS_PAGE_SIZE = 200;
 
+type SlackAssigneeResolution =
+  | { kind: "resolved"; id: string }
+  | { kind: "invalid" }
+  | { kind: "not-found" | "ambiguous"; name: string };
+
 export async function resolveSlackAssigneeId(
   client: Pick<SlackClient, "users">,
   value: string,
   currentUserId?: string,
 ): Promise<string | undefined> {
+  const result = await resolveSlackAssignee(client, value, currentUserId);
+  return result.kind === "resolved" ? result.id : undefined;
+}
+
+export async function resolveSlackAssignee(
+  client: Pick<SlackClient, "users">,
+  value: string,
+  currentUserId?: string,
+): Promise<SlackAssigneeResolution> {
   const mentionedAssigneeId = slackAssigneeIdFromMention(value);
-  if (mentionedAssigneeId) return mentionedAssigneeId;
-  if (value.toLowerCase() === "me") return currentUserId;
+  if (mentionedAssigneeId) return { kind: "resolved", id: mentionedAssigneeId };
+  if (value.toLowerCase() === "me") {
+    return currentUserId ? { kind: "resolved", id: currentUserId } : { kind: "invalid" };
+  }
 
-  const normalizedValue = value.replace(/^@/, "").toLowerCase();
-  if (!normalizedValue) return undefined;
-  if (!client.users?.list) return undefined;
+  const name = value.replace(/^@/, "");
+  if (value.startsWith("<") || !name || !client.users?.list) return { kind: "invalid" };
 
+  const normalizedValue = name.toLowerCase();
   const matchingUserIds = new Set<string>();
   let cursor: string | undefined;
 
@@ -40,15 +56,17 @@ export async function resolveSlackAssigneeId(
         member.profile?.display_name,
         member.profile?.real_name,
       ];
-      if (names.some((name) => name?.toLowerCase() === normalizedValue)) {
+      if (names.some((candidate) => candidate?.toLowerCase() === normalizedValue)) {
         matchingUserIds.add(member.id);
       }
     }
     cursor = response.response_metadata?.next_cursor || undefined;
   } while (cursor);
 
-  if (matchingUserIds.size !== 1) return undefined;
-  return matchingUserIds.values().next().value;
+  if (matchingUserIds.size === 0) return { kind: "not-found", name };
+  if (matchingUserIds.size > 1) return { kind: "ambiguous", name };
+  const [id] = matchingUserIds;
+  return { kind: "resolved", id };
 }
 
 export async function resolveSlackDisplayName(
