@@ -99,7 +99,53 @@ describe("formatMergeRequestField", () => {
     );
   });
 
-  it("omits only the verification line when any verification field is invalid", () => {
+  it("shows only the first nonblank reason line after a failure and before both links", () => {
+    const proofUrl = "https://h/#ev-AXL-9";
+    const reason = "\n \t\r\n  `npm test` <failed> & *exit_1* ~again~  \r\nignored";
+    const failed = { ...verification, passed: false, reason };
+    assert.equal(
+      formatMergeRequestField({ iid: 3, head, verification: failed, url, proofUrl }),
+      [
+        "*MR !3*",
+        "head `0123456789ab`",
+        "検証: 不合格（2 回目、`56c06d2f2bdd`）",
+        "理由: 'npm test' &lt;failed&gt; &amp; ＊exit＿1＊ ～again～",
+        `<${url}|Open merge request>`,
+        `<${proofUrl}|完了の証拠>`,
+      ].join("\n"),
+    );
+  });
+
+  it("keeps 80 UTF-16 units before escaping and adds an ellipsis only for longer lines", () => {
+    for (const [reason, expected] of [
+      ["あ".repeat(80), "あ".repeat(80)],
+      ["x".repeat(81), "x".repeat(80) + "…"],
+      ["😀".repeat(40) + "x", "😀".repeat(40) + "…"],
+      ["&".repeat(80), "&amp;".repeat(80)],
+      ["&".repeat(81), "&amp;".repeat(80) + "…"],
+    ]) {
+      assert.equal(
+        formatMergeRequestField({ iid: 3, verification: { passed: false, head, reason } }),
+        `*MR !3*\n検証: 不合格（\`0123456789ab\`）\n理由: ${expected}`,
+      );
+    }
+  });
+
+  it("omits the reason for a pass or a blank or non-string reason", () => {
+    assert.equal(
+      formatMergeRequestField({ iid: 3, verification: { ...verification, reason: "old" } }),
+      formatMergeRequestField({ iid: 3, verification }),
+    );
+    for (const reason of ["", " \r\n\t ", null, 42, true, ["error"], {}]) {
+      const failed = { passed: false, head, reason } as VerificationFact;
+      assert.equal(
+        formatMergeRequestField({ iid: 3, verification: failed }),
+        "*MR !3*\n検証: 不合格（`0123456789ab`）",
+      );
+    }
+  });
+
+  it("omits the verdict and reason when the verification is invalid", () => {
     const mr = { iid: 3, head, url, proofUrl: "https://h/#ev-AXL-9" };
     const invalidAttempts = [0, -1, 1.5, NaN, Infinity, "2", null];
     const invalid = [
@@ -110,6 +156,9 @@ describe("formatMergeRequestField", () => {
       { passed: true, head: null },
       ...invalidHeads.map((head) => ({ passed: true, head })),
       ...invalidAttempts.map((attempt) => ({ passed: true, head, attempt })),
+      { passed: false, head: head.toUpperCase(), reason: "invalid head" },
+      { passed: false, head, attempt: 0, reason: "invalid attempt" },
+      { passed: 0, head, reason: "invalid verdict" },
     ];
     for (const value of invalid) {
       assert.equal(

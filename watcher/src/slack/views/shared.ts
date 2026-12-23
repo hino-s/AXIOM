@@ -95,6 +95,7 @@ export interface VerificationFact {
   passed: boolean;
   head: string;
   attempt?: number;
+  reason?: string;
 }
 
 export interface MergeRequestFact {
@@ -103,6 +104,24 @@ export interface MergeRequestFact {
   head?: string;
   verification?: VerificationFact;
   proofUrl?: string;
+}
+
+export function firstNonEmptyLine(value: string): string | undefined {
+  for (const line of value.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
+function formatVerificationReason(line: string): string {
+  const text = line.length > 80 ? `${line.slice(0, 80)}…` : line;
+  const plain = text
+    .replaceAll("`", "'")
+    .replaceAll("*", "＊")
+    .replaceAll("_", "＿")
+    .replaceAll("~", "～");
+  return escapeSlack(plain);
 }
 
 export function formatMergeRequestField(mergeRequest: MergeRequestFact): string {
@@ -121,6 +140,10 @@ export function formatMergeRequestField(mergeRequest: MergeRequestFact): string 
     const verdict = verification.passed ? "合格" : "不合格";
     const prefix = attempt === undefined ? "" : `${attempt} 回目、`;
     lines.push(`検証: ${verdict}（${prefix}\`${verification.head.slice(0, 12)}\`）`);
+    if (!verification.passed && typeof verification.reason === "string") {
+      const reason = firstNonEmptyLine(verification.reason);
+      if (reason) lines.push(`理由: ${formatVerificationReason(reason)}`);
+    }
   }
   if (url && /^https?:\/\/[^\s<>|]+$/.test(url)) lines.push(`<${url}|Open merge request>`);
   if (proofUrl && /^https?:\/\/[^\s<>|]*$/.test(proofUrl)) lines.push(`<${proofUrl}|完了の証拠>`);

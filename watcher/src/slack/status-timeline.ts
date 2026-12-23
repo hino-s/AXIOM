@@ -18,6 +18,7 @@ import { escapeSlack, truncate } from "./view-formatting.ts";
 import {
   buildTextSection,
   dashboardProofUrl,
+  firstNonEmptyLine,
   formatMergeRequestField,
   formatParentPullRequestField,
   type MergeRequestFact,
@@ -320,11 +321,14 @@ function verificationForMr(body: string | undefined, mrIid: number): Verificatio
   try {
     const receipt = parseGitLabReceipt(JSON.parse(body));
     if (receipt.mrIid !== mrIid) return undefined;
-    const { verification, head, attempt } = receipt;
+    const { verification, head, attempt, failure } = receipt;
+    const reason =
+      verification === "failed" && failure ? firstNonEmptyLine(failure.observed) : undefined;
     return {
       passed: verification === "passed",
       head,
       ...(attempt === undefined ? {} : { attempt }),
+      ...(reason ? { reason } : {}),
     };
   } catch {
     return undefined;

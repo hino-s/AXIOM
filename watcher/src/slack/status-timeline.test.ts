@@ -4,6 +4,7 @@ import { it } from "node:test";
 import {
   gitLabRequirementEvent,
   gitLabVerificationEvent,
+  type GitLabReceipt,
 } from "../domain/gitlab-reconciliation.ts";
 import type { TaskEvent } from "../domain/task.ts";
 import type { WatcherStore } from "../persistence/store.ts";
@@ -177,6 +178,7 @@ function verificationEvent(
   mrIid: number,
   verification: "passed" | "failed",
   attempt?: number,
+  failure?: GitLabReceipt["failure"],
 ): TaskEvent {
   const { taskId, createdAt } = storedTimelineEvent();
   return {
@@ -192,6 +194,7 @@ function verificationEvent(
       base: "b".repeat(40),
       verificationId: `verification-${id}`,
       verification,
+      failure,
       ...(attempt === undefined ? {} : { generation: 1, attempt }),
     }),
   };
@@ -251,13 +254,31 @@ it("loads only the MR number from the requirement with the greatest event id", a
   assert.deepEqual(blocks[2], { type: "section", text: { type: "mrkdwn", text: "*MR !5*" } });
 });
 
-it("shows the verification with the greatest id before the proof link", async () => {
+const failure = { expected: "pass", observed: "old reason", reproduce: "npm test" };
+
+it("shows only the first nonblank observation from the latest failure", async () => {
+  const observed = "\r\n \t\n  Acceptance: 7/8 & *failed*  \r\nmore details".padEnd(1000, "x");
+  const blocks = await reloadBlocks([
+    requirementEvent(1, 5),
+    verificationEvent(3, 5, "failed", 2, { ...failure, observed }),
+    verificationEvent(2, 5, "failed", 1, failure),
+  ]);
+  assert.deepEqual(blocks[2], {
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*MR !5*\n検証: 不合格（2 回目、`3aaaaaaaaaaa`）\n理由: Acceptance: 7/8 &amp; ＊failed＊",
+    },
+  });
+});
+
+it("shows the latest pass before the proof link without an older failure reason", async () => {
   const blocks = await reloadBlocks(
     [
       requirementEvent(1, 5),
       verificationEvent(2, 5, "failed", 1),
       verificationEvent(4, 5, "passed", 2),
-      verificationEvent(3, 5, "failed", 1),
+      verificationEvent(3, 5, "failed", 1, failure),
       { ...verificationEvent(5, 5, "failed"), type: "gitlab_merge_intent" },
     ],
     "https://h",
@@ -271,13 +292,14 @@ it("shows the verification with the greatest id before the proof link", async ()
   });
 });
 
-it("shows a failed verification with or without an attempt", async () => {
+it("omits an older reason when the latest failure has no details", async () => {
   for (const [attempt, text] of [
-    [1, "*MR !5*\n検証: 不合格（1 回目、`2aaaaaaaaaaa`）"],
-    [undefined, "*MR !5*\n検証: 不合格（`2aaaaaaaaaaa`）"],
+    [1, "*MR !5*\n検証: 不合格（1 回目、`3aaaaaaaaaaa`）"],
+    [undefined, "*MR !5*\n検証: 不合格（`3aaaaaaaaaaa`）"],
   ] as const) {
-    const receipt = verificationEvent(2, 5, "failed", attempt);
-    const blocks = await reloadBlocks([requirementEvent(1, 5), receipt]);
+    const receipt = verificationEvent(3, 5, "failed", attempt);
+    const older = verificationEvent(2, 5, "failed", 1, failure);
+    const blocks = await reloadBlocks([requirementEvent(1, 5), older, receipt]);
     assert.deepEqual(blocks[2], {
       type: "section",
       text: { type: "mrkdwn", text },
@@ -288,11 +310,15 @@ it("shows a failed verification with or without an attempt", async () => {
 it("ignores older receipts when the latest is unreadable or for another MR", async () => {
   const requirement = requirementEvent(1, 5);
   const unverified = await reloadBlocks([requirement], "https://h");
-  const older = verificationEvent(2, 5, "passed", 1);
+  const older = verificationEvent(2, 5, "failed", 1, failure);
   const latest = verificationEvent(3, 5, "failed", 2);
   const incomplete = { mrIid: 5, head: "a".repeat(40), verification: "passed" };
   for (const event of [
-    verificationEvent(3, 8, "failed", 2),
+    verificationEvent(3, 8, "failed", 2, failure),
+    verificationEvent(3, 5, "failed", 2, { ...failure, expected: "" }),
+    verificationEvent(3, 5, "failed", 2, { ...failure, observed: " \r\n" }),
+    verificationEvent(3, 5, "failed", 2, { ...failure, observed: "x".repeat(1001) }),
+    verificationEvent(3, 5, "failed", 2, { ...failure, reproduce: " " }),
     { ...latest, body: undefined },
     { ...latest, body: "{" },
     { ...latest, body: JSON.stringify(incomplete) },
