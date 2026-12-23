@@ -32,10 +32,11 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 ## 確認した事実
 
-- 指標（全期間、journal id ≤ 842、`journal-metrics.mjs`。AXL-40 の記録を含むこのブランチの `human-interventions.jsonl` を `--interventions` で指定して計算）: GitLab 管理タスク 37、confirmed マージ 32（0.865）、うち自律完了 26（自律完了率 0.703）。自律から除いた6件は、手動で起動枠を解放した AXL-2・AXL-3（07B の電源断復旧）、再起動後に Hermes がサービスを起動した AXL-30、実行中に Hermes が受け入れテストを直した AXL-36・AXL-38（Experiment 11 の F6）、共有 main への統合に Hermes の整形コミットが必要だった AXL-40（下記）。なお AXL-19 は境界ゲートが未証明のままマージされた実行で、指標の定義上は自律完了に入るが、mission の完了判定は満たさない。検証失敗からの自律復旧は 1件中1件（AXL-15）。AXL-2・AXL-32・AXL-36 の不合格は誤判定（`falseVerdictTasks`。AXL-2 は検証器の不具合、AXL-32・AXL-36 は受け入れテストの誤り）として集計から除いた。検証 36、リトライ 4、起動 49、起動枠の解放は自動 5（AXL-26/28/30 と、実行中の AXL-50 で 2 回。いずれも `superseded`）・手動 3（AXL-2/3）、リードタイム中央値 5.5 分・p90 8.3 分、ゲートが観測したマージのうち合格判定のない head は 0 件。記録した人間の介入 10 件（待ち時間は未記録）、運用エージェント（Hermes）の操作 5 件。マージに達していないのは AXL-1（07B で引き継ぎが消えて Canceled）、AXL-18・24・25（Experiment 08 で隔離）と、実行中の AXL-50 の5件。Experiment 09 の AXL-31〜33 は3件とも自律マージ（[記録](experiment-09-real-project.md#指標experiment-09-の範囲)）。
-- 2026-12-23 18:20 JST 以降（`--since 2026-12-23T18:20:00+09:00`、journal id ≤ 842。実行中の AXL-50 を含む）: GitLab 管理タスク 10、confirmed マージ 9（AXL-41〜49）、自律完了 9、検証の不合格 0、リトライ 0、起動枠の自動解放 2（AXL-50）、人間の介入 0、運用エージェントの操作 0、リードタイム中央値 5.8 分・p90 6.7 分。AXL-41〜49 は9件とも初回合格で、起票後に人も Hermes も受け入れテストやチケットに手を入れていない（AXL-49 は lab マージの後、MR !35 → `0aba570` で共有 main に統合済み）。不合格がないので、自律復旧の証拠にはならない。
+- 指標（全期間、journal id ≤ 843、`journal-metrics.mjs`。AXL-40 の記録を含むこのブランチの `human-interventions.jsonl` を `--interventions` で指定して計算）: GitLab 管理タスク 37、confirmed マージ 32（0.865）、うち自律完了 26（自律完了率 0.703）。自律から除いた6件は、手動で起動枠を解放した AXL-2・AXL-3（07B の電源断復旧）、再起動後に Hermes がサービスを起動した AXL-30、実行中に Hermes が受け入れテストを直した AXL-36・AXL-38（Experiment 11 の F6）、共有 main への統合に Hermes の整形コミットが必要だった AXL-40（下記）。なお AXL-19 は境界ゲートが未証明のままマージされた実行で、指標の定義上は自律完了に入るが、mission の完了判定は満たさない。検証失敗からの自律復旧は 1件中1件（AXL-15）。AXL-2・AXL-32・AXL-36 の不合格は誤判定（`falseVerdictTasks`。AXL-2 は検証器の不具合、AXL-32・AXL-36 は受け入れテストの誤り）として集計から除いた。検証 36、リトライ 4、起動 49、起動枠の解放は自動 5（AXL-26/28/30 と、保留中の AXL-50 で 2 回。いずれも `superseded`）・手動 3（AXL-2/3）、リードタイム中央値 5.5 分・p90 8.3 分、ゲートが観測したマージのうち合格判定のない head は 0 件。記録した人間の介入 10 件（待ち時間は未記録）、運用エージェント（Hermes）の操作 6 件（6 件目は AXL-50 の保留、下記）。マージに達していないのは AXL-1（07B で引き継ぎが消えて Canceled）、AXL-18・24・25（Experiment 08 で隔離）と、保留中の AXL-50 の5件。Experiment 09 の AXL-31〜33 は3件とも自律マージ（[記録](experiment-09-real-project.md#指標experiment-09-の範囲)）。
+- 2026-12-23 18:20 JST 以降（`--since 2026-12-23T18:20:00+09:00`、journal id ≤ 843。保留中の AXL-50 を含む）: GitLab 管理タスク 10、confirmed マージ 9（AXL-41〜49）、自律完了 9、検証の不合格 0、リトライ 0、起動枠の自動解放 2（AXL-50）、人間の介入 0、運用エージェントの操作 1（AXL-50 の保留）、リードタイム中央値 5.8 分・p90 6.7 分。AXL-41〜49 は9件とも初回合格で、起票後に人も Hermes も受け入れテストやチケットに手を入れていない（AXL-49 は lab マージの後、MR !35 → `0aba570` で共有 main に統合済み）。不合格がないので、自律復旧の証拠にはならない。
 - AXL-40 は lab で初回合格・マージされたが、候補が未整形だったため、共有 main への統合には Hermes の整形だけのコミット `4c12f14` が必要だった（MR !24）。この修正を `human-interventions.jsonl` に Hermes の操作（`kind: "integration-fixup"`）として記録したので、AXL-40 は自律完了に数えない。
 - AXL-46 は欠陥を持ち込んだ（引数付きの `status` 返信が Workpad にコピーされる）。検証・独立レビュー・全検査を通っており、レビューを通った欠陥として記録した。AXL-48 で修正済み。
+- AXL-50 は Codex の利用上限に達した（23:20 JST、rollout `~/.codex/sessions/2026/12/23/rollout-2026-12-23T23-20-46-01a2a346-*.jsonl` に `usage_limit_exceeded`、「try again at Dec 24th, 2026 2:19 AM」）。1 回目の実行は約 3 分で `agent.max_turns`（8 ターン）に達し、その後 Symphony は約 10 秒ごとに再ディスパッチし、各回が 8 ターンを即座に失敗して使い切った（Symphony のログで `Reached agent.max_turns` 3 回、ディスパッチ 4 回、起動枠の自動解放 2 回）。無制限の再試行を止めるため、Hermes が `experiments/10/hold-ticket.mjs` で `axiom:run` ラベルを外した（Symphony のログでは 23:22:47 に対象外になった）。`experiments/10/release-after-limit.sh` が 02:25 JST にラベルを戻す。この保留は Hermes の操作として `human-interventions.jsonl` に記録したので（`kind: "hold"`）、AXL-50 は自律完了に数えない。
 - 運用通知は実環境で発火している（journal の `ops_alert` は Slack が受け付けた後に記録される）: `merged`、`verification-failed`、`verification-not-concluding`、`stalled`、`launch-slot-recovered`、`host-restarted`。境界ゲート失敗の通知は、ゲートが失敗していないため未発火。
 
 ## 自己改善の運用（2026-12-23 から）
@@ -50,19 +51,21 @@ Hermes は会話のターンの中でしか動かないため、次を置いた�
 
 ## 次の作業
 
-1. AXL-50（ステータスカードの最初の 1 枚で、見出しの「In Progress → In Progress」をやめて状態名だけにし、空の Timeline に記録開始の時刻と状態を出す、`ticket12`）を起票済みで、`axiom-self` で実行中（23:17 JST 開始、journal id 829〜）。マージされたら上の流れで統合し、並行して次のチケットを準備する。直前の AXL-49 は 23:07 に初回合格で lab でマージされ（`3ed3485`、journal id 821）、独立の静的レビューと隔離環境の全検査（Watcher 479、scripts 95）に合格した後、23:08 に共有 main に統合された（MR !35 → `0aba570`）。Watcher は 23:09:58 に自動で再起動した（`worklog/auto-deploy.log`）。
-2. 自己改善で、検証不合格からの自律復旧と、同じプロジェクト内の並行実行（rebase 経路）をまだ確かめていない（AXL-41〜49 は不合格がなかった）。方法: 自律復旧は、最初の実装が見落としやすい境界条件を仕様に明記したチケットで、受け入れテストも条件も弱めずに1回目の不合格と再実装を待つ。rebase 経路は、同じファイルに触れる `axiom-self` のチケットを2件同時に起票し、後からマージされる方が自動 rebase と再検証を通るかを見る。
-3. 整形検査の強化（F8 の再レビューの非ブロッキング指摘）: `oxfmt` の異常終了（segfault）が「使用不能」になり無制限に再ディスパッチされる、読めないファイルが名前で挙がらない、変更可能なパスに JS/TS 以外があると毎回「使用不能」になる。
-4. 運用スクリプトの手直し: `fetch-lab-main.mjs` がマージ用トークンで読んでいる（読み取り専用トークンに替える）。`axiom-auto-deploy.timer` の結果を `axiom-status.mjs` に出す。
-5. 境界ゲートの WORKFLOW 順序への依存をなくす。
-6. 根本的な対策（判定を候補と別のプロセスで行う F4 の対策、Slack 表示などの権限分離）は未着手。現状は統合前の独立レビューが唯一の統制。
+1. AXL-50（ステータスカードの最初の 1 枚で、見出しの「In Progress → In Progress」をやめて状態名だけにし、空の Timeline に記録開始の時刻と状態を出す、`ticket12`）は、Codex の利用上限のため保留中（上記）。`release-after-limit.sh` が 02:25 JST に `axiom:run` を戻したら、再ディスパッチされて動き始めることを Symphony の状態 API と journal で確かめる。`release-after-limit.sh` は Hermes の gateway の子プロセスとして待機しており（systemd のタイマーではない）、gateway が止まるとラベルは戻らない。その場合は `node experiments/10/hold-ticket.mjs <issue id> release` を手で実行する。マージされたら上の流れで統合する。直前の AXL-49 は 23:07 に初回合格で lab でマージされ（`3ed3485`、journal id 821）、独立の静的レビューと隔離環境の全検査（Watcher 479、scripts 95）に合格した後、23:08 に共有 main に統合された（MR !35 → `0aba570`）。Watcher は 23:09:58 に自動で再起動した（`worklog/auto-deploy.log`）。
+2. Codex の利用上限（`usage_limit_exceeded`）で止める仕組みを、保護された側（Symphony または Watcher）に入れる。今は Symphony も Watcher もこのエラーを分類せず、Symphony は再ディスパッチを続け、各回がターンを即座に使い切る。保護されたコードなので AXIOM のチケットにはせず、Hermes が開発・レビュー・MR で入れる（例: このエラーを見たら上限の解除時刻まで再ディスパッチを止め、運用通知を出す）。
+3. 自己改善で、検証不合格からの自律復旧と、同じプロジェクト内の並行実行（rebase 経路）をまだ確かめていない（AXL-41〜49 は不合格がなかった）。方法: 自律復旧は、最初の実装が見落としやすい境界条件を仕様に明記したチケットで、受け入れテストも条件も弱めずに1回目の不合格と再実装を待つ。rebase 経路は、同じファイルに触れる `axiom-self` のチケットを2件同時に起票し、後からマージされる方が自動 rebase と再検証を通るかを見る。
+4. 整形検査の強化（F8 の再レビューの非ブロッキング指摘）: `oxfmt` の異常終了（segfault）が「使用不能」になり無制限に再ディスパッチされる、読めないファイルが名前で挙がらない、変更可能なパスに JS/TS 以外があると毎回「使用不能」になる。
+5. 運用スクリプトの手直し: `fetch-lab-main.mjs` がマージ用トークンで読んでいる（読み取り専用トークンに替える）。`axiom-auto-deploy.timer` の結果を `axiom-status.mjs` に出す。
+6. 境界ゲートの WORKFLOW 順序への依存をなくす。
+7. 根本的な対策（判定を候補と別のプロセスで行う F4 の対策、Slack 表示などの権限分離）は未着手。現状は統合前の独立レビューが唯一の統制。
 
 ## 既知の制約
 
 - lab project 1・2 の project access token と lab の root PAT は 2027-01-15 に失効する。更新は認証の変更なので、運用者に確認してから行う。
 - タスクのスレッドへの返信は Linear の Workpad にコピーされ、実装エージェントはそれを読む。したがって、タスクのスレッドに書き込める人は誰でもエージェントに指示できる（AXL-49 のレビューの指摘。以前からの性質で、AXL-49 は変えていない）。
 - 自動で進むのは Watcher の再起動（systemd のタイマー）だけである。統合と次の起票は Hermes のセッションのバックグラウンドジョブ `pulse.mjs` に頼っており、セッションが終わるか起動し直し忘れると、人が話しかけるまで止まる。`~/axiom` に追跡ファイルの未コミットの変更があると、Watcher の自動再起動は黙って止まり、`integrate-lab.mjs` は早送りを見送る（`ff deferred` と表示するだけ）。
-- 整形検査と運用スクリプトの限界は上の「次の作業」3・4 のとおり。F4（同じプロセスでの判定は意図的な偽装に頑健ではない）は [Experiment 10](experiment-10-self-improvement.md#f4-候補と同じプロセスでの判定は意図的な偽装に対して頑健ではない2026-12-23) を参照。
+- Codex の利用上限（`usage_limit_exceeded`）を Symphony も Watcher も分類しない。上限に達すると Symphony は再ディスパッチを続け、各回がターンを即座に使い切る（AXL-50 で発生）。止めるには今は Hermes がチケットのラベルを外すしかない（次の作業 2）。
+- 整形検査と運用スクリプトの限界は上の「次の作業」4・5 のとおり。F4（同じプロセスでの判定は意図的な偽装に頑健ではない）は [Experiment 10](experiment-10-self-improvement.md#f4-候補と同じプロセスでの判定は意図的な偽装に対して頑健ではない2026-12-23) を参照。
 
 ## 未解決の課題
 
