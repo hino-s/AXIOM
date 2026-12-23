@@ -26,9 +26,37 @@ const readable = (path) => {
   return (stat.mode & 0o004) === 0o004;
 };
 if (!readable(stage)) { process.stderr.write("EACCES\\n"); process.exit(1); }
-const command = args.slice(args.indexOf("node") + 1);
+// The pinned image's /deps is stood in for by the fixture's deps directory.
+const command = args.slice(args.indexOf("node") + 1).map((a) => (a.startsWith("/deps/") ? process.env.FAKE_DEPS + a.slice(5) : a));
 const result = spawnSync(process.execPath, command, { cwd: stage, stdio: "inherit", env: { ...process.env, NO_COLOR: "1" } });
 process.exit(result.status ?? 1);
+`;
+
+// A stand-in for the image's formatter (oxfmt --check): a file containing UNFORMATTED is reported
+// the way oxfmt reports it; FAKE_FORMAT_BROKEN makes it fail without a report.
+const fakeFormatter = `
+const { readFileSync, existsSync } = require("node:fs");
+if (process.env.FAKE_FORMAT_BROKEN) { console.log("internal error"); process.exit(1); }
+if (!existsSync(".oxfmtrc.json")) { console.log("no configuration"); process.exit(2); }
+const args = process.argv.slice(2);
+for (const flag of ["--check", "--threads=1", "--disable-nested-config", "--config=.oxfmtrc.json"])
+  if (!args.includes(flag)) { console.log("missing " + flag); process.exit(2); }
+const files = args.filter((a) => !a.startsWith("--"));
+console.log("Checking formatting...");
+const broken = files.filter((f) => readFileSync(f, "utf8").includes("SYNTAX_ERROR"));
+const bad = files.filter((f) => readFileSync(f, "utf8").includes("UNFORMATTED"));
+for (const f of bad) console.log(f + " (0ms)");
+if (broken.length) {
+  // Like oxfmt: parse errors go to stderr.
+  for (const f of broken) console.error("  x Unexpected token\\n   ,-[" + f + ":1:19]");
+  console.error("Error occurred when checking code style in the above files.");
+  process.exit(2);
+}
+const checked = files.length - (process.env.FAKE_FORMAT_SKIP ? 1 : 0);
+if (bad.length) console.log("Format issues found in above " + bad.length + " files. Run without \`--check\` to fix.");
+else console.log("All matched files use the correct format.");
+console.log("Finished in 0ms on " + checked + " files using 1 threads.");
+process.exit(bad.length ? 1 : 0);
 `;
 
 function fixture(context, { policy = {}, acceptance, extraFiles = {}, executables = [] } = {}) {
@@ -38,6 +66,8 @@ function fixture(context, { policy = {}, acceptance, extraFiles = {}, executable
   mkdirSync(bin);
   writeFileSync(join(bin, "podman"), fakePodman);
   chmodSync(join(bin, "podman"), 0o755);
+  mkdirSync(join(root, "deps/node_modules/oxfmt/bin"), { recursive: true });
+  writeFileSync(join(root, "deps/node_modules/oxfmt/bin/oxfmt"), fakeFormatter);
   const policies = join(root, "policies");
   mkdirSync(policies);
   writeFileSync(
@@ -92,6 +122,7 @@ function fixture(context, { policy = {}, acceptance, extraFiles = {}, executable
           HOME: root,
           AXIOM_CONTAINER_CLI: "podman",
           AXIOM_VERIFY_STAGE_ROOT: root,
+          FAKE_DEPS: join(root, "deps"),
           ...extraEnv,
         },
       });
@@ -252,4 +283,78 @@ test("regression tests without expected names never pass, but report the observe
   assert.equal(report.regressionTestsPassed, false);
   assert.deepEqual(report.regressionNames, mainNames);
   assert.match(report.failure.observed, /no expected regression test names/);
+});
+
+const formatPolicy = { preservedPaths: [".oxfmtrc.json"], runner: { formatCheck: true } };
+const formatConfig = { ".oxfmtrc.json": "{}\n" };
+
+test("with a format check, unformatted changeable files fail the verdict and are named", (context) => {
+  const pass = fixture(context, { policy: formatPolicy, extraFiles: formatConfig }).run();
+  assert.equal(pass.status, 0, pass.stderr + pass.stdout);
+  const ok = JSON.parse(pass.stdout);
+  assert.equal(ok.formatPassed, true);
+  assert.equal(ok.failure, undefined);
+
+  // Acceptance and the candidate's own test pass; only the formatting is wrong.
+  const unformatted = fixture(context, {
+    policy: formatPolicy,
+    extraFiles: {
+      ...formatConfig,
+      "src/double.ts": "export const double = (n: number) => n * 2; // UNFORMATTED\n",
+    },
+  }).run();
+  assert.equal(unformatted.status, 1, unformatted.stderr + unformatted.stdout);
+  const report = JSON.parse(unformatted.stdout);
+  assert.deepEqual(report.protectedAcceptance, [true, true]);
+  assert.equal(report.candidateTestsPassed, true);
+  assert.equal(report.formatPassed, false);
+  assert.match(report.failure.expected, /formatted/);
+  assert.match(report.failure.observed, /Format: 1 changeable file\(s\) not formatted/);
+  assert.match(report.failure.observed, /- src\/double\.ts/);
+  assert.doesNotMatch(report.failure.observed, /- src\/double\.test\.ts/);
+});
+
+test("a format check that reports nothing is unusable, never a verdict", (context) => {
+  const result = fixture(context, { policy: formatPolicy, extraFiles: formatConfig }).run({
+    FAKE_FORMAT_BROKEN: "1",
+  });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /format check/);
+});
+
+test("a policy without a format check does not run the formatter", (context) => {
+  const result = fixture(context, {
+    extraFiles: { "src/double.ts": "export const double = (n: number) => n * 2; // UNFORMATTED\n" },
+  }).run({ FAKE_FORMAT_BROKEN: "1" });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(JSON.parse(result.stdout).formatPassed, undefined);
+});
+
+test("a changeable file the formatter cannot parse is a failed verdict naming it, never unusable", (context) => {
+  // oxfmt exits 2 on a parse error; a candidate must not turn its own defect into an endless
+  // unusable run (review of the format check).
+  const result = fixture(context, {
+    policy: formatPolicy,
+    extraFiles: {
+      ...formatConfig,
+      "src/double.test.ts":
+        'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
+        'import { double } from "./double.ts";\ntest("two", () => assert.equal(double(1), 2));\n// SYNTAX_ERROR\n',
+    },
+  }).run();
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.formatPassed, false);
+  assert.match(report.failure.observed, /Format: 1 changeable file\(s\) not formatted/);
+  assert.match(report.failure.observed, /- src\/double\.test\.ts/);
+});
+
+test("a format run that did not check every changeable file is unusable, never a pass", (context) => {
+  const result = fixture(context, { policy: formatPolicy, extraFiles: formatConfig }).run({
+    FAKE_FORMAT_SKIP: "1",
+  });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /format check/);
 });

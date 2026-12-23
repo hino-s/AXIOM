@@ -26,8 +26,11 @@ export function reportVerdict({ report, policy, files, head, expectedBase, obser
       Array.isArray(report.regressionNames) &&
       report.regressionNames.length === expectedNames.length &&
       [...report.regressionNames].sort().every((name, i) => name === expectedNames[i]));
+  // A policy with a format check passes only on a report whose format check passed.
+  const formatOk = policy.runner?.formatCheck !== true || report.formatPassed === true;
   return report.candidateTestsPassed === true &&
     regressionOk &&
+    formatOk &&
     Array.isArray(report.protectedAcceptance) &&
     report.protectedAcceptance.length === policy.acceptanceCount &&
     report.protectedAcceptance.every((pass) => pass === true)

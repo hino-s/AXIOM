@@ -165,6 +165,9 @@ export function buildSelfPolicy({
       // Result names measured on the unchanged main (the verifier reports them); without them no
       // candidate passes.
       ...(regressionNames !== undefined && { regressionNames: [...regressionNames].sort() }),
+      // The changeable files must be formatted as the repository requires (its CI checks this;
+      // the verifier did not, so an unformatted candidate merged on lab).
+      formatCheck: true,
     },
   };
   parsePolicy(policy, policyDirectory);

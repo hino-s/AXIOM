@@ -175,3 +175,10 @@ test("the expected regression names are carried into the policy, and bad ones ar
   assert.equal(build(paths).runner.regressionNames, undefined);
   assert.throws(() => build(paths, { regressionNames: [] }), /regressionNames/);
 });
+
+test("self-improvement policies check the formatting of the changeable files", () => {
+  const paths = ["watcher/src/slack/views.ts", "watcher/src/slack/views.test.ts"];
+  const policy = build(paths);
+  assert.equal(policy.runner.formatCheck, true);
+  assert.ok(policy.preservedPaths.includes(".oxfmtrc.json"));
+});

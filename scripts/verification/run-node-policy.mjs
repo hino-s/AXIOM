@@ -112,7 +112,11 @@ function execute(args, timeout = 120_000) {
     return { status: 0, stdout };
   } catch (error) {
     if (Number.isInteger(error.status) && error.status > 0 && error.status < 125)
-      return { status: error.status, stdout: String(error.stdout ?? "") };
+      return {
+        status: error.status,
+        stdout: String(error.stdout ?? ""),
+        stderr: String(error.stderr ?? ""),
+      };
     throw new Error("Isolated node command failed");
   } finally {
     try {
@@ -239,9 +243,46 @@ try {
               ].join("\n"),
     };
   }
+  // Formatting of the changeable files (runner.formatCheck): the formatter from the pinned image,
+  // with the repository's preserved configuration. A non-zero exit is a verdict only when the
+  // formatter itself reports unformatted files; anything else is unusable.
+  let format;
+  if (policy.runner.formatCheck) {
+    // Only the root configuration, one thread (the container's process limit), every file named.
+    const run = execute([
+      "/deps/node_modules/oxfmt/bin/oxfmt",
+      "--check",
+      "--threads=1",
+      "--disable-nested-config",
+      "--config=.oxfmtrc.json",
+      ...policy.paths,
+    ]);
+    // oxfmt reports unformatted files on stdout and parse errors on stderr.
+    const lines = `${run.stdout}\n${run.stderr ?? ""}`.split("\n").map((line) => line.trim());
+    const named = policy.paths.filter((path) =>
+      lines.some(
+        (line) => line === path || line.startsWith(`${path} (`) || line.includes(`[${path}:`),
+      ),
+    );
+    const checked = /^Finished in .* on (\d+) files?\b/.exec(
+      lines.find((line) => line.startsWith("Finished in ")) ?? "",
+    )?.[1];
+    if (run.status === 0 && Number(checked) === policy.paths.length)
+      format = { passed: true, files: [] };
+    else if (
+      (run.status === 1 &&
+        lines.some((line) => /^Format issues found in above \d+ files/.test(line))) ||
+      // A file the formatter cannot parse (exit 2): the candidate's defect, so a verdict.
+      (run.status === 2 &&
+        lines.includes("Error occurred when checking code style in the above files."))
+    )
+      format = { passed: false, files: named };
+    else throw new Error("The format check reported no result");
+  }
   const passed =
     candidateTestsPassed &&
     (regression?.passed ?? true) &&
+    (format?.passed ?? true) &&
     acceptanceRun.status === 0 &&
     cases.length === policy.acceptanceCount &&
     protectedAcceptance.every(Boolean);
@@ -252,7 +293,8 @@ try {
         expected: limit(
           `All ${policy.acceptanceCount} protected acceptance cases of ${policy.id} pass and ` +
             `the candidate tests (${policy.runner.candidateTests.join(", ")}) exit 0` +
-            (regression ? ` and ${regressionTests.length} protected regression tests pass.` : "."),
+            (regression ? ` and ${regressionTests.length} protected regression tests pass` : "") +
+            (format ? " and the changeable files are formatted." : "."),
         ),
         observed: limit(
           [
@@ -272,6 +314,12 @@ try {
                       ]
                     : []),
                   ...regression.failed.slice(0, 5).map(({ name }) => `- ${name}`),
+                ]
+              : []),
+            ...(format && !format.passed
+              ? [
+                  `Format: ${format.files.length || "some"} changeable file(s) not formatted`,
+                  ...format.files.slice(0, 5).map((path) => `- ${path}`),
                 ]
               : []),
           ].join("\n"),
@@ -294,6 +342,7 @@ try {
         regressionCases: regression.cases,
         regressionNames: regression.names,
       }),
+      ...(format && { formatPassed: format.passed }),
       ...(failure && { failure }),
     }),
   );

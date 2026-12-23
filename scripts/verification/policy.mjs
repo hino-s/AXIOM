@@ -115,6 +115,18 @@ export function parsePolicy(value, policyDirectory) {
       ))
   )
     fail("runner.regressionNames must list the result names of the regression tests");
+  // Formatting of the changeable files (opt-in). The formatter must read the repository's own
+  // configuration, preserved and so unchanged by the candidate, never its defaults.
+  const { formatCheck } = runner;
+  if (formatCheck !== undefined && typeof formatCheck !== "boolean")
+    fail("runner.formatCheck must be a boolean");
+  if (formatCheck && !policy.preservedPaths.includes(".oxfmtrc.json"))
+    fail("runner.formatCheck needs .oxfmtrc.json among the preserved files");
+  // Nor may the candidate own anything that steers the formatter (configuration or ignore rules).
+  const steersFormatter = (path) =>
+    /^(\.oxfmtrc|oxfmt\.config|\.prettier|\.gitignore$|\.editorconfig$)/.test(basename(path));
+  if (formatCheck && changeable.some(steersFormatter))
+    fail("runner.formatCheck forbids changeable formatter configuration or ignore files");
   return {
     ...policy,
     runner: {
@@ -126,6 +138,7 @@ export function parsePolicy(value, policyDirectory) {
       nodeArgs: [...nodeArgs],
       regressionTests,
       ...(regressionNames !== undefined && { regressionNames: [...regressionNames].sort() }),
+      ...(formatCheck && { formatCheck: true }),
     },
   };
 }
