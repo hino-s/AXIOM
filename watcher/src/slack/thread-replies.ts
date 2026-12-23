@@ -72,8 +72,9 @@ export function isRecognizedMentionCommand(
     if (mention[1]?.toLowerCase() !== botUserId.toLowerCase()) continue;
     const commandText = text.slice((mention.index ?? 0) + mention[0].length);
     const [command, ...args] = commandText.trim().toLowerCase().split(/\s+/);
-    if (command === "help" || command === "status") return args.length === 0;
+    if (command === "help") return args.length === 0;
     return (
+      command === "status" ||
       command === "assign" ||
       command === "unassign" ||
       command === "take-pr" ||

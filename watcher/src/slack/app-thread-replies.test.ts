@@ -3,8 +3,108 @@ import { describe, it } from "node:test";
 
 import { handleThreadReply, publishWatcherEvent, type SlackThreadReply } from "./app.ts";
 import { fakeClient, reactionClient, waitFor, withStore } from "./app.test-support.ts";
+import { isRecognizedMentionCommand, parseUserThreadReply } from "./thread-replies.ts";
 
 describe("Slack thread replies", () => {
+  it("checks only the first mention of this bot for a command", () => {
+    const status = "<@UBOT> status axiom-self";
+    assert.equal(isRecognizedMentionCommand(status), false);
+    assert.equal(isRecognizedMentionCommand(status, ""), false);
+    assert.equal(isRecognizedMentionCommand("<@UOTHER> status axiom-self", "UBOT"), false);
+    assert.equal(isRecognizedMentionCommand(status, "UBOT"), true);
+    assert.equal(isRecognizedMentionCommand(status, "UBOT", ["preview"]), true);
+    assert.equal(isRecognizedMentionCommand(`<@UBOT> thanks, ${status}`, "UBOT"), false);
+    assert.equal(isRecognizedMentionCommand("<@UBOT> statuses", "UBOT"), false);
+    assert.equal(isRecognizedMentionCommand("<@UBOT> status", "UBOT"), true);
+    assert.equal(isRecognizedMentionCommand("<@UBOT> help", "UBOT"), true);
+    assert.equal(isRecognizedMentionCommand("<@UBOT> help me", "UBOT", ["help"]), false);
+  });
+
+  it("skips status commands even when the reply includes an image", () => {
+    const message = {
+      channel: "C123",
+      thread_ts: "1.000",
+      ts: "2.000",
+      user: "U123",
+      text: "<@UBOT> status axiom-self",
+      subtype: "file_share",
+      files: [
+        {
+          name: "screenshot.png",
+          mimetype: "image/png",
+          size: 2,
+          url_private: "https://files.slack.com/files-pri/screenshot",
+        },
+      ],
+    };
+
+    assert.equal(parseUserThreadReply(message, "UBOT"), undefined);
+    assert.deepEqual(parseUserThreadReply(message)?.files, message.files);
+  });
+
+  it("ignores status queries but acknowledges other replies in the same thread", async () => {
+    await withStore(async (store) => {
+      await publishWatcherEvent(fakeClient([]), store, "C123", {
+        type: "started",
+        service: "service-a",
+        issueIdentifier: "ENG-62",
+        state: "In Progress",
+      });
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const client = fakeClient(calls);
+      const args = (ts: string, text: string) => ({
+        message: { channel: "C123", thread_ts: "1.000", ts, user: "U123", text },
+        client,
+        logger: { error: (error: unknown) => assert.fail(String(error)) },
+      });
+      const replies: string[] = [];
+      const copy = async (_task: unknown, reply: SlackThreadReply) => {
+        replies.push(reply.text);
+        return true;
+      };
+
+      const commands = [
+        "<@UBOT> status axiom-self",
+        "<@ubot>   Status\taxiom-self",
+        "<@UCOLLEAGUE> hi <@UBOT> status axiom-self",
+        "<@UBOT>status\nof the deploy?",
+      ];
+      for (const [index, text] of commands.entries()) {
+        await handleThreadReply(args(`2.00${index}`, text), store, copy, "UBOT");
+      }
+      const serviceCommands = () => [{ command: "preview", run: () => {} }];
+      const query = args("3.000", "<@UBOT> status axiom-self");
+      await handleThreadReply(query, store, copy, "UBOT", serviceCommands);
+
+      assert.deepEqual(replies, []);
+      assert.deepEqual(calls, []);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_replied"), 0);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_reply_acknowledged"), 0);
+
+      const messages = [
+        "Please retry.",
+        "<@UBOT> help me understand this failure",
+        "<@UCOLLEAGUE> status is still blocked",
+        "<@UBOT> thanks, <@UBOT> status axiom-self",
+      ];
+      for (const [index, text] of messages.entries()) {
+        await handleThreadReply(args(`4.00${index}`, text), store, copy, "UBOT");
+      }
+      await handleThreadReply(args("5.000", "<@UBOT> status axiom-self"), store, copy);
+
+      assert.deepEqual(replies, [...messages, "<@UBOT> status axiom-self"]);
+      assert.deepEqual(
+        calls,
+        ["4.000", "4.001", "4.002", "4.003", "5.000"].map((timestamp) => ({
+          method: "addReaction",
+          args: { channel: "C123", name: "white_check_mark", timestamp },
+        })),
+      );
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_replied"), 5);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_reply_acknowledged"), 5);
+    });
+  });
+
   it("copies text, image, and video replies once", async () => {
     await withStore(async (store) => {
       const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
