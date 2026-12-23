@@ -65,12 +65,24 @@ export async function fetchLinearWorkflowStates(
   return states;
 }
 
+export class LinearStatusNotFoundError extends Error {
+  constructor(issueIdentifier: string, statusName: string) {
+    super(`Linear status not found for ${issueIdentifier}: ${statusName}`);
+  }
+}
+
+export class LinearApiKeyMissingError extends Error {
+  constructor() {
+    super("Linear API key is not configured.");
+  }
+}
+
 export async function updateLinearIssueStatus(
   issueIdentifier: string,
   statusName: string,
   { apiKey, issueId, teamId, timeoutMs = DEFAULT_TIMEOUT_MS }: LinearRequestOptions,
 ): Promise<void> {
-  if (!apiKey) throw new Error("Linear API key is not configured.");
+  if (!apiKey) throw new LinearApiKeyMissingError();
 
   const normalizedStatus = normalizeStatus(statusName);
   const cachedState = teamId
@@ -91,9 +103,7 @@ export async function updateLinearIssueStatus(
   const target = await fetchIssueStatusTarget(apiKey, issueIdentifier, timeoutMs);
   if (teamId) cacheWorkflowStates(teamId, target.states);
   const state = target.states.find(({ name }) => normalizeStatus(name) === normalizedStatus);
-  if (!state) {
-    throw new Error(`Linear status not found for ${issueIdentifier}: ${statusName}`);
-  }
+  if (!state) throw new LinearStatusNotFoundError(issueIdentifier, statusName);
 
   await mutateIssueStatus(apiKey, target.issueId, state.id, issueIdentifier, timeoutMs);
 }

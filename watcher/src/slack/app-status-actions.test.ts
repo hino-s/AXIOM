@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { updateLinearIssueStatus } from "../integrations/linear/status.ts";
 import { handleStatusAction, publishWatcherEvent } from "./app.ts";
 import { fakeClient, waitFor, withStore } from "./app.test-support.ts";
 
@@ -366,4 +367,150 @@ describe("Slack status actions", () => {
       assert.equal(store.getTask("service-a:ENG-62")?.status, "Done");
     });
   });
+});
+
+describe("Linear failures during Slack status selection", () => {
+  const target = () =>
+    Response.json({
+      data: {
+        issue: {
+          id: "issue-uuid",
+          team: { states: { nodes: [{ id: "state-rd", name: "  r&d  " }] } },
+        },
+      },
+    });
+  const missingKey =
+    "[error] Could not change the Linear status to R&amp;D: the Linear API key is not configured for this service. The Linear status was not changed, and the watcher still shows &lt;!channel&gt; In Review.";
+  const rateLimited =
+    "[error] Could not change the Linear status to R&amp;D: the Linear API rate limit was reached. The Linear status was not changed, and the watcher still shows &lt;!channel&gt; In Review. Please try again later.";
+  const timeout = unconfirmed("Error: Linear did not respond in time.");
+  const hidden = unconfirmed("See the watcher logs for error details.");
+
+  function unconfirmed(detail: string): string {
+    return `[error] Failed to confirm the Linear status update to R&amp;D. The watcher still shows &lt;!channel&gt; In Review; the Linear status may have changed. ${detail} Please check Linear before trying again.`;
+  }
+
+  for (const scenario of [
+    {
+      name: "missing team status",
+      status: "<!here> QA",
+      responses: [target()],
+      error: "Linear status not found for ENG<&>62: <!here> QA",
+      text: "[error] Could not change the Linear status to &lt;!here&gt; QA: the Linear team of ENG&lt;&amp;&gt;62 has no status named &lt;!here&gt; QA. The Linear status was not changed, and the watcher still shows &lt;!channel&gt; In Review.",
+    },
+    {
+      name: "missing API key",
+      apiKey: undefined,
+      responses: [],
+      error: "Linear API key is not configured.",
+      text: missingKey,
+    },
+    {
+      name: "empty API key",
+      apiKey: "",
+      responses: [],
+      error: "Linear API key is not configured.",
+      text: missingKey,
+    },
+    {
+      name: "HTTP 429 on lookup",
+      responses: [new Response(null, { status: 429 })],
+      text: rateLimited,
+    },
+    {
+      name: "GraphQL rate limit on update",
+      responses: [target(), Response.json({ errors: [{ extensions: { code: "RATELIMITED" } }] })],
+      text: rateLimited,
+    },
+    {
+      name: "timeout on update",
+      responses: [target(), new DOMException("timeout", "TimeoutError")],
+      text: timeout,
+    },
+    {
+      name: "abort on lookup",
+      responses: [new DOMException("aborted", "AbortError")],
+      text: timeout,
+    },
+    {
+      name: "plain HTTP failure",
+      responses: [new Response(null, { status: 503 })],
+      text: unconfirmed("Error: Linear returned HTTP 503."),
+    },
+    {
+      name: "network failure",
+      responses: [new TypeError("fetch failed")],
+      text: hidden,
+    },
+    {
+      name: "HTTP failure with unsafe GraphQL details",
+      responses: [Response.json({ errors: [{ message: "<!channel>" }] }, { status: 400 })],
+      text: hidden,
+    },
+    {
+      name: "ordinary error named TimeoutError",
+      responses: [Object.assign(new Error("timeout"), { name: "TimeoutError" })],
+      text: hidden,
+    },
+  ]) {
+    it(`reports ${scenario.name} once without changing the task`, async (context) => {
+      const task = {
+        id: "service-a:ENG<&>62",
+        issueIdentifier: "ENG<&>62",
+        serviceName: "service-a",
+        parentChannelId: "C123",
+        parentMessageTs: "1.000",
+        status: "<!channel> In Review",
+      };
+      const store = {
+        getTask: () => task,
+        getSelectableStatuses: () => ["<!here> QA", "R&D"],
+        getTaskAssignees: () => [],
+        updateTaskStatusAtomically: context.mock.fn(),
+        addEvent: context.mock.fn(),
+      };
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const errors: unknown[] = [];
+      const onTransition = context.mock.fn(async () => {});
+      const apiKey = "apiKey" in scenario ? scenario.apiKey : "lin_test";
+      const requests: string[] = [];
+      context.mock.method(globalThis, "fetch", async (_url, options) => {
+        const response = scenario.responses[requests.length];
+        requests.push(JSON.parse(String(options?.body)).query.trim().split(" ")[0]);
+        if (response instanceof Error) throw response;
+        return response;
+      });
+
+      await handleStatusAction(
+        {
+          ack: async () => {},
+          action: { selected_option: { value: scenario.status ?? "R&D" } },
+          body: {
+            user: { id: "U123" },
+            message: { metadata: { event_payload: { task_id: task.id } } },
+          },
+          client: fakeClient(calls),
+          logger: { error: (error) => errors.push(error) },
+        },
+        store as never,
+        (task, status) => updateLinearIssueStatus(task.issueIdentifier, status, { apiKey }),
+        onTransition,
+      );
+
+      assert.deepEqual(requests, ["query", "mutation"].slice(0, scenario.responses.length));
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0] instanceof Error);
+      if (scenario.error) assert.equal(errors[0].message, scenario.error);
+      assert.equal(task.status, "<!channel> In Review");
+      assert.equal(store.updateTaskStatusAtomically.mock.callCount(), 0);
+      assert.equal(store.addEvent.mock.callCount(), 0);
+      assert.equal(onTransition.mock.callCount(), 0);
+      assert.deepEqual(calls, [
+        {
+          method: "postMessage",
+          args: { channel: "C123", thread_ts: "1.000", text: scenario.text },
+        },
+      ]);
+    });
+  }
 });
