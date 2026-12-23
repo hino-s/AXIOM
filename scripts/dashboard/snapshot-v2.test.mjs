@@ -414,3 +414,64 @@ test("evidence is bounded: newest 20 tasks, 5 attempts, 30 cases of 160 characte
   assert.equal(last.cases[0].name.length, 160);
   assert.equal(last.files.length, 20);
 });
+
+// Symphony runs a ticket while Linear still says Todo ("unstarted"); it moves to In Review when the
+// run ends. The live Symphony running list and Todo/In Progress both mean the task is active.
+test("a task Symphony is running, or one still in Todo/In Progress, is running; backlog and done are halted", () => {
+  const t = (n, state) => ({
+    id: `axiom-lab:AXL-${n}`,
+    issue_identifier: `AXL-${n}`,
+    title: `T${n}`,
+    linear_state_type: state,
+  });
+  const s = base({
+    instances: [
+      {
+        name: "axiom-lab",
+        label: "lab",
+        projectId: 1,
+        projectPath: "root/lab",
+        state: { running: [{ issue_identifier: "AXL-1" }], codex_totals: {} },
+      },
+      { name: "axiom-self", label: "self", projectId: 2, projectPath: "root/self", state: null },
+    ],
+    tasks: [
+      t(1, "unstarted"),
+      t(2, "unstarted"),
+      t(3, "backlog"),
+      t(4, "completed"),
+      t(5, null),
+      t(6, "started"),
+    ],
+    events: [1, 2, 3, 4, 5, 6].map((n) =>
+      ev(`axiom-lab:AXL-${n}`, "started", "2026-12-23T05:00:00Z"),
+    ),
+  });
+  assert.deepEqual(Object.fromEntries(s.tasks.map((x) => [x.identifier, x.state])), {
+    "AXL-1": "running",
+    "AXL-2": "running",
+    "AXL-3": "halted",
+    "AXL-4": "halted",
+    "AXL-5": "halted",
+    "AXL-6": "running",
+  });
+  // A task Symphony runs is active even if Linear already moved it to backlog/completed.
+  const s2 = base({
+    instances: [
+      {
+        name: "axiom-lab",
+        label: "lab",
+        projectId: 1,
+        projectPath: "root/lab",
+        state: { running: [{ issue_identifier: "AXL-3" }] },
+      },
+    ],
+    tasks: [t(3, "backlog")],
+    events: [ev("axiom-lab:AXL-3", "started", "2026-12-23T05:00:00Z")],
+  });
+  assert.equal(s2.tasks[0].state, "running");
+  assert.deepEqual(
+    s2.instances[0].running.map((r) => [r.identifier, r.stage]),
+    [["AXL-3", "implement"]],
+  );
+});
