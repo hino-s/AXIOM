@@ -44,7 +44,21 @@ export async function downloadSlackFile(
         }
         throw new Error(`Slack file download returned HTTP ${response.status}.`);
       }
-      return await readBoundedResponse(response);
+
+      const contentType = response.headers.get("content-type");
+      if (contentType?.split(";", 1)[0].trim().toLowerCase() === "text/html") {
+        throw new Error(
+          "Slack file download returned an HTML page instead of the file. Check that the bot token has the files:read scope.",
+        );
+      }
+
+      const data = await readBoundedResponse(response);
+      if (data.byteLength !== expectedSize) {
+        throw new Error(
+          `Slack file download did not match the expected size of ${expectedSize} bytes.`,
+        );
+      }
+      return data;
     } catch (error) {
       if (
         error instanceof SlackFileTooLargeError ||
