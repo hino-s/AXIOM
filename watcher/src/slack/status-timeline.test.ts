@@ -19,6 +19,90 @@ import {
   type StatusCardEvent,
 } from "./status-timeline.ts";
 
+function transition(fromStatus: string, toStatus: string, occurredAt: string): StatusCardEvent {
+  return { fromStatus, toStatus, occurredAt, source: { type: "automatic", label: "Updated" } };
+}
+
+function timelineText(...events: [StatusCardEvent, ...StatusCardEvent[]]) {
+  const timeline = buildStatusCard({ events, facts: {} }).at(-1);
+  assert.ok(timeline?.type === "section" && timeline.text?.type === "mrkdwn");
+  return timeline.text.text;
+}
+
+it("times consecutive transitions across unchanged events and leaves the oldest row bare", () => {
+  const timeline = timelineText(
+    transition("In Progress", "In Review", "2026-08-15T09:30"),
+    transition("In Progress", "In Progress", "2026-08-15T09:20"),
+    transition("Todo", "In Progress", "2026-08-15T09:12"),
+    transition("Backlog", "Todo", "2026-08-15T09:00"),
+  );
+  assert.equal(
+    timeline,
+    [
+      "*Timeline*",
+      "09:30\u2003In Progress → In Review（In Progress で 18 分）",
+      "09:12\u2003Todo → In Progress（Todo で 12 分）",
+      "09:00\u2003Backlog → Todo",
+    ].join("\n"),
+  );
+});
+
+it("rounds down at minute, hour and day boundaries", () => {
+  const latest = transition("Todo", "In Progress", "2026-08-15T12:00");
+  for (const [elapsed, expected] of [
+    [0, "1 分未満"],
+    [59_999, "1 分未満"],
+    [60_000, "1 分"],
+    [3_599_999, "59 分"],
+    [3_600_000, "1 時間"],
+    [86_399_999, "23 時間"],
+    [86_400_000, "1 日"],
+    [49 * 3_600_000, "2 日"],
+  ] as const) {
+    const enteredAt = new Date(Date.parse(latest.occurredAt) - elapsed).toISOString();
+    const timeline = timelineText(latest, transition("Backlog", "Todo", enteredAt));
+    assert.equal(timeline.split("\n")[1], `12:00\u2003Todo → In Progress（Todo で ${expected}）`);
+  }
+});
+
+it("appends the escaped status and duration after manual attribution", () => {
+  const status = "Ready <QA> & Test";
+  const timeline = timelineText(
+    {
+      ...transition(status, "In Review", "2026-08-15T11:45"),
+      source: { type: "manual", actor: { id: "U123", label: "Example User" } },
+    },
+    transition("In Progress", status, "2026-08-15T09:15"),
+  );
+  assert.equal(
+    timeline.split("\n")[1],
+    "11:45\u2003Ready &lt;QA&gt; &amp; Test → In Review by Example User（Ready &lt;QA&gt; &amp; Test で 2 時間）",
+  );
+});
+
+it("keeps input order and omits durations only for gaps, negative or invalid intervals", () => {
+  const timeline = timelineText(
+    transition("In Review", "Done", "2026-08-15T12:00"),
+    transition("Todo", "In Progress", "2026-08-15T11:00"),
+    transition("Backlog", "Todo", "2026-08-15T10:00"),
+    transition("Open", "Backlog", "2026-08-15T10:01"),
+    transition("Draft", "Open", "invalid"),
+    transition("New", "Draft", "2026-08-15T09:00"),
+  );
+  assert.equal(
+    timeline,
+    [
+      "*Timeline*",
+      "12:00\u2003In Review → Done",
+      "11:00\u2003Todo → In Progress（Todo で 1 時間）",
+      "10:00\u2003Backlog → Todo",
+      "10:01\u2003Open → Backlog",
+      "NaN:NaN\u2003Draft → Open",
+      "09:00\u2003New → Draft",
+    ].join("\n"),
+  );
+});
+
 it("shows the current transition and ten newest history entries", () => {
   const generatedEvents = Array.from({ length: 12 }, (_, index): StatusCardEvent => ({
     fromStatus: `Status ${index}`,
@@ -29,13 +113,27 @@ it("shows the current transition and ten newest history entries", () => {
   const [latest, ...history] = generatedEvents;
   assert.ok(latest);
 
-  const blocks = buildStatusCard({ events: [latest, ...history], facts: {} });
-  const timeline = JSON.stringify(blocks.at(-1));
+  const lines = timelineText(latest, ...history).split("\n");
+  assert.equal(lines.length, 13);
+  assert.equal(lines[1], "11:00\u2003Status 11 → Status 12（Status 11 で 1 時間）");
+  assert.equal(lines[11], "01:00\u2003Status 1 → Status 2（Status 1 で 1 時間）");
+  assert.equal(lines[12], "…");
+});
 
-  assert.match(timeline, /Status 11 → Status 12/);
-  assert.match(timeline, /Status 10 → Status 11/);
-  assert.match(timeline, /Status 1 → Status 2/);
-  assert.doesNotMatch(timeline, /Status 0 → Status 1/);
+it("counts duration text and newlines toward the 2,900 character limit", () => {
+  const older = transition("Backlog", "Todo", "2026-08-15T11:00");
+  const prefix = "12:00\u2003Todo → ";
+  const suffix = "（Todo で 1 時間）";
+  const lastRow = "11:00\u2003Backlog → Todo";
+  const status = "x".repeat(2_900 - `${prefix}${suffix}\n${lastRow}\n`.length);
+  assert.equal(
+    timelineText(transition("Todo", status, "2026-08-15T12:00"), older),
+    `*Timeline*\n${prefix}${status}${suffix}\n${lastRow}`,
+  );
+  assert.equal(
+    timelineText(transition("Todo", status + "x", "2026-08-15T12:00"), older),
+    `*Timeline*\n${prefix}${status}x${suffix}\n…`,
+  );
 });
 
 it("includes the current status in the timeline when there is no history", () => {
@@ -245,6 +343,59 @@ async function reloadBlocks(
     else process.env.WATCHER_DASHBOARD_URL = previous;
   }
 }
+
+it("reloads durations while preserving the latest heading, fields and fallback text", async () => {
+  const anchor = {
+    ...storedTimelineEvent(),
+    slackThreadTs: "20.000",
+    createdAt: "2026-08-15T09:12",
+    body: "Work started",
+  };
+  const older = {
+    ...storedTimelineEvent(),
+    id: 41,
+    fromStatus: "Backlog",
+    toStatus: "Todo",
+    createdAt: "2026-08-15T09:00",
+  };
+  const store = {
+    getTask: () => ({ id: anchor.taskId, parentChannelId: "C123" }),
+    getLatestDeliveredEventsByType: () => [anchor],
+    getLatestDeliveredStatusChanges: () => [anchor, older],
+    getGitLabTaskEvents: () => [],
+  } as unknown as WatcherStore;
+  const updates: unknown[] = [];
+  const client = {
+    chat: { update: async (message: unknown) => updates.push(message) },
+  } as unknown as SlackClient;
+
+  assert.equal(await reloadStatusTimeline(client, store, anchor.taskId), true);
+  assert.deepEqual(updates, [
+    {
+      channel: "C123",
+      ts: "20.000",
+      text: "Work started",
+      blocks: [
+        { type: "section", text: { type: "mrkdwn", text: "*Todo → In Progress*" } },
+        {
+          type: "section",
+          fields: [
+            { type: "mrkdwn", text: "*Event*\nStarted" },
+            { type: "mrkdwn", text: "*Updated at*\n`09:12`" },
+          ],
+        },
+        { type: "divider" },
+        {
+          type: "section",
+          text: {
+            type: "mrkdwn",
+            text: "*Timeline*\n09:12\u2003Todo → In Progress（Todo で 12 分）\n09:00\u2003Backlog → Todo",
+          },
+        },
+      ],
+    },
+  ]);
+});
 
 it("reads the dashboard URL on each reload and links the task's issue identifier", async () => {
   const events = [requirementEvent(1, 5)];
