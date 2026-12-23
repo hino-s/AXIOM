@@ -61,7 +61,7 @@ function cpuControllerAvailable() {
 const cpuLimit = cpuControllerAvailable() ? ["--cpus", "1"] : [];
 const limit = (text, size = 900) => (text.length > size ? text.slice(0, size - 1) + "…" : text);
 
-function execute(args) {
+function execute(args, timeout = 120_000) {
   const name = `axiom-verification-${randomUUID()}`;
   const mount =
     cli === "podman"
@@ -104,8 +104,8 @@ function execute(args) {
       ],
       {
         encoding: "utf8",
-        timeout: 120_000,
-        maxBuffer: 256 * 1024,
+        timeout,
+        maxBuffer: 4 * 1024 * 1024,
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
@@ -194,8 +194,23 @@ try {
   const protectedAcceptance = cases.map(({ passed }) => passed);
   const testRun = execute([...nodeArgs, "--test", ...policy.runner.candidateTests]);
   const candidateTestsPassed = testRun.status === 0;
+  // Protected regression tests (preserved files, so unchanged by the candidate), one file at a
+  // time to stay within the container's process limit. Like the acceptance run, a run without
+  // any result is unusable, never a verdict.
+  const regressionTests = policy.runner.regressionTests;
+  let regression;
+  if (regressionTests.length) {
+    const run = execute(
+      [...nodeArgs, "--test", "--test-reporter=tap", "--test-concurrency=1", ...regressionTests],
+      300_000,
+    );
+    const results = topLevelResults(run.stdout);
+    if (results.length === 0) throw new Error("The regression run reported no results");
+    regression = { passed: run.status === 0, failed: results.filter((r) => !r.passed) };
+  }
   const passed =
     candidateTestsPassed &&
+    (regression?.passed ?? true) &&
     acceptanceRun.status === 0 &&
     cases.length === policy.acceptanceCount &&
     protectedAcceptance.every(Boolean);
@@ -205,7 +220,8 @@ try {
     : {
         expected: limit(
           `All ${policy.acceptanceCount} protected acceptance cases of ${policy.id} pass and ` +
-            `the candidate tests (${policy.runner.candidateTests.join(", ")}) exit 0.`,
+            `the candidate tests (${policy.runner.candidateTests.join(", ")}) exit 0` +
+            (regression ? ` and ${regressionTests.length} protected regression tests pass.` : "."),
         ),
         observed: limit(
           [
@@ -215,6 +231,13 @@ try {
               ({ name, detail }) => `- ${name}${detail.length ? ": " : ""}${detail.join("; ")}`,
             ),
             `Candidate tests exit ${testRun.status}`,
+            ...(regression && !regression.passed
+              ? [
+                  `Regression: ${regression.failed.length || "some"} failing tests in ` +
+                    `${regressionTests.length} protected regression test files`,
+                  ...regression.failed.slice(0, 5).map(({ name }) => `- ${name}`),
+                ]
+              : []),
           ].join("\n"),
         ),
         reproduce: limit(
@@ -230,6 +253,7 @@ try {
       protectedAcceptance,
       acceptanceCases: cases.map(({ name, passed: ok }) => ({ name, passed: ok })),
       candidateTestsPassed,
+      ...(regression && { regressionTestsPassed: regression.passed }),
       ...(failure && { failure }),
     }),
   );

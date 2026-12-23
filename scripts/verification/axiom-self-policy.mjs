@@ -155,6 +155,12 @@ export function buildSelfPolicy({
         "config/node_modules": "/deps/config/node_modules",
       },
       nodeArgs: ["--conditions=test"],
+      // Every preserved Watcher test runs against the candidate: changeable modules are imported
+      // by protected Watcher code, whose tests must keep passing.
+      regressionTests: tracked
+        .filter((path) => path.startsWith("watcher/") && path.endsWith(".test.ts"))
+        .filter((path) => !paths.includes(path))
+        .sort(),
     },
   };
   parsePolicy(policy, policyDirectory);

@@ -155,3 +155,48 @@ test("an executable changeable file and an oversized changeable file are unusabl
   assert.match(bigResult.stderr, /size limit/);
   assert.equal(bigResult.stdout, "");
 });
+
+const regressionFixture = (context, double) =>
+  fixture(context, {
+    policy: {
+      preservedPaths: ["src/uses-double.test.ts"],
+      runner: { regressionTests: ["src/uses-double.test.ts"] },
+    },
+    extraFiles: {
+      "src/uses-double.test.ts":
+        'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
+        'import { double } from "./double.ts";\n' +
+        'test("existing caller: doubles three", () => assert.equal(double(3), 6));\n',
+      ...(double && { "src/double.ts": double }),
+    },
+  });
+
+test("protected regression tests run against the candidate and are part of the verdict", (context) => {
+  const pass = regressionFixture(context).run();
+  assert.equal(pass.status, 0, pass.stderr + pass.stdout);
+  const report = JSON.parse(pass.stdout);
+  assert.equal(report.regressionTestsPassed, true);
+  assert.equal(report.failure, undefined);
+
+  // Acceptance (2, 0) and the candidate's own test (1) still pass; only the existing caller breaks.
+  const broken = regressionFixture(
+    context,
+    "export const double = (n: number) => (n < 3 ? n * 2 : 0);\n",
+  ).run();
+  assert.equal(broken.status, 1, broken.stderr + broken.stdout);
+  const failed = JSON.parse(broken.stdout);
+  assert.deepEqual(failed.protectedAcceptance, [true, true]);
+  assert.equal(failed.candidateTestsPassed, true);
+  assert.equal(failed.regressionTestsPassed, false);
+  assert.match(
+    failed.failure.observed,
+    /Regression: 1 failing tests in 1 protected regression test files/,
+  );
+  assert.match(failed.failure.observed, /existing caller: doubles three/);
+});
+
+test("a policy without regression tests reports none and keeps its verdict", (context) => {
+  const result = fixture(context).run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(JSON.parse(result.stdout).regressionTestsPassed, undefined);
+});
