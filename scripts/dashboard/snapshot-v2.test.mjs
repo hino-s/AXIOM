@@ -279,3 +279,93 @@ test("the snapshot holds no SHA that is not 40 hex characters and no secret-look
   assert.equal(s.tasks[0].verifiedSha, null);
   assert.doesNotMatch(JSON.stringify(s), /glpat|token"|secret/i);
 });
+
+test("each task carries its verification evidence: cases, tests, verified files, verdict and landing", () => {
+  const H = "c".repeat(64);
+  const s = base({
+    tasks: [
+      { id: "axiom-lab:AXL-8", issue_identifier: "AXL-8", title: "x", linear_state_type: "done" },
+    ],
+    events: [
+      ev("axiom-lab:AXL-8", "started", "2026-12-23T05:00:00Z"),
+      ev("axiom-lab:AXL-8", "gitlab_merge_observed", "2026-12-23T05:09:00Z", {
+        state: "confirmed",
+        mergedHead: A,
+      }),
+    ],
+    evidence: {
+      "AXL-8-g1-a2": {
+        attempt: 2,
+        mrIid: 31,
+        policy: "axl-8-v1",
+        head: A,
+        base: B,
+        startedAt: "2026-12-23T05:08:00Z",
+        finishedAt: "2026-12-23T05:08:30.5Z",
+        report: {
+          acceptanceCases: [
+            { name: "renders", passed: true },
+            { name: 5, passed: true },
+            { name: "x".repeat(300), passed: false },
+          ],
+          candidateTestsPassed: true,
+          regressionTestsPassed: true,
+          blobs: { "src/a.ts": H, "../etc/passwd": H, "src/b.ts": "short" },
+          failure: { observed: "candidate-controlled output" },
+        },
+        gate: {
+          evidence: { verification: "passed", projectId: 1 },
+          landing: { publication: "confirmed", observedHead: A },
+        },
+      },
+      "AXL-8-g1-a1": {
+        attempt: 1,
+        head: "zz",
+        report: { protectedAcceptance: [true, false] },
+        gate: { evidence: { verification: "Behavior Mismatch!" } },
+      },
+    },
+  });
+  const [first, second] = s.tasks[0].evidence;
+  assert.deepEqual(first, {
+    attempt: 1,
+    policy: null,
+    projectId: null,
+    mrIid: null,
+    head: null,
+    base: null,
+    startedAt: null,
+    finishedAt: null,
+    verdict: "unknown",
+    publication: null,
+    landedHead: null,
+    candidateTestsPassed: null,
+    regressionTestsPassed: null,
+    cases: [
+      { name: "受け入れテスト 1", passed: true },
+      { name: "受け入れテスト 2", passed: false },
+    ],
+    files: [],
+  });
+  assert.deepEqual(second, {
+    attempt: 2,
+    policy: "axl-8-v1",
+    projectId: 1,
+    mrIid: 31,
+    head: A,
+    base: B,
+    startedAt: "2026-12-23T05:08:00.000Z",
+    finishedAt: "2026-12-23T05:08:30.500Z",
+    verdict: "passed",
+    publication: "confirmed",
+    landedHead: A,
+    candidateTestsPassed: true,
+    regressionTestsPassed: true,
+    cases: [
+      { name: "renders", passed: true },
+      { name: "x".repeat(200), passed: false },
+    ],
+    files: [{ path: "src/a.ts", sha256: H }],
+  });
+  assert.doesNotMatch(JSON.stringify(s), /candidate-controlled/);
+});

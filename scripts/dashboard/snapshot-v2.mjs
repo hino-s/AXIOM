@@ -118,6 +118,7 @@ export function buildSnapshotV2(input) {
       mergedSha: sha40(json(mergeEvent?.body ?? "")?.mergedHead),
       stage: active ? stageOf(ev) : null,
       stageSince: active ? stageSince(ev) : null,
+      evidence: attempts.slice(-10).map(evidenceOf),
     });
   }
   taskEntries.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
@@ -177,6 +178,53 @@ export function buildSnapshotV2(input) {
       }))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
     limits: limits.map(({ id, text }) => ({ id: String(id), text: String(text) })),
+  };
+}
+
+// One verification attempt as recorded by the trusted verifier and gate (evidence file). Only
+// trusted, structured fields: names of protected acceptance cases (written by the operator), exit
+// results, hashes of the files that were verified, and the gate's verdict and landing. The
+// verifier's observed output is left out (it can quote candidate-controlled text).
+const token = (value) =>
+  typeof value === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(value) ? value : null;
+const bool = (value) => (typeof value === "boolean" ? value : null);
+const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+const time = (value) =>
+  typeof value === "string" && !Number.isNaN(Date.parse(value)) ? iso(value) : null;
+const safePath = (value) =>
+  typeof value === "string" &&
+  /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(value) &&
+  !value.split("/").includes("..");
+function evidenceOf(e) {
+  const report = e?.report ?? {};
+  const cases = Array.isArray(report.acceptanceCases)
+    ? report.acceptanceCases
+    : (report.protectedAcceptance ?? []).map((passed, i) => ({
+        name: `受け入れテスト ${i + 1}`,
+        passed,
+      }));
+  return {
+    attempt: count(e?.attempt) ?? 0,
+    policy: typeof e?.policy === "string" ? e.policy.slice(0, 80) : null,
+    projectId: count(e?.gate?.evidence?.projectId),
+    mrIid: count(e?.mrIid),
+    head: sha40(e?.head),
+    base: sha40(e?.base),
+    startedAt: time(e?.startedAt),
+    finishedAt: time(e?.finishedAt),
+    verdict: token(e?.gate?.evidence?.verification) ?? "unknown",
+    publication: token(e?.gate?.landing?.publication),
+    landedHead: sha40(e?.gate?.landing?.observedHead),
+    candidateTestsPassed: bool(report.candidateTestsPassed),
+    regressionTestsPassed: bool(report.regressionTestsPassed),
+    cases: cases
+      .slice(0, 100)
+      .filter((c) => c && typeof c.name === "string" && typeof c.passed === "boolean")
+      .map((c) => ({ name: c.name.slice(0, 200), passed: c.passed })),
+    files: Object.entries(report.blobs ?? {})
+      .filter(([path, hash]) => safePath(path) && /^[0-9a-f]{64}$/.test(hash))
+      .slice(0, 50)
+      .map(([path, sha256]) => ({ path, sha256 })),
   };
 }
 

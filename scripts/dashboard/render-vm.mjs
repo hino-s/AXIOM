@@ -71,6 +71,9 @@ export function validatePage(output) {
   if (element) return `page contains a ${element[1].toLowerCase()} element`;
   const attribute = new RegExp(urlAttribute.source, "i").exec(output);
   if (attribute) return `page contains a ${attribute[1].toLowerCase()} that leaves the page`;
+  // List-valued or beacon attributes: refused whatever their value (defence in depth beside CSP).
+  const listed = /(?<![\w:-])(srcset|ping|attributionsrc)[\t\n\f\r ]*(=|[\s/>])/i.exec(output);
+  if (listed) return `page contains a ${listed[1].toLowerCase()} attribute`;
   return null;
 }
 

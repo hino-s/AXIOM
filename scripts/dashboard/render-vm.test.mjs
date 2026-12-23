@@ -96,3 +96,15 @@ test("the trusted runner only parses the snapshot and renders the page", () => {
   assert.match(runnerSource, /from "\.\/dashboard\/v2\/page\.ts"/);
   assert.doesNotMatch(runnerSource, /process\.env|fetch|child_process/);
 });
+
+test("srcset, ping and attributionsrc are refused even when their first token is a fragment", () => {
+  for (const [html, name] of [
+    ['<img srcset="#a 1x, https://evil.example/ 2x">', "srcset"],
+    ['<a href="#x" ping="# https://evil.example/">x</a>', "ping"],
+    ['<a href="#x" attributionsrc="https://evil.example/">x</a>', "attributionsrc"],
+    ['<a href="#x" attributionsrc>x</a>', "attributionsrc"],
+  ]) {
+    assert.equal(validatePage(`<!doctype html>${html}`), `page contains a ${name} attribute`, html);
+  }
+  assert.equal(validatePage("<!doctype html><p>pings and srcsets are words</p>"), null);
+});
