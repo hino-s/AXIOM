@@ -74,6 +74,33 @@ export async function collect() {
     `${root}/data/watcher/watcher.db`,
   ]);
   const metrics = run("node", [`${root}/scripts/metrics/journal-metrics.mjs`]);
+  // The VM dashboard (Experiment 11): page freshness from the trusted server's /healthz, the last
+  // render result from systemd (render-vm.mjs exits non-zero when a page is refused or fails), and
+  // the dashboard version (confirmed lab merge) the page was rendered from.
+  const healthz = run("curl", ["-s", "-m", "5", "127.0.0.1:8090/healthz"]);
+  let page = "unreachable";
+  try {
+    const h = JSON.parse(healthz.out);
+    if (typeof h.ok === "boolean" && typeof h.renderedAt === "string")
+      page = { ok: h.ok, renderedAt: h.renderedAt };
+  } catch {}
+  const renderResult =
+    run("systemctl", [
+      "--user",
+      "show",
+      "axiom-dashboard-vm-render.service",
+      "-p",
+      "Result",
+      "--value",
+    ]).out || "unknown";
+  let head = null;
+  try {
+    const sha = readFileSync(
+      `${process.env.HOME}/.config/axiom/experiments/11/site/.dashboard-head`,
+      "utf8",
+    ).trim();
+    head = /^[0-9a-f]{40}$/.test(sha) ? sha.slice(0, 12) : null;
+  } catch {}
   return {
     at: new Date().toISOString(),
     bootId: readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
@@ -88,6 +115,7 @@ export async function collect() {
     symphony,
     boundaryGate: { ok: gate.ok, detail: gate.out.split("\n").at(-1) },
     journalInvariants: { ok: invariants.ok, detail: invariants.out.split("\n").at(-1) },
+    dashboard: { page, render: renderResult, head },
     metrics: metrics.ok ? JSON.parse(metrics.out) : { error: metrics.out },
   };
 }
@@ -104,6 +132,17 @@ export function problems(s) {
   for (const [name, state] of instances)
     if (state === "unreachable") out.push(`Symphony ${name} の状態 API に到達できない`);
   if (s.git.dirty.length) out.push(`追跡ファイルに未コミットの変更 ${s.git.dirty.length} 件`);
+  if (s.dashboard) {
+    if (s.dashboard.page === "unreachable") out.push("ダッシュボード（8090）に到達できない");
+    else if (!s.dashboard.page.ok)
+      out.push(
+        `ダッシュボードのページが 5 分以上更新されていない（最終 ${s.dashboard.page.renderedAt}）`,
+      );
+    if (s.dashboard.render !== "success")
+      out.push(
+        `ダッシュボードの描画が失敗している（Result=${s.dashboard.render}、前のページを配信中）`,
+      );
+  }
   if (s.metrics.error) out.push("指標を算出できない");
   else if (s.metrics.mergedWithoutMatchingPassedVerdict?.length)
     out.push(
@@ -128,6 +167,11 @@ export function render(s) {
     ),
     `境界ゲート ${s.boundaryGate.ok ? "ok" : "NG"}: ${s.boundaryGate.detail}`,
     `journal 不変条件 ${s.journalInvariants.ok ? "ok" : "NG"}: ${s.journalInvariants.detail}`,
+    ...(s.dashboard
+      ? [
+          `ダッシュボード ${s.dashboard.page !== "unreachable" && s.dashboard.page.ok && s.dashboard.render === "success" ? "ok" : "NG"}: ${s.dashboard.page === "unreachable" ? "到達できない" : `描画 ${s.dashboard.page.renderedAt}`} / 直近の描画 ${s.dashboard.render} / 版 ${s.dashboard.head ?? "—"}`,
+        ]
+      : []),
     m.error
       ? `指標 取得失敗: ${m.error}`
       : `指標 管理タスク ${m.managedTasks} / confirmed マージ ${m.mergedTasks} / 自律完了 ${m.autonomouslyMergedTasks}（${m.autonomousCompletionRate}）/ 検証失敗からの自律復旧 ${m.autonomouslyRecoveredAfterFailedVerification}/${m.tasksWithFailedVerification} / 人間の介入 ${m.humanInterventions}`,

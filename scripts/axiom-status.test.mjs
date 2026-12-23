@@ -14,6 +14,11 @@ const healthy = {
   },
   boundaryGate: { ok: true, detail: "matches" },
   journalInvariants: { ok: true, detail: "hold" },
+  dashboard: {
+    page: { ok: true, renderedAt: "2026-12-21T23:59:30.000Z" },
+    render: "success",
+    head: "87a2933c3b4b",
+  },
   metrics: {
     managedTasks: 2,
     mergedTasks: 1,
@@ -48,6 +53,23 @@ test("each failing check appears on the problem line on its own", () => {
       { metrics: { ...healthy.metrics, mergedWithoutMatchingPassedVerdict: ["axiom-lab:AXL-9"] } },
       "合格判定のない head のマージ: axiom-lab:AXL-9",
     ],
+    [
+      { dashboard: { ...healthy.dashboard, page: "unreachable" } },
+      "ダッシュボード（8090）に到達できない",
+    ],
+    [
+      {
+        dashboard: {
+          ...healthy.dashboard,
+          page: { ok: false, renderedAt: "2026-12-21T23:00:00.000Z" },
+        },
+      },
+      "ダッシュボードのページが 5 分以上更新されていない（最終 2026-12-21T23:00:00.000Z）",
+    ],
+    [
+      { dashboard: { ...healthy.dashboard, render: "exit-code" } },
+      "ダッシュボードの描画が失敗している（Result=exit-code、前のページを配信中）",
+    ],
   ];
   for (const [patch, expected] of cases) {
     const s = { ...healthy, ...patch };
@@ -60,6 +82,24 @@ test("every instance gets its own Symphony line", () => {
   const lines = render(healthy).split("\n");
   assert.ok(lines.includes("Symphony axiom-lab running=[] retrying=0 blocked=0"));
   assert.ok(lines.includes("Symphony axiom-self running=[] retrying=0 blocked=0"));
+});
+
+test("the dashboard line shows the page freshness, the last render result and the served dashboard version", () => {
+  const lines = render(healthy).split("\n");
+  assert.ok(
+    lines.includes(
+      "ダッシュボード ok: 描画 2026-12-21T23:59:30.000Z / 直近の描画 success / 版 87a2933c3b4b",
+    ),
+    lines.join("\n"),
+  );
+  const down = render({
+    ...healthy,
+    dashboard: { page: "unreachable", render: "success", head: null },
+  }).split("\n");
+  assert.ok(
+    down.includes("ダッシュボード NG: 到達できない / 直近の描画 success / 版 —"),
+    down.join("\n"),
+  );
 });
 
 // collect() is async: a caller that forgets to await it reads fields of a Promise (the dashboard
