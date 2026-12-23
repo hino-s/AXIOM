@@ -9,6 +9,7 @@ import {
   parseGitLabReceipt,
   parseGitLabRequirement,
 } from "../domain/gitlab-reconciliation.ts";
+import { deriveGitLabTaskState } from "../domain/gitlab-task-state.ts";
 import type { Task, TaskActivity, TaskEvent } from "../domain/task.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "./client-types.ts";
@@ -311,6 +312,8 @@ function loadStatusCardFacts(store: WatcherStore, task: Task): StatusCardFacts {
     if (result) mergeRequest.verification = result;
     const durationMs = verificationDurationMs(store, task.id, events, mrIid);
     if (durationMs !== undefined) mergeRequest.durationMs = durationMs;
+    const mergedHead = mergedHeadForMr(events, mrIid);
+    if (mergedHead) mergeRequest.mergedHead = mergedHead;
     const proofUrl = dashboardProofUrl(process.env.WATCHER_DASHBOARD_URL, task.issueIdentifier);
     if (proofUrl) mergeRequest.proofUrl = proofUrl;
     return { ...facts, mergeRequest };
@@ -355,6 +358,17 @@ function verificationDurationMs(
     if (!started) return undefined;
     const durationMs = Date.parse(passed.createdAt) - Date.parse(started.createdAt);
     return durationMs >= 0 ? durationMs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function mergedHeadForMr(events: TaskEvent[], mrIid: number): string | undefined {
+  try {
+    const result = deriveGitLabTaskState(events);
+    return result?.state === "merge-confirmed" && result.requirement.mrIid === mrIid
+      ? result.head
+      : undefined;
   } catch {
     return undefined;
   }

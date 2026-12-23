@@ -104,6 +104,7 @@ export interface MergeRequestFact {
   head?: string;
   verification?: VerificationFact;
   durationMs?: number;
+  mergedHead?: string;
   proofUrl?: string;
 }
 
@@ -126,7 +127,7 @@ function formatVerificationReason(line: string): string {
 }
 
 export function formatMergeRequestField(mergeRequest: MergeRequestFact): string {
-  const { iid, head, verification, durationMs, url, proofUrl } = mergeRequest;
+  const { iid, head, verification, durationMs, mergedHead, url, proofUrl } = mergeRequest;
   if (!Number.isInteger(iid) || iid <= 0) {
     throw new RangeError("Merge request iid must be a positive integer");
   }
@@ -149,6 +150,9 @@ export function formatMergeRequestField(mergeRequest: MergeRequestFact): string 
   if (typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0) {
     const duration = durationMs < 30_000 ? "1 分未満" : `${Math.round(durationMs / 60_000)} 分`;
     lines.push(`所要: ${duration}`);
+  }
+  if (isGitLabSha(mergedHead)) {
+    lines.push(`マージ: 確認済み（\`${mergedHead.slice(0, 12)}\`）`);
   }
   if (url && /^https?:\/\/[^\s<>|]+$/.test(url)) lines.push(`<${url}|Open merge request>`);
   if (proofUrl && /^https?:\/\/[^\s<>|]*$/.test(proofUrl)) lines.push(`<${proofUrl}|完了の証拠>`);

@@ -84,6 +84,40 @@ describe("formatMergeRequestField", () => {
     );
   });
 
+  it("shows the confirmed revision after the last detail and before both links", () => {
+    const mergedHead = "a08b9f66b3e4e47a6a1e6796515871594197f6f4";
+    const merge = "マージ: 確認済み（`a08b9f66b3e4`）";
+    const mr: MergeRequestFact = { iid: 3, mergedHead };
+    const title = "*MR !3*\nhead `0123456789ab`";
+    assert.equal(formatMergeRequestField(mr), `*MR !3*\n${merge}`);
+    assert.equal(formatMergeRequestField({ ...mr, head }), `${title}\n${merge}`);
+    assert.equal(
+      formatMergeRequestField({ ...mr, verification }),
+      `*MR !3*\n検証: 合格（2 回目、\`56c06d2f2bdd\`）\n${merge}`,
+    );
+
+    const proofUrl = "https://h/#ev-AXL-9";
+    const failed = { ...verification, passed: false, reason: "timeout" };
+    const details = { ...mr, head, verification: failed, url, proofUrl };
+    const prefix = `${title}\n検証: 不合格（2 回目、\`56c06d2f2bdd\`）\n理由: timeout`;
+    const links = `<${url}|Open merge request>\n<${proofUrl}|完了の証拠>`;
+    assert.equal(formatMergeRequestField(details), `${prefix}\n${merge}\n${links}`);
+    assert.equal(
+      formatMergeRequestField({ ...details, durationMs: 420_000 }),
+      `${prefix}\n所要: 7 分\n${merge}\n${links}`,
+    );
+  });
+
+  it("leaves the MR field unchanged for invalid merged heads", () => {
+    const mr = { iid: 3, head, verification, durationMs: 0, url, proofUrl: "https://h" };
+    for (const value of [...invalidHeads, " " + head, head + " ", null, 42, [head]]) {
+      assert.equal(
+        formatMergeRequestField({ ...mr, mergedHead: value as string }),
+        formatMergeRequestField(mr),
+      );
+    }
+  });
+
   it("shows the verdict, attempt and verified revision between the MR head and links", () => {
     const proofUrl = "https://h/#ev-AXL-9";
     assert.equal(
@@ -260,6 +294,7 @@ describe("formatMergeRequestField", () => {
       assert.throws(() => formatMergeRequestField({ iid }), RangeError);
       assert.throws(() => formatMergeRequestField({ iid, verification }), RangeError);
       assert.throws(() => formatMergeRequestField({ iid, durationMs: 0 }), RangeError);
+      assert.throws(() => formatMergeRequestField({ iid, mergedHead: head }), RangeError);
       assert.throws(() => formatMergeRequestField({ iid, proofUrl: "https://h" }), RangeError);
     }
   });
