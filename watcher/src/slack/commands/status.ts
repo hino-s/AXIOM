@@ -1,4 +1,5 @@
 import { normalizeStatus } from "../../domain/status.ts";
+import { postSlackOperationError } from "../errors.ts";
 import { buildStatusSummary, buildStatusSummaryBlocks, STATUS_SUMMARY_STATUSES } from "../views.ts";
 import type { MentionCommandContext } from "../mention-commands.ts";
 
@@ -12,11 +13,27 @@ export async function handleStatusCommand({
   args,
   statusSummaryContext,
 }: MentionCommandContext): Promise<void> {
-  if (args.length > 0) return;
+  const [serviceName] = args;
+  let context = statusSummaryContext;
+  if (args.length > 0) {
+    if (args.length !== 1 || !context?.serviceNames.includes(serviceName)) {
+      const names = context?.serviceNames.map((name) => `\`${name}\``).join(", ");
+      const services = names ? `. Services: ${names}` : "";
+      return postSlackOperationError(
+        client,
+        event,
+        `Usage: ${event.botMention} \`status [service]\`${services}`,
+      );
+    }
+    context = { serviceNames: [serviceName], startedAt: context.startedAt };
+  }
 
-  const tasks = store
-    .getTasksForLinearSync()
-    .filter((task) => STATUS_NAMES.has(normalizeStatus(task.status)));
+  const allTasks = store.getTasksForLinearSync();
+  const tasks = allTasks.filter(
+    (task) =>
+      (serviceName === undefined || task.serviceName === serviceName) &&
+      STATUS_NAMES.has(normalizeStatus(task.status)),
+  );
   const slackLinks = new Map<string, string>();
 
   await Promise.all(
@@ -37,8 +54,8 @@ export async function handleStatusCommand({
   const now = new Date();
   await client.chat.postMessage({
     channel: event.channel,
-    text: buildStatusSummary(tasks, slackLinks, statusSummaryContext, now),
-    blocks: buildStatusSummaryBlocks(tasks, slackLinks, statusSummaryContext, now),
+    text: buildStatusSummary(tasks, slackLinks, context, now),
+    blocks: buildStatusSummaryBlocks(tasks, slackLinks, context, now),
     unfurl_links: false,
     unfurl_media: false,
   });

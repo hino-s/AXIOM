@@ -111,8 +111,8 @@ describe("Slack mention commands", () => {
         calls[1].args.text,
         [
           "*Available commands*",
-          "• `@Project Bot status`",
-          "  Show tracked Todo, In Progress, and In Review tasks.",
+          "• `@Project Bot status [service]`",
+          "  Show tracked Todo, In Progress, and In Review tasks. Add a service name to show only that service.",
           "• `@Project Bot assign @user-or-group|username|me`",
           "  Add a user or user group to notifications for a tracked task. Run this in the task thread.",
           "• `@Project Bot unassign @user-or-group|username|me`",
@@ -123,10 +123,9 @@ describe("Slack mention commands", () => {
           "  Show this help message.",
         ].join("\n"),
       );
-      assert.match(
-        JSON.stringify(calls[1].args.blocks),
-        /Available commands.*Project Bot.*assign/s,
-      );
+      assert.deepEqual(calls[1].args.blocks, [
+        { type: "section", text: { type: "mrkdwn", text: calls[1].args.text } },
+      ]);
     });
   });
 
@@ -271,18 +270,171 @@ describe("Slack mention commands", () => {
     });
   });
 
-  it("ignores unknown commands and arguments unsupported by status or help", async () => {
+  describe("status by service", () => {
+    const startedAt = new Date(2026, 11, 23, 9, 5);
+    const serviceNames = ["axiom-lab", "axiom-self", "axiom-docs"];
+    const heading = "*Running services (Started at 12/23 09:05)*";
+    const progress =
+      "*In Progress (1)*\n• [axiom-self] AXL-2: Work AXL-2\n  <https://example.slack.com/archives/CSELF/p2000|Slack>";
+    const review = "*In Review (1)*\n• [axiom-self] AXL-3: Work AXL-3";
+    const labLink = { method: "getPermalink", args: { channel: "CLAB", message_ts: "1.000" } };
+    const selfLink = { method: "getPermalink", args: { channel: "CSELF", message_ts: "2.000" } };
+
+    function task(id: number, serviceName: string, status: string): Task {
+      return {
+        id: `AXL-${id}`,
+        serviceName,
+        issueIdentifier: `AXL-${id}`,
+        title: `Work AXL-${id}`,
+        status,
+        updatedAt: startedAt.toISOString(),
+        parentChannelId: "CSELF",
+        parentMessageTs: `${id}.000`,
+      };
+    }
+
+    async function status(command: string) {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const tasks = [
+        { ...task(1, "axiom-lab", "Todo"), parentChannelId: "CLAB" },
+        task(2, "axiom-self", "In Progress"),
+        { ...task(3, "axiom-self", "In Review"), parentMessageTs: undefined },
+        task(4, "axiom-self", "Done"),
+        { ...task(5, "axiom-self", "Todo"), parentChannelId: undefined },
+      ];
+      await handleAppMention(
+        {
+          event: { channel: "C999", ts: "20.000", thread_ts: "10.000", text: `<@UBOT> ${command}` },
+          client: fakeClient(calls),
+          logger: { error: (error) => assert.fail(String(error)) },
+        },
+        { getTasksForLinearSync: () => tasks } as never,
+        undefined,
+        undefined,
+        { serviceNames: [...serviceNames], startedAt },
+      );
+      return calls;
+    }
+
+    function summary(...sections: string[]) {
+      return {
+        method: "postMessage",
+        args: {
+          channel: "C999",
+          text: sections.join("\n\n"),
+          blocks: sections.map((text) => ({ type: "section", text: { type: "mrkdwn", text } })),
+          unfurl_links: false,
+          unfurl_media: false,
+        },
+      };
+    }
+
+    it("keeps all services and their links when no service is specified", async () => {
+      assert.deepEqual(await status("status"), [
+        labLink,
+        selfLink,
+        summary(
+          `${heading}\n• axiom-lab\n• axiom-self\n• axiom-docs`,
+          "*Todo (2)*\n• [axiom-lab] AXL-1: Work AXL-1\n  <https://example.slack.com/archives/CLAB/p1000|Slack>\n• [axiom-self] AXL-5: Work AXL-5",
+          progress,
+          review,
+        ),
+      ]);
+    });
+
+    it("only shows and fetches links for visible tasks of the requested service", async () => {
+      assert.deepEqual(await status("status axiom-self"), [
+        selfLink,
+        summary(
+          `${heading}\n• axiom-self`,
+          "*Todo (1)*\n• [axiom-self] AXL-5: Work AXL-5",
+          progress,
+          review,
+        ),
+      ]);
+    });
+
+    it("shows empty sections for a configured service without tasks", async () => {
+      assert.deepEqual(await status("status axiom-docs"), [
+        summary(
+          `${heading}\n• axiom-docs`,
+          "*Todo (0)*\n• None",
+          "*In Progress (0)*\n• None",
+          "*In Review (0)*\n• None",
+        ),
+      ]);
+    });
+
+    const usage = "[error] Usage: <@UBOT> `status [service]`";
+    const withServices = usage + ". Services: `axiom-lab`, `axiom-self`, `axiom-docs`";
+    for (const [args, names, text, thread_ts] of [
+      ["please", serviceNames, withServices, "10.000"],
+      ["AXIOM-SELF", serviceNames, withServices],
+      ["axiom", serviceNames, withServices],
+      ["self", serviceNames, withServices],
+      ["axiom-self axiom-lab", serviceNames, withServices],
+      ["unknown", ["a&b"], usage + ". Services: `a&b`"],
+      ["axiom-self", undefined, usage],
+      ["please", [], usage],
+    ] as const) {
+      const count = names?.length ?? "unset";
+      it(`shows usage for status ${args} (service count: ${count})`, async () => {
+        const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+        await handleAppMention(
+          {
+            event: { channel: "C999", ts: "20.000", thread_ts, text: `<@UBOT> status ${args}` },
+            client: fakeClient(calls),
+            logger: { error: (error) => assert.fail(String(error)) },
+          },
+          { getTasksForLinearSync: () => assert.fail("unexpected task read") } as never,
+          undefined,
+          undefined,
+          names && { serviceNames: [...names], startedAt },
+        );
+        assert.deepEqual(calls, [
+          {
+            method: "postMessage",
+            args: { channel: "C999", ...(thread_ts && { thread_ts }), text },
+          },
+        ]);
+      });
+    }
+
+    it("reports a status error in the thread if posting usage fails", async () => {
+      const failure = new Error("usage post failed");
+      const messages: unknown[] = [];
+      const errors: unknown[] = [];
+      await handleAppMention(
+        {
+          event: { channel: "C999", ts: "20.000", thread_ts: "10.000", text: "<@UBOT> status x" },
+          client: {
+            chat: {
+              async postMessage(message: unknown) {
+                messages.push(message);
+                if (messages.length === 1) throw failure;
+              },
+            },
+          } as never,
+          logger: { error: (error) => errors.push(error) },
+        },
+        {} as never,
+      );
+      assert.deepEqual(errors, [failure]);
+      assert.deepEqual(messages, [
+        { channel: "C999", thread_ts: "10.000", text: usage },
+        {
+          channel: "C999",
+          thread_ts: "10.000",
+          text: "[error] Failed to load the current task status.",
+        },
+      ]);
+    });
+  });
+
+  it("ignores unknown commands and unsupported help arguments", async () => {
     await withStore(async (store) => {
       const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
 
-      await handleAppMention(
-        {
-          event: { channel: "C999", ts: "20.000", text: "<@U123> status please" },
-          client: fakeClient(calls),
-          logger: { error: (error: unknown) => assert.fail(String(error)) },
-        },
-        store,
-      );
       await handleAppMention(
         {
           event: { channel: "C999", ts: "20.500", text: "<@U123> help please" },
