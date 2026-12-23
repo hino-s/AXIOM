@@ -42,21 +42,17 @@ export async function downloadSlackFile(
           await sleep(retryDelay(response, retryDelayMs));
           continue;
         }
-        throw new Error(`Slack file download returned HTTP ${response.status}.`);
+        throw new SlackFileHttpError(response.status);
       }
 
       const contentType = response.headers.get("content-type");
       if (contentType?.split(";", 1)[0].trim().toLowerCase() === "text/html") {
-        throw new Error(
-          "Slack file download returned an HTML page instead of the file. Check that the bot token has the files:read scope.",
-        );
+        throw new SlackFileHtmlError();
       }
 
       const data = await readBoundedResponse(response);
       if (data.byteLength !== expectedSize) {
-        throw new Error(
-          `Slack file download did not match the expected size of ${expectedSize} bytes.`,
-        );
+        throw new SlackFileSizeMismatchError(expectedSize);
       }
       return data;
     } catch (error) {
@@ -126,9 +122,32 @@ function retryDelay(response: Response, fallbackMs: number): number {
   return Number.isFinite(retryAfter) ? retryAfter * 1_000 : fallbackMs;
 }
 
-class SlackFileTooLargeError extends Error {
+export class SlackFileHtmlError extends Error {
+  constructor() {
+    super(
+      "Slack file download returned an HTML page instead of the file. Check that the bot token has the files:read scope.",
+    );
+  }
+}
+
+export class SlackFileTooLargeError extends Error {
   constructor(size: number) {
     super(`Slack file exceeds the 25 MiB transfer limit (${size} bytes).`);
+  }
+}
+
+export class SlackFileHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Slack file download returned HTTP ${status}.`);
+    this.status = status;
+  }
+}
+
+export class SlackFileSizeMismatchError extends Error {
+  constructor(expectedSize: number) {
+    super(`Slack file download did not match the expected size of ${expectedSize} bytes.`);
   }
 }
 
