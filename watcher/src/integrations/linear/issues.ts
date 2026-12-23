@@ -1,6 +1,11 @@
 import type { PullRequest } from "../../domain/github.ts";
 import type { RelatedIssue } from "../../domain/linear.ts";
-import { isLinearRateLimitError, LINEAR_ENDPOINT, linearRequest } from "./client.ts";
+import {
+  isLinearRateLimitError,
+  isTransientLinearError,
+  LINEAR_ENDPOINT,
+  linearRequest,
+} from "./client.ts";
 import { ISSUE_STATE_QUERY } from "./queries.ts";
 
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -159,11 +164,10 @@ export async function fetchLinearIssueStateSummaries(
   options: LinearRequestOptions = {},
 ): Promise<Map<string, LinearIssueStateSummary>> {
   const summaries = new Map<string, LinearIssueStateSummary>();
-  if (!options.apiKey) return summaries;
+  const apiKey = options.apiKey;
+  if (!apiKey) return summaries;
 
-  const identifiers = [...new Set(issueIdentifiers.filter(Boolean))];
-  for (let offset = 0; offset < identifiers.length; offset += LINEAR_ISSUE_STATE_BATCH_SIZE) {
-    const batch = identifiers.slice(offset, offset + LINEAR_ISSUE_STATE_BATCH_SIZE);
+  const fetchBatch = async (batch: readonly string[]): Promise<void> => {
     const declarations = batch.map((_, index) => `$id${index}: String!`).join(", ");
     const fields = batch
       .map((_, index) => `issue${index}: issue(id: $id${index}) { identifier state { name type } }`)
@@ -179,7 +183,7 @@ export async function fetchLinearIssueStateSummaries(
           { identifier?: string; state?: { name?: string | null; type?: string | null } } | null
         >
       >(
-        options.apiKey,
+        apiKey,
         `query OrchestratorWatcherIssueStateBatch(${declarations}) { ${fields} }`,
         variables,
         options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -195,8 +199,17 @@ export async function fetchLinearIssueStateSummaries(
       }
     } catch (error) {
       if (isLinearRateLimitError(error)) throw error;
-      // Periodic reconciliation is best-effort; a later cycle will retry the batch.
+      if (isTransientLinearError(error) || batch.length === 1) return;
+
+      const midpoint = Math.ceil(batch.length / 2);
+      await fetchBatch(batch.slice(0, midpoint));
+      await fetchBatch(batch.slice(midpoint));
     }
+  };
+
+  const identifiers = [...new Set(issueIdentifiers.filter(Boolean))];
+  for (let offset = 0; offset < identifiers.length; offset += LINEAR_ISSUE_STATE_BATCH_SIZE) {
+    await fetchBatch(identifiers.slice(offset, offset + LINEAR_ISSUE_STATE_BATCH_SIZE));
   }
 
   return summaries;
