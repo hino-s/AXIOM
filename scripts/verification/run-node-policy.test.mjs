@@ -19,6 +19,8 @@ const args = process.argv.slice(2);
 if (args[0] !== "run") process.exit(0);
 if (process.env.FAKE_PODMAN_BROKEN) process.exit(1);
 const stage = args[args.indexOf("--volume") + 1].split(":")[0];
+// A run on a stage without the acceptance test (the base tree) that produces nothing.
+if (process.env.FAKE_PODMAN_BASE_BROKEN && !require("node:fs").existsSync(join(stage, ".acceptance"))) process.exit(1);
 const readable = (path) => {
   const stat = lstatSync(path);
   if (stat.isSymbolicLink()) return true;
@@ -59,7 +61,12 @@ console.log("Finished in 0ms on " + checked + " files using 1 threads.");
 process.exit(bad.length ? 1 : 0);
 `;
 
-function fixture(context, { policy = {}, acceptance, extraFiles = {}, executables = [] } = {}) {
+// `history`: later commits on top of the first (each a map of files to write); the candidate is the
+// last commit. `policy` may be a function of the commit list (oldest first).
+function fixture(
+  context,
+  { policy: policyOf = {}, acceptance, extraFiles = {}, executables = [], history = [] } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "axiom-run-node-policy-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
@@ -70,6 +77,32 @@ function fixture(context, { policy = {}, acceptance, extraFiles = {}, executable
   writeFileSync(join(root, "deps/node_modules/oxfmt/bin/oxfmt"), fakeFormatter);
   const policies = join(root, "policies");
   mkdirSync(policies);
+  const work = join(root, "work");
+  mkdirSync(join(work, "src"), { recursive: true });
+  writeFileSync(join(work, "src/double.ts"), "export const double = (n: number) => n * 2;\n");
+  writeFileSync(
+    join(work, "src/double.test.ts"),
+    'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
+      'import { double } from "./double.ts";\ntest("two", () => assert.equal(double(1), 2));\n',
+  );
+  for (const [name, content] of Object.entries(extraFiles))
+    writeFileSync(join(work, name), content);
+  for (const name of executables) chmodSync(join(work, name), 0o755);
+  const git = (...args) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  git("add", ".");
+  const commit = () => {
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c");
+    return git("rev-parse", "HEAD");
+  };
+  const shas = [commit()];
+  for (const files of history) {
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(work, name), content);
+    git("add", ".");
+    shas.push(commit());
+  }
+  const sha = shas.at(-1);
+  const policy = typeof policyOf === "function" ? policyOf(shas) : policyOf;
   writeFileSync(
     join(policies, "T-1.json"),
     JSON.stringify({
@@ -96,26 +129,11 @@ function fixture(context, { policy = {}, acceptance, extraFiles = {}, executable
       'test("doubles zero", () => assert.equal(double(0), 0));\n' +
       (acceptance ?? ""),
   );
-  const work = join(root, "work");
-  mkdirSync(join(work, "src"), { recursive: true });
-  writeFileSync(join(work, "src/double.ts"), "export const double = (n: number) => n * 2;\n");
-  writeFileSync(
-    join(work, "src/double.test.ts"),
-    'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
-      'import { double } from "./double.ts";\ntest("two", () => assert.equal(double(1), 2));\n',
-  );
-  for (const [name, content] of Object.entries(extraFiles))
-    writeFileSync(join(work, name), content);
-  for (const name of executables) chmodSync(join(work, name), 0o755);
-  const git = (...args) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim();
-  git("init", "--quiet");
-  git("add", ".");
-  git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "-m", "c");
-  const sha = git("rev-parse", "HEAD");
-  const run = (extraEnv = {}) => {
+  const run = (extraEnv = {}, expectedBase) => {
     const previous = process.umask(0o077);
     try {
-      return spawnSync(process.execPath, [runner, work, sha, join(policies, "T-1.json")], {
+      const args = [runner, work, sha, join(policies, "T-1.json")];
+      return spawnSync(process.execPath, expectedBase ? [...args, expectedBase] : args, {
         encoding: "utf8",
         env: {
           PATH: `${bin}:${process.env.PATH}`,
@@ -130,7 +148,7 @@ function fixture(context, { policy = {}, acceptance, extraFiles = {}, executable
       process.umask(previous);
     }
   };
-  return { run };
+  return { run, shas };
 }
 
 // Regression for 07B: under the Watcher unit's UMask=0077 the staged candidate was unreadable for
@@ -283,6 +301,140 @@ test("regression tests without expected names never pass, but report the observe
   assert.equal(report.regressionTestsPassed, false);
   assert.deepEqual(report.regressionNames, mainNames);
   assert.match(report.failure.observed, /no expected regression test names/);
+});
+
+// AXL-51 (journal event 888): the policy's names were measured on main M0; another ticket then
+// merged into main (M1) and added tests to a protected regression file; the candidate was rebuilt
+// on M1. The names the verifier expects must be those of the candidate's own base, measured from
+// the base tree, never the candidate's.
+const movedMain = {
+  "src/other.test.ts":
+    otherCaller + 'test("other caller: doubles two", () => assert.equal(double(2), 4));\n',
+};
+const movedNames = [...mainNames, "other caller: doubles two"].sort();
+const movedBaseFixture = (context, double, runner = {}) =>
+  fixture(context, {
+    policy: (shas) => ({
+      preservedPaths: ["src/uses-double.test.ts", "src/other.test.ts"],
+      runner: {
+        regressionTests: ["src/uses-double.test.ts", "src/other.test.ts"],
+        regressionNames: mainNames,
+        regressionNamesBase: shas[0],
+        ...(typeof runner === "function" ? runner(shas) : runner),
+      },
+    }),
+    extraFiles: { "src/uses-double.test.ts": usesDouble, "src/other.test.ts": otherCaller },
+    history: [movedMain, { "src/double.ts": double }],
+  });
+const correct = "export const double = (n: number) => n + n;\n";
+
+test("a candidate whose base moved after the policy was made is compared with its base's names", (context) => {
+  const { run, shas } = movedBaseFixture(context, correct);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.regressionTestsPassed, true);
+  assert.deepEqual(report.regressionNames, movedNames);
+  // The report says where the expected names came from, for the merge gate to bind to its base.
+  assert.equal(report.regressionBase, shas[1]);
+  assert.deepEqual(report.regressionExpectedNames, movedNames);
+  assert.equal(report.failure, undefined);
+});
+
+test("on a moved base, missing and unexpected names are still failures", (context) => {
+  const evasive =
+    'if (process.argv.some((a) => a.includes("uses-double"))) process.exit(0);\n' + broken;
+  const early = JSON.parse(movedBaseFixture(context, evasive).run().stdout);
+  assert.equal(early.regressionTestsPassed, false);
+  assert.match(early.failure.observed, /Regression: results differ from main/);
+  assert.match(early.failure.observed, /missing: existing caller: doubles four/);
+
+  const padding =
+    'import { test } from "node:test";\n' +
+    'if (process.argv.some((a) => a.includes("other.test"))) test("padding", () => {});\n' +
+    correct;
+  const padded = JSON.parse(movedBaseFixture(context, padding).run().stdout);
+  assert.equal(padded.regressionTestsPassed, false);
+  assert.match(padded.failure.observed, /unexpected: padding/);
+
+  const failing = JSON.parse(movedBaseFixture(context, broken).run().stdout);
+  assert.equal(failing.regressionTestsPassed, false);
+  assert.match(failing.failure.observed, /failing tests/);
+});
+
+test("on the policy's own base the policy's names are used and the base is not re-measured", (context) => {
+  // The policy records the candidate's actual base, but its names lack the moved-main test: the
+  // verifier must trust the policy here and fail, not quietly re-measure.
+  const { run, shas } = movedBaseFixture(context, correct, (s) => ({ regressionNamesBase: s[1] }));
+  const result = run();
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.regressionTestsPassed, false);
+  assert.equal(report.regressionBase, shas[1]);
+  assert.equal(report.regressionExpectedNames, undefined);
+  assert.match(report.failure.observed, /unexpected: other caller: doubles two/);
+});
+
+test("a policy that does not record its base keeps comparing with the policy's names", (context) => {
+  const { run } = movedBaseFixture(context, correct, { regressionNamesBase: undefined });
+  const report = JSON.parse(run().stdout);
+  assert.equal(report.regressionTestsPassed, false);
+  assert.equal(report.regressionBase, undefined);
+  assert.match(report.failure.observed, /results differ from main \(4 results, expected 3\)/);
+});
+
+test("a base run that reports nothing is unusable, never a verdict", (context) => {
+  const result = movedBaseFixture(context, correct).run({ FAKE_PODMAN_BASE_BROKEN: "1" });
+  assert.equal(result.status, 2, result.stderr + result.stdout);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /base regression run reported no results/);
+});
+
+// Security review of 875af3b: on a base where a protected file crashes, TAP reports only one
+// file-level result named after the file. A candidate that exits early in that file's import path
+// reports the same name as ok; taking a failing base run's names would let it pass.
+test("a base run that fails is unusable, so an early exit cannot match a crashing base file", (context) => {
+  const crashingBase =
+    'if (process.argv.some((a) => a.includes("uses-double"))) throw new Error("base defect");\n' +
+    "export const double = (n: number) => n * 2;\n";
+  const evasive =
+    'if (process.argv.some((a) => a.includes("uses-double"))) process.exit(0);\n' + broken;
+  const { run } = fixture(context, {
+    policy: (shas) => ({
+      preservedPaths: ["src/uses-double.test.ts", "src/other.test.ts"],
+      runner: {
+        regressionTests: ["src/uses-double.test.ts", "src/other.test.ts"],
+        regressionNames: mainNames,
+        regressionNamesBase: shas[0],
+      },
+    }),
+    extraFiles: { "src/uses-double.test.ts": usesDouble, "src/other.test.ts": otherCaller },
+    history: [{ ...movedMain, "src/double.ts": crashingBase }, { "src/double.ts": evasive }],
+  });
+  const result = run();
+  assert.equal(result.status, 2, result.stderr + result.stdout);
+  assert.equal(result.stdout, "", "no report means no receipt can be published");
+  assert.match(result.stderr, /base regression run did not pass/);
+});
+
+test("a measured base is reported as passed", (context) => {
+  const report = JSON.parse(movedBaseFixture(context, correct).run().stdout);
+  assert.equal(report.regressionBasePassed, true);
+  const own = movedBaseFixture(context, correct, (s) => ({ regressionNamesBase: s[1] })).run();
+  assert.equal(JSON.parse(own.stdout).regressionBasePassed, undefined, "not measured");
+});
+
+test("with the trusted target head given, a candidate on another parent is never measured", (context) => {
+  // A candidate could put its own commit under itself so that its "base" reports its names; the
+  // job passes the target head it read from GitLab, and the verifier refuses any other parent.
+  const { run, shas } = movedBaseFixture(context, correct);
+  const refused = run({}, shas[0]);
+  assert.equal(refused.status, 2, refused.stderr + refused.stdout);
+  assert.equal(refused.stdout, "");
+  assert.match(refused.stderr, /parent is not the expected base/);
+  const accepted = run({}, shas[1]);
+  assert.equal(accepted.status, 0, accepted.stderr + accepted.stdout);
+  assert.equal(JSON.parse(accepted.stdout).regressionBase, shas[1]);
 });
 
 const formatPolicy = { preservedPaths: [".oxfmtrc.json"], runner: { formatCheck: true } };

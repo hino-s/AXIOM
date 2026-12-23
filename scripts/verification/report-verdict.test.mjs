@@ -76,6 +76,56 @@ test("a policy with regression tests requires a report whose regression tests pa
   assert.equal(verdict(report(), withRegression), "behavior-mismatch");
 });
 
+// AXL-51: main moved after the policy's names were measured on it (policy base P); the verifier
+// then measures the names on the candidate's base and reports them with that base.
+test("on a base other than the policy's, the report's names must equal those measured on this base", () => {
+  const policyBase = "e".repeat(40);
+  const moved = {
+    ...policy(["src/y.test.ts"]),
+    runner: {
+      regressionTests: ["src/y.test.ts"],
+      regressionNames: ["a", "b"],
+      regressionNamesBase: policyBase,
+    },
+  };
+  const ok = {
+    regressionTestsPassed: true,
+    regressionNames: ["a", "b", "c"],
+    regressionBase: base,
+    regressionExpectedNames: ["c", "b", "a"],
+    regressionBasePassed: true,
+  };
+  assert.equal(verdict(report(ok), moved), "passed");
+  for (const [why, extra] of [
+    ["failed", { regressionTestsPassed: false }],
+    // Names of a base run that failed (security review of 875af3b) or of an older verifier.
+    ["base run not reported as passed", { regressionBasePassed: undefined }],
+    ["base run failed", { regressionBasePassed: false }],
+    ["base run passed as a string", { regressionBasePassed: "true" }],
+    ["measured on another base", { regressionBase: "d".repeat(40) }],
+    ["measured on the policy's base", { regressionBase: policyBase }],
+    ["no base", { regressionBase: undefined }],
+    ["nothing measured", { regressionExpectedNames: undefined }],
+    ["empty measurement", { regressionExpectedNames: [], regressionNames: [] }],
+    ["missing name", { regressionNames: ["a", "b"] }],
+    ["unexpected name", { regressionNames: ["a", "b", "c", "d"] }],
+    ["duplicate name", { regressionNames: ["a", "b", "c", "c"] }],
+    ["not a list", { regressionExpectedNames: "a,b,c" }],
+  ])
+    assert.equal(verdict(report({ ...ok, ...extra }), moved), "behavior-mismatch", why);
+
+  // On the policy's own base the policy's names decide; measured names in the report are ignored.
+  const same = { ...moved, runner: { ...moved.runner, regressionNamesBase: base } };
+  assert.equal(verdict(report(ok), same), "behavior-mismatch");
+  assert.equal(
+    verdict(report({ ...ok, regressionNames: ["a", "b"], regressionExpectedNames: ["x"] }), same),
+    "passed",
+  );
+  // A policy that does not record its base keeps comparing with its own names.
+  const legacy = { ...moved, runner: { ...moved.runner, regressionNamesBase: undefined } };
+  assert.equal(verdict(report(ok), legacy), "behavior-mismatch");
+});
+
 test("a policy with a format check requires a report whose format check passed", () => {
   const formatted = { ...policy(), runner: { regressionTests: [], formatCheck: true } };
   assert.equal(verdict(report({ formatPassed: true }), formatted), "passed");

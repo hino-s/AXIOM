@@ -1,0 +1,48 @@
+// Time budget of one verification job, so that it always ends before the Watcher kills it.
+// gitlab-verification-dispatch.ts sends SIGTERM after 15 min; a job killed during the gate step
+// could leave no evidence while an orphaned gate child still merges, so the job's worst case must
+// stay well below that limit (time-budget.test.mjs pins every sum below).
+//
+//   verifier runs (run-node-policy.mjs), each + up to 10 s `podman rm -f`:
+//     acceptance 120 + candidate tests 90 + format 60                          = 270 s (+30 s rm)
+//     regression 240                                     (policy's names)     = 240 s (+10 s rm)
+//     or regression 140 + base regression 140             (measured on base)   = 280 s (+20 s rm)
+//     worst case: 270 + 30 + 280 + 20 = 600 s (550 s without a base run)
+//   runner timeout 620 s: worst case + 20 s for staging and process start
+//   job (gitlab-verification-job.mjs): 3 sequential GitLab reads of 10 s (30 s) + fetch 60 s
+//     + runner 620 s + gate 120 s = 830 s, 70 s under the Watcher's 900 s
+// The Watcher suite takes about 30 s inside the verifier container.
+export const watcherJobLimit = 900_000;
+
+export const verifierTimeouts = {
+  acceptance: 120_000,
+  candidateTests: 90_000,
+  regression: 240_000,
+  // Both regression runs when main's names are measured on the candidate's base.
+  measuredRegression: 140_000,
+  format: 60_000,
+  containerRemoval: 10_000,
+};
+
+export const runnerTimeout = 620_000;
+
+export const jobSteps = {
+  gitLabRequest: 10_000,
+  // Project/MR/branch in parallel, then the head commit, then the merge base.
+  gitLabReads: 30_000,
+  fetch: 60_000,
+  gate: 120_000,
+};
+
+/** Sum of every container run's timeout and removal in one verifier run. */
+export function runnerWorstCase(measured) {
+  const t = verifierTimeouts;
+  const regression = measured ? 2 * t.measuredRegression : t.regression;
+  const runs = measured ? 5 : 4;
+  return t.acceptance + t.candidateTests + t.format + regression + runs * t.containerRemoval;
+}
+
+/** The job's worst case: GitLab reads, fetch, the runner and the gate, one after another. */
+export function jobWorstCase() {
+  return jobSteps.gitLabReads + jobSteps.fetch + runnerTimeout + jobSteps.gate;
+}

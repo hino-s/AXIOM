@@ -14,6 +14,7 @@ import {
   RUNTIME_CHECKOUT_EXIT_CODE,
   runtimeCheckoutProblem,
 } from "./verification/runtime-checkout.mjs";
+import { jobSteps, runnerTimeout } from "./verification/time-budget.mjs";
 
 // Independent verification job for one GitLab-bound task. The Watcher starts it when the current
 // implementation attempt has delivered a candidate. It reads the binding and the current launch
@@ -102,7 +103,7 @@ async function api(path) {
     response = await fetch(`${instance.origin}/api/v4/projects/${projectId}${path}`, {
       headers: { "PRIVATE-TOKEN": token },
       redirect: "error",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(jobSteps.gitLabRequest),
     });
   } catch (error) {
     if (isGitLabUnreachable(error)) gitLabUnreachable();
@@ -175,12 +176,23 @@ try {
       project.http_url_to_repo,
       mr.sha,
     ],
-    { stdio: ["ignore", "ignore", "pipe"], timeout: 60_000 },
+    { stdio: ["ignore", "ignore", "pipe"], timeout: jobSteps.fetch },
   );
   const runner = spawnSync(
     process.execPath,
-    [join(scripts, "verification", "run-node-policy.mjs"), repository, mr.sha, policyFile],
-    { encoding: "utf8", timeout: 600_000, maxBuffer: 1024 * 1024 },
+    [
+      join(scripts, "verification", "run-node-policy.mjs"),
+      repository,
+      mr.sha,
+      policyFile,
+      // The target head read from GitLab above: the verifier refuses a candidate on any other
+      // parent, and measures main's regression names on it when the policy's came from elsewhere.
+      main.commit.id,
+    ],
+    // GitLab reads + fetch + every verifier run + the gate stay at least 60 s under the Watcher's
+    // 15 min SIGTERM (worst case 830 s; the arithmetic is in time-budget.mjs and pinned by its
+    // test), so the job is never killed while the gate may be merging.
+    { encoding: "utf8", timeout: runnerTimeout, maxBuffer: 1024 * 1024 },
   );
   if (runner.status !== 0 && runner.status !== 1)
     throw new Error("Verification runner unusable: " + (runner.stderr ?? "").slice(0, 300));
@@ -203,7 +215,7 @@ try {
       },
     }),
     encoding: "utf8",
-    timeout: 120_000,
+    timeout: jobSteps.gate,
     maxBuffer: 1024 * 1024,
   });
   const gateResult = (() => {

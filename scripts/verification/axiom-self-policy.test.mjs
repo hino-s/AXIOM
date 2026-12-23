@@ -176,6 +176,19 @@ test("the expected regression names are carried into the policy, and bad ones ar
   assert.throws(() => build(paths, { regressionNames: [] }), /regressionNames/);
 });
 
+test("the commit the regression names were measured on is recorded with them", () => {
+  const paths = ["watcher/src/slack/views.ts", "watcher/src/slack/views.test.ts"];
+  const commit = "3".repeat(40);
+  const { runner } = build(paths, { regressionNames: ["a"], regressionNamesBase: commit });
+  assert.equal(runner.regressionNamesBase, commit);
+  assert.equal(build(paths, { regressionNames: ["a"] }).runner.regressionNamesBase, undefined);
+  assert.throws(() => build(paths, { regressionNamesBase: commit }), /regressionNamesBase/);
+  assert.throws(
+    () => build(paths, { regressionNames: ["a"], regressionNamesBase: "3ed3485" }),
+    /regressionNamesBase/,
+  );
+});
+
 test("self-improvement policies check the formatting of the changeable files", () => {
   const paths = ["watcher/src/slack/views.ts", "watcher/src/slack/views.test.ts"];
   const policy = build(paths);
