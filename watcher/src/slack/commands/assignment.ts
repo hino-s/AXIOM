@@ -4,20 +4,36 @@ import { addSuccessReaction } from "../reactions.ts";
 import { postSlackOperationError } from "../errors.ts";
 import { buildTaskCard, replaceTaskCardAssignees, type TaskCard } from "../views.ts";
 import type { SlackClient } from "../client-types.ts";
-import { resolveSlackAssigneeId, resolveSlackAssigneeLabels } from "../users.ts";
+import { resolveSlackAssignee, resolveSlackAssigneeLabels } from "../users.ts";
 import { withTaskCardQueue } from "../task-card-queue.ts";
 import { reloadStatusTimeline } from "../status-timeline.ts";
 import type { MentionCommandContext } from "../mention-commands.ts";
 
 const MAX_ASSIGNEES_LENGTH = 2_000 - "*Assignees*\\n".length;
 
-export async function handleAssignCommand({
-  event,
-  client,
-  logger,
-  store,
-  args,
-}: MentionCommandContext): Promise<void> {
+async function resolveCommandAssignee(
+  { event, client, args }: MentionCommandContext,
+  command: "assign" | "unassign",
+): Promise<string | undefined> {
+  const result =
+    args.length === 1 ? await resolveSlackAssignee(client, args[0], event.user) : undefined;
+  if (result?.kind === "resolved") return result.id;
+
+  let reason: string;
+  if (!result || result.kind === "invalid") {
+    reason = `Usage: ${event.botMention} \`${command} @user-or-group|username|me\``;
+  } else {
+    const count = result.kind === "not-found" ? "No" : "More than one";
+    const name = result.name.replaceAll("`", "'");
+    reason = `${count} active Slack user is named \`${name}\`. Mention the user with @ instead.`;
+  }
+  const { channel, threadTs } = event;
+  await postSlackOperationError(client, { channel, threadTs }, reason);
+  return undefined;
+}
+
+export async function handleAssignCommand(context: MentionCommandContext): Promise<void> {
+  const { event, client, logger, store } = context;
   const threadTs = event.threadTs;
   if (!threadTs) return;
 
@@ -31,16 +47,9 @@ export async function handleAssignCommand({
     return;
   }
 
-  const slackAssigneeId =
-    args.length === 1 ? await resolveSlackAssigneeId(client, args[0], event.user) : undefined;
-  if (!slackAssigneeId) {
-    await postSlackOperationError(
-      client,
-      { channel: event.channel, threadTs },
-      `Usage: ${event.botMention} \`assign @user-or-group|username|me\``,
-    );
-    return;
-  }
+  const slackAssigneeId = await resolveCommandAssignee(context, "assign");
+  if (!slackAssigneeId) return;
+
   const assignees = store.getTaskAssignees(task.id);
   const slackMention = slackAssigneeId.startsWith("!subteam^")
     ? `<${slackAssigneeId}>`
@@ -94,13 +103,8 @@ export async function handleAssignCommand({
   }
 }
 
-export async function handleUnassignCommand({
-  event,
-  client,
-  logger,
-  store,
-  args,
-}: MentionCommandContext): Promise<void> {
+export async function handleUnassignCommand(context: MentionCommandContext): Promise<void> {
+  const { event, client, logger, store } = context;
   const threadTs = event.threadTs;
   if (!threadTs) {
     await postSlackOperationError(
@@ -121,16 +125,9 @@ export async function handleUnassignCommand({
     return;
   }
 
-  const slackAssigneeId =
-    args.length === 1 ? await resolveSlackAssigneeId(client, args[0], event.user) : undefined;
-  if (!slackAssigneeId) {
-    await postSlackOperationError(
-      client,
-      { channel: event.channel, threadTs },
-      `Usage: ${event.botMention} \`unassign @user-or-group|username|me\``,
-    );
-    return;
-  }
+  const slackAssigneeId = await resolveCommandAssignee(context, "unassign");
+  if (!slackAssigneeId) return;
+
   store.unassignTask(task.id, slackAssigneeId);
   try {
     await refreshTaskAssignees(client, store, task, logger);
