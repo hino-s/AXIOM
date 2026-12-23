@@ -20,32 +20,7 @@ for w in $WORKSPACES; do
   [[ "$w" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "unsupported workspace entry: $w" >&2; exit 2; }
   mkdir -p "$CTX/ctx/$w" && cp "$ROOT/$w/package.json" "$CTX/ctx/$w/"
 done
-cat > "$CTX/relink.sh" <<'EOF'
-#!/bin/sh
-# Runs inside the image build. Arguments: workspace directory names.
-set -eu
-find /deps -type l -path '*/node_modules/*' | while read -r link; do
-  real="$(realpath -m "$link")"
-  for w in $WORKSPACES; do
-    if [ "$real" = "/deps/$w" ]; then ln -sfn "/trial/$w" "$link"; fi
-  done
-done
-# Self-checks: only /trial/<workspace> targets, and no link still resolves to a workspace copy.
-find /deps -type l | while read -r link; do
-  target="$(readlink "$link")"
-  case "$target" in
-    /trial*)
-      ok=0; for w in $WORKSPACES; do [ "$target" = "/trial/$w" ] && ok=1; done
-      [ "$ok" = 1 ] || { echo "unexpected /trial link: $link -> $target" >&2; exit 1; } ;;
-    *)
-      real="$(realpath -m "$link")"
-      for w in $WORKSPACES; do
-        [ "$real" = "/deps/$w" ] && { echo "workspace link not rewritten: $link" >&2; exit 1; }
-      done ;;
-  esac
-done
-echo "relinked: $(find /deps -type l -lname '/trial/*' | wc -l)"
-EOF
+cp "$(dirname "$0")/deps-relink.sh" "$CTX/relink.sh"
 cat > "$CTX/Containerfile" <<EOF
 FROM $BASE
 RUN corepack enable && corepack prepare pnpm@$PNPM --activate
