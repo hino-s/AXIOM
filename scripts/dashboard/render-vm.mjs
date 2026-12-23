@@ -4,7 +4,8 @@
 //     page (dashboard/v2/page.ts), from a cached read-only clone;
 //  3. runs that candidate-authored code only inside the sandbox (no network, read-only, no
 //     capabilities, uid 65534): renderPage(parseSnapshotV2(snapshot));
-//  4. accepts the output only if it is a bounded HTML document without scripts, and replaces
+//  4. accepts the output only if it is a bounded HTML document that cannot run, load or navigate
+//     (validatePage), and replaces
 //     SITE/index.html atomically. On any failure the previous page stays (healthz turns stale).
 //   SITE=<dir> node scripts/dashboard/render-vm.mjs
 // Exit 0: rendered. Exit 3: no confirmed head with the v2 page yet. Exit 1: failed.
@@ -55,8 +56,11 @@ export function confirmedHeadsOf(rows, service) {
 // attribute must be an in-page fragment ("#...").
 const forbiddenElements =
   /<\s*(script|meta|link|base|iframe|frame|frameset|object|embed|applet|form|portal|svg|math|noscript|template)\b/i;
+// URL attributes are found at every position without consuming values (a consumed quoted value
+// could start inside text or another attribute and hide a real href behind it). Every occurrence
+// must be followed directly by an in-page fragment; text that merely looks like one is refused too.
 const urlAttribute =
-  /[\s/"'](href|xlink:href|src|srcset|action|formaction|ping|poster|data|background|cite|longdesc|manifest|codebase)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]*))/gi;
+  /(?<![\w:-])(href|xlink:href|src|srcset|action|formaction|ping|poster|data|background|cite|longdesc|manifest|codebase)[\t\n\f\r ]*=(?![\t\n\f\r ]*["']?#)/gi;
 
 /** The page is accepted only as a bounded HTML document that cannot run, load or navigate. */
 export function validatePage(output) {
@@ -65,11 +69,8 @@ export function validatePage(output) {
   if (!/^\s*<!doctype html>/i.test(output)) return "not an HTML document";
   const element = forbiddenElements.exec(output);
   if (element) return `page contains a ${element[1].toLowerCase()} element`;
-  for (const match of output.matchAll(urlAttribute)) {
-    const value = (match[3] ?? match[4] ?? match[5] ?? "").trim();
-    if (!value.startsWith("#"))
-      return `page contains a ${match[1].toLowerCase()} that leaves the page`;
-  }
+  const attribute = new RegExp(urlAttribute.source, "i").exec(output);
+  if (attribute) return `page contains a ${attribute[1].toLowerCase()} that leaves the page`;
   return null;
 }
 

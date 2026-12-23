@@ -74,6 +74,14 @@ test("only a bounded HTML document that cannot run, load or navigate is accepted
     ['<a ping="https://evil.example" href="#x">x</a>', "ping"],
     ['<button formaction="https://evil.example">x</button>', "formaction"],
     ['<td background="https://evil.example/x.png">', "background"],
+    // Review bypasses: a quoted "value" starting in text or another attribute hid the real href.
+    ["<p>'href='#</p><a href=\"https://evil.example/?d=AXL-1\">x</a><p>'</p>", "href"],
+    [
+      '<a title="\'href=\'#" href="https://evil.example/" class="\'" style="position:fixed;inset:0">x</a>',
+      "href",
+    ],
+    ['<a href="\uFEFF#x">x</a>', "href"],
+    ["<a\fhref\f=\fhttps://evil.example>x</a>", "href"],
   ]) {
     assert.equal(
       validatePage(`<!doctype html>${html}`),
