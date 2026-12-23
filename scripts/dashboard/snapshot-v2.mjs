@@ -118,7 +118,7 @@ export function buildSnapshotV2(input) {
       mergedSha: sha40(json(mergeEvent?.body ?? "")?.mergedHead),
       stage: active ? stageOf(ev) : null,
       stageSince: active ? stageSince(ev) : null,
-      evidence: attempts.slice(-10).map(evidenceOf),
+      evidence: attempts.slice(-5).map(evidenceOf),
     });
   }
   taskEntries.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
@@ -166,7 +166,10 @@ export function buildSnapshotV2(input) {
     })),
     boundaryGateOk: boundaryGateOk === true,
     instances: instanceEntries,
-    tasks: taskEntries.slice(0, input.taskLimit ?? 60),
+    // Evidence only for the newest 20 tasks: bounds the snapshot (case names are candidate-reported).
+    tasks: taskEntries
+      .slice(0, input.taskLimit ?? 60)
+      .map((task, i) => (i < (input.evidenceTaskLimit ?? 20) ? task : { ...task, evidence: [] })),
     events: eventEntries,
     interventions: interventions
       .filter((v) => v && typeof v.at === "string" && typeof v.kind === "string")
@@ -181,16 +184,23 @@ export function buildSnapshotV2(input) {
   };
 }
 
-// One verification attempt as recorded by the trusted verifier and gate (evidence file). Only
-// trusted, structured fields: names of protected acceptance cases (written by the operator), exit
-// results, hashes of the files that were verified, and the gate's verdict and landing. The
-// verifier's observed output is left out (it can quote candidate-controlled text).
+// One verification attempt as recorded by the verifier and gate (evidence file), structured fields
+// only: verdict, versions, times, MR/project/policy, exit results, hashes of the verified files and
+// the gate's landing. Acceptance case names are NOT trusted: run-node-policy parses them from the
+// acceptance run's output, which candidate code shares (F4), so they are bounded, shown as reported
+// and never used for a decision. The verifier's observed output is left out entirely.
 const token = (value) =>
   typeof value === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(value) ? value : null;
+const policyId = (value) =>
+  typeof value === "string" && /^[a-z0-9][a-z0-9.-]{0,79}$/.test(value) ? value : null;
 const bool = (value) => (typeof value === "boolean" ? value : null);
 const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 const time = (value) =>
-  typeof value === "string" && !Number.isNaN(Date.parse(value)) ? iso(value) : null;
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) &&
+  !Number.isNaN(Date.parse(value))
+    ? iso(value)
+    : null;
 const safePath = (value) =>
   typeof value === "string" &&
   /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(value) &&
@@ -205,7 +215,7 @@ function evidenceOf(e) {
       }));
   return {
     attempt: count(e?.attempt) ?? 0,
-    policy: typeof e?.policy === "string" ? e.policy.slice(0, 80) : null,
+    policy: policyId(e?.policy),
     projectId: count(e?.gate?.evidence?.projectId),
     mrIid: count(e?.mrIid),
     head: sha40(e?.head),
@@ -218,12 +228,12 @@ function evidenceOf(e) {
     candidateTestsPassed: bool(report.candidateTestsPassed),
     regressionTestsPassed: bool(report.regressionTestsPassed),
     cases: cases
-      .slice(0, 100)
+      .slice(0, 30)
       .filter((c) => c && typeof c.name === "string" && typeof c.passed === "boolean")
-      .map((c) => ({ name: c.name.slice(0, 200), passed: c.passed })),
+      .map((c) => ({ name: c.name.slice(0, 160), passed: c.passed })),
     files: Object.entries(report.blobs ?? {})
       .filter(([path, hash]) => safePath(path) && /^[0-9a-f]{64}$/.test(hash))
-      .slice(0, 50)
+      .slice(0, 20)
       .map(([path, sha256]) => ({ path, sha256 })),
   };
 }

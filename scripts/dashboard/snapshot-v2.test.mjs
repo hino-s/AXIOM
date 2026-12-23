@@ -363,9 +363,54 @@ test("each task carries its verification evidence: cases, tests, verified files,
     regressionTestsPassed: true,
     cases: [
       { name: "renders", passed: true },
-      { name: "x".repeat(200), passed: false },
+      { name: "x".repeat(160), passed: false },
     ],
     files: [{ path: "src/a.ts", sha256: H }],
   });
   assert.doesNotMatch(JSON.stringify(s), /candidate-controlled/);
+});
+
+test("evidence is bounded: newest 20 tasks, 5 attempts, 30 cases of 160 characters, 20 files; odd times and policies dropped", () => {
+  const H = "d".repeat(64);
+  const tasks = [];
+  const events = [];
+  const evidence = {};
+  for (let n = 1; n <= 22; n++) {
+    tasks.push({
+      id: `axiom-lab:AXL-${n}`,
+      issue_identifier: `AXL-${n}`,
+      title: "t",
+      linear_state_type: "started",
+    });
+    events.push(
+      ev(`axiom-lab:AXL-${n}`, "started", new Date(Date.UTC(2026, 11, 23, 0, n)).toISOString()),
+    );
+    for (let a = 1; a <= 7; a++)
+      evidence[`AXL-${n}-g1-a${a}`] = {
+        attempt: a,
+        policy: a === 7 ? "Bad Policy!" : "axl-1-v2",
+        startedAt: a === 7 ? "1" : "2026-12-23T00:00:00Z",
+        report: {
+          acceptanceCases: Array.from({ length: 40 }, (_, i) => ({
+            name: `${"n".repeat(300)}${i}`,
+            passed: true,
+          })),
+          blobs: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`src/f${i}.ts`, H])),
+        },
+      };
+  }
+  const s = base({ tasks, events, evidence });
+  assert.equal(s.tasks.length, 22);
+  assert.deepEqual(
+    s.tasks.map((t) => t.evidence.length),
+    [...Array(20).fill(5), 0, 0],
+  );
+  const last = s.tasks[0].evidence.at(-1);
+  assert.equal(last.attempt, 7);
+  assert.equal(last.policy, null);
+  assert.equal(last.startedAt, null);
+  assert.equal(s.tasks[0].evidence[0].policy, "axl-1-v2");
+  assert.equal(last.cases.length, 30);
+  assert.equal(last.cases[0].name.length, 160);
+  assert.equal(last.files.length, 20);
 });

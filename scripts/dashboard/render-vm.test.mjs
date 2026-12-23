@@ -102,9 +102,18 @@ test("srcset, ping and attributionsrc are refused even when their first token is
     ['<img srcset="#a 1x, https://evil.example/ 2x">', "srcset"],
     ['<a href="#x" ping="# https://evil.example/">x</a>', "ping"],
     ['<a href="#x" attributionsrc="https://evil.example/">x</a>', "attributionsrc"],
-    ['<a href="#x" attributionsrc>x</a>', "attributionsrc"],
+    ['<a href="#x" ATTRIBUTIONSRC\n=x>x</a>', "attributionsrc"],
   ]) {
     assert.equal(validatePage(`<!doctype html>${html}`), `page contains a ${name} attribute`, html);
   }
-  assert.equal(validatePage("<!doctype html><p>pings and srcsets are words</p>"), null);
+  for (const text of [
+    "<p>pings and srcsets are words</p>",
+    "<p>Ping test</p>",
+    "<p>add a ping endpoint</p>",
+    "<p>srcset &amp; ping/ok</p>",
+    "<p>ping>pong</p>",
+    "<li>✓ ping returns pong</li>",
+  ]) {
+    assert.equal(validatePage(`<!doctype html>${text}`), null, text);
+  }
 });
