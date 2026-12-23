@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 
-import { gitLabRequirementEvent } from "../domain/gitlab-reconciliation.ts";
+import {
+  gitLabRequirementEvent,
+  gitLabVerificationEvent,
+} from "../domain/gitlab-reconciliation.ts";
 import type { TaskEvent } from "../domain/task.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "./client-types.ts";
@@ -125,6 +128,7 @@ it("uses the PR section for an MR only when there is no PR", () => {
   };
   const mergeRequest = {
     iid: 3,
+    verification: { passed: true, head: "a".repeat(40) },
     url: "https://gitlab.example/p/-/merge_requests/3",
     proofUrl: "https://dashboard.example/#ev-ENG-62",
   };
@@ -134,7 +138,7 @@ it("uses the PR section for an MR only when there is no PR", () => {
     type: "section",
     text: {
       type: "mrkdwn",
-      text: `*MR !3*\n<${mergeRequest.url}|Open merge request>\n<${mergeRequest.proofUrl}|完了の証拠>`,
+      text: `*MR !3*\n検証: 合格（\`aaaaaaaaaaaa\`）\n<${mergeRequest.url}|Open merge request>\n<${mergeRequest.proofUrl}|完了の証拠>`,
     },
   });
   assert.match(JSON.stringify(blocks[3]), /Check failed/);
@@ -143,6 +147,13 @@ it("uses the PR section for an MR only when there is no PR", () => {
   assert.match(JSON.stringify(both[2]), /PR#42/);
   assert.deepEqual(both, buildStatusCard({ events: [event], facts: { pullRequest } }));
 });
+
+const gitLabBinding = {
+  instance: "https://gitlab.example",
+  projectId: 1,
+  target: "main",
+  policyVersion: "test-v1",
+};
 
 function requirementEvent(id: number, mrIid: number): TaskEvent {
   const { taskId, createdAt } = storedTimelineEvent();
@@ -154,12 +165,34 @@ function requirementEvent(id: number, mrIid: number): TaskEvent {
     body: JSON.stringify({
       kind: "requirement",
       generation: 1,
-      instance: "https://gitlab.example",
-      projectId: 1,
+      ...gitLabBinding,
       mrIid,
-      target: "main",
-      policyVersion: "test-v1",
       taskId,
+    }),
+  };
+}
+
+function verificationEvent(
+  id: number,
+  mrIid: number,
+  verification: "passed" | "failed",
+  attempt?: number,
+): TaskEvent {
+  const { taskId, createdAt } = storedTimelineEvent();
+  return {
+    id,
+    taskId,
+    createdAt,
+    type: gitLabVerificationEvent,
+    body: JSON.stringify({
+      ...gitLabBinding,
+      mrIid,
+      taskId,
+      head: id.toString(16).padEnd(40, "a"),
+      base: "b".repeat(40),
+      verificationId: `verification-${id}`,
+      verification,
+      ...(attempt === undefined ? {} : { generation: 1, attempt }),
     }),
   };
 }
@@ -218,21 +251,69 @@ it("loads only the MR number from the requirement with the greatest event id", a
   assert.deepEqual(blocks[2], { type: "section", text: { type: "mrkdwn", text: "*MR !5*" } });
 });
 
-it("reloads the card without an MR when no requirement exists", async () => {
+it("shows the verification with the greatest id before the proof link", async () => {
   const blocks = await reloadBlocks(
-    [{ ...requirementEvent(1, 8), type: "gitlab_verification" }],
+    [
+      requirementEvent(1, 5),
+      verificationEvent(2, 5, "failed", 1),
+      verificationEvent(4, 5, "passed", 2),
+      verificationEvent(3, 5, "failed", 1),
+      { ...verificationEvent(5, 5, "failed"), type: "gitlab_merge_intent" },
+    ],
     "https://h",
   );
+  assert.deepEqual(blocks[2], {
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*MR !5*\n検証: 合格（2 回目、`4aaaaaaaaaaa`）\n<https://h/#ev-ENG-62|完了の証拠>",
+    },
+  });
+});
+
+it("shows a failed verification with or without an attempt", async () => {
+  for (const [attempt, text] of [
+    [1, "*MR !5*\n検証: 不合格（1 回目、`2aaaaaaaaaaa`）"],
+    [undefined, "*MR !5*\n検証: 不合格（`2aaaaaaaaaaa`）"],
+  ] as const) {
+    const receipt = verificationEvent(2, 5, "failed", attempt);
+    const blocks = await reloadBlocks([requirementEvent(1, 5), receipt]);
+    assert.deepEqual(blocks[2], {
+      type: "section",
+      text: { type: "mrkdwn", text },
+    });
+  }
+});
+
+it("ignores older receipts when the latest is unreadable or for another MR", async () => {
+  const requirement = requirementEvent(1, 5);
+  const unverified = await reloadBlocks([requirement], "https://h");
+  const older = verificationEvent(2, 5, "passed", 1);
+  const latest = verificationEvent(3, 5, "failed", 2);
+  const incomplete = { mrIid: 5, head: "a".repeat(40), verification: "passed" };
+  for (const event of [
+    verificationEvent(3, 8, "failed", 2),
+    { ...latest, body: undefined },
+    { ...latest, body: "{" },
+    { ...latest, body: JSON.stringify(incomplete) },
+  ]) {
+    assert.deepEqual(await reloadBlocks([requirement, event, older], "https://h"), unverified);
+  }
+});
+
+it("reloads the card without an MR when no requirement exists", async () => {
+  const blocks = await reloadBlocks([verificationEvent(1, 8, "passed", 1)], "https://h");
   assert.match(JSON.stringify(blocks), /Todo → In Progress/);
-  assert.doesNotMatch(JSON.stringify(blocks), /MR !|完了の証拠/);
+  assert.doesNotMatch(JSON.stringify(blocks), /MR !|検証:|完了の証拠/);
 });
 
 it("does not fall back to an older MR when the latest requirement is unreadable", async () => {
+  const receipt = verificationEvent(3, 8, "passed");
   for (const body of ["{", '{"mrIid":6}', undefined]) {
     const latest = { ...requirementEvent(2, 6), body };
-    const blocks = await reloadBlocks([requirementEvent(1, 8), latest], "https://h");
+    const blocks = await reloadBlocks([requirementEvent(1, 8), latest, receipt], "https://h");
     assert.match(JSON.stringify(blocks), /Todo → In Progress/);
-    assert.doesNotMatch(JSON.stringify(blocks), /MR !|完了の証拠/);
+    assert.doesNotMatch(JSON.stringify(blocks), /MR !|検証:|完了の証拠/);
   }
 });
 

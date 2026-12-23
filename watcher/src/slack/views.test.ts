@@ -12,6 +12,7 @@ import {
   dashboardProofUrl,
   formatMergeRequestField,
   STATUS_SUMMARY_STATUSES,
+  type VerificationFact,
 } from "./views.ts";
 
 describe("dashboardProofUrl", () => {
@@ -59,7 +60,20 @@ describe("dashboardProofUrl", () => {
 
 describe("formatMergeRequestField", () => {
   const head = "0123456789abcdef0123456789abcdef01234567";
+  const invalidHeads = [
+    "",
+    head.slice(1),
+    head + "0",
+    head.toUpperCase(),
+    head + "\n",
+    "g".repeat(40),
+  ];
   const url = "https://gitlab.example/root/p/-/merge_requests/3";
+  const verification: VerificationFact = {
+    passed: true,
+    head: "56c06d2f2bdd0824524030c4e5a21cbd37d49df5",
+    attempt: 2,
+  };
 
   it("shows the MR number followed by the short head and link when supplied", () => {
     assert.equal(formatMergeRequestField({ iid: 1 }), "*MR !1*");
@@ -67,6 +81,42 @@ describe("formatMergeRequestField", () => {
       formatMergeRequestField({ iid: 3, head, url }),
       `*MR !3*\nhead \`0123456789ab\`\n<${url}|Open merge request>`,
     );
+  });
+
+  it("shows the verdict, attempt and verified revision between the MR head and links", () => {
+    const proofUrl = "https://h/#ev-AXL-9";
+    assert.equal(
+      formatMergeRequestField({ iid: 3, head, verification, url, proofUrl }),
+      `*MR !3*\nhead \`0123456789ab\`\n検証: 合格（2 回目、\`56c06d2f2bdd\`）\n<${url}|Open merge request>\n<${proofUrl}|完了の証拠>`,
+    );
+    assert.equal(
+      formatMergeRequestField({ iid: 3, verification: { passed: false, head, attempt: 1 } }),
+      "*MR !3*\n検証: 不合格（1 回目、`0123456789ab`）",
+    );
+    assert.equal(
+      formatMergeRequestField({ iid: 3, verification: { passed: true, head } }),
+      "*MR !3*\n検証: 合格（`0123456789ab`）",
+    );
+  });
+
+  it("omits only the verification line when any verification field is invalid", () => {
+    const mr = { iid: 3, head, url, proofUrl: "https://h/#ev-AXL-9" };
+    const invalidAttempts = [0, -1, 1.5, NaN, Infinity, "2", null];
+    const invalid = [
+      { passed: "false", head },
+      { passed: 1, head },
+      { head },
+      { passed: true },
+      { passed: true, head: null },
+      ...invalidHeads.map((head) => ({ passed: true, head })),
+      ...invalidAttempts.map((attempt) => ({ passed: true, head, attempt })),
+    ];
+    for (const value of invalid) {
+      assert.equal(
+        formatMergeRequestField({ ...mr, verification: value as VerificationFact }),
+        formatMergeRequestField(mr),
+      );
+    }
   });
 
   it("places the proof link last with or without a head and MR link", () => {
@@ -90,13 +140,6 @@ describe("formatMergeRequestField", () => {
 
   it("omits invalid heads and keeps the HTTP link", () => {
     const http = "http://localhost:8929/p/-/merge_requests/3";
-    const invalidHeads = [
-      head.slice(1),
-      head + "0",
-      head.toUpperCase(),
-      head + "\n",
-      "g".repeat(40),
-    ];
     for (const invalid of invalidHeads) {
       assert.equal(
         formatMergeRequestField({ iid: 3, head: invalid, url: http }),
@@ -122,6 +165,7 @@ describe("formatMergeRequestField", () => {
   it("rejects any iid that is not a positive integer", () => {
     for (const iid of [0, -1, 1.5, NaN, Infinity]) {
       assert.throws(() => formatMergeRequestField({ iid }), RangeError);
+      assert.throws(() => formatMergeRequestField({ iid, verification }), RangeError);
       assert.throws(() => formatMergeRequestField({ iid, proofUrl: "https://h" }), RangeError);
     }
   });

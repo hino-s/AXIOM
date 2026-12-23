@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import type { KnownBlock } from "@slack/web-api";
 
 import type { PullRequest } from "../domain/github.ts";
-import { gitLabRequirementEvent, parseGitLabRequirement } from "../domain/gitlab-reconciliation.ts";
+import {
+  gitLabRequirementEvent,
+  gitLabVerificationEvent,
+  parseGitLabReceipt,
+  parseGitLabRequirement,
+} from "../domain/gitlab-reconciliation.ts";
 import type { Task, TaskActivity, TaskEvent } from "../domain/task.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import type { SlackClient } from "./client-types.ts";
@@ -16,6 +21,7 @@ import {
   formatMergeRequestField,
   formatParentPullRequestField,
   type MergeRequestFact,
+  type VerificationFact,
 } from "./views.ts";
 
 const STATUS_TIMELINE_EVENT = "status_timeline";
@@ -285,21 +291,43 @@ function loadStatusCardFacts(store: WatcherStore, task: Task): StatusCardFacts {
     pullRequest: task.pullRequest,
     activity: task.currentActivity,
   };
-  let latest: TaskEvent | undefined;
+  let requirement: TaskEvent | undefined;
+  let verification: TaskEvent | undefined;
   for (const event of store.getGitLabTaskEvents(task.id)) {
-    if (event.type === gitLabRequirementEvent && (!latest || event.id > latest.id)) {
-      latest = event;
+    if (event.type === gitLabRequirementEvent && (!requirement || event.id > requirement.id)) {
+      requirement = event;
+    }
+    if (event.type === gitLabVerificationEvent && (!verification || event.id > verification.id)) {
+      verification = event;
     }
   }
-  if (!latest?.body) return facts;
+  if (!requirement?.body) return facts;
   try {
-    const { mrIid } = parseGitLabRequirement(JSON.parse(latest.body));
+    const { mrIid } = parseGitLabRequirement(JSON.parse(requirement.body));
     const mergeRequest: MergeRequestFact = { iid: mrIid };
+    const result = verificationForMr(verification?.body, mrIid);
+    if (result) mergeRequest.verification = result;
     const proofUrl = dashboardProofUrl(process.env.WATCHER_DASHBOARD_URL, task.issueIdentifier);
     if (proofUrl) mergeRequest.proofUrl = proofUrl;
     return { ...facts, mergeRequest };
   } catch {
     return facts;
+  }
+}
+
+function verificationForMr(body: string | undefined, mrIid: number): VerificationFact | undefined {
+  if (!body) return undefined;
+  try {
+    const receipt = parseGitLabReceipt(JSON.parse(body));
+    if (receipt.mrIid !== mrIid) return undefined;
+    const { verification, head, attempt } = receipt;
+    return {
+      passed: verification === "passed",
+      head,
+      ...(attempt === undefined ? {} : { attempt }),
+    };
+  } catch {
+    return undefined;
   }
 }
 
