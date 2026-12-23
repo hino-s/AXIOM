@@ -91,20 +91,37 @@ export function dashboardProofUrl(
   return `${root}/#ev-${identifier}`;
 }
 
+export interface VerificationFact {
+  passed: boolean;
+  head: string;
+  attempt?: number;
+}
+
 export interface MergeRequestFact {
   iid: number;
   url?: string;
   head?: string;
+  verification?: VerificationFact;
   proofUrl?: string;
 }
 
 export function formatMergeRequestField(mergeRequest: MergeRequestFact): string {
-  const { iid, head, url, proofUrl } = mergeRequest;
+  const { iid, head, verification, url, proofUrl } = mergeRequest;
   if (!Number.isInteger(iid) || iid <= 0) {
     throw new RangeError("Merge request iid must be a positive integer");
   }
   const lines = [`*MR !${iid}*`];
   if (isGitLabSha(head)) lines.push(`head \`${head.slice(0, 12)}\``);
+  const attempt = verification?.attempt;
+  if (
+    typeof verification?.passed === "boolean" &&
+    isGitLabSha(verification.head) &&
+    (attempt === undefined || (Number.isInteger(attempt) && attempt > 0))
+  ) {
+    const verdict = verification.passed ? "合格" : "不合格";
+    const prefix = attempt === undefined ? "" : `${attempt} 回目、`;
+    lines.push(`検証: ${verdict}（${prefix}\`${verification.head.slice(0, 12)}\`）`);
+  }
   if (url && /^https?:\/\/[^\s<>|]+$/.test(url)) lines.push(`<${url}|Open merge request>`);
   if (proofUrl && /^https?:\/\/[^\s<>|]*$/.test(proofUrl)) lines.push(`<${proofUrl}|完了の証拠>`);
   return lines.join("\n");
