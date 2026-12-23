@@ -83,6 +83,19 @@ export function parsePolicy(value, policyDirectory) {
     nodeArgs.some((a) => typeof a !== "string" || !/^--conditions=[\w-]+$/.test(a))
   )
     fail("runner.nodeArgs may only set --conditions");
+  // Protected regression tests: existing test files of the repository that run against the
+  // candidate (for example every test that imports a changeable module). They must be preserved
+  // files, so the candidate can neither weaken nor delete them.
+  const regressionTests =
+    runner.regressionTests === undefined
+      ? []
+      : pathList(runner.regressionTests, "runner.regressionTests", { allowEmpty: true, max: 500 });
+  if (
+    regressionTests.some(
+      (path) => !preserved.includes(path) || !/\.test\.(?:ts|mjs|js)$/.test(path),
+    )
+  )
+    fail("runner.regressionTests must name preserved test files");
   return {
     ...policy,
     runner: {
@@ -92,6 +105,7 @@ export function parsePolicy(value, policyDirectory) {
       acceptance: join(policyDirectory, runner.acceptance),
       links: Object.fromEntries(linkEntries),
       nodeArgs: [...nodeArgs],
+      regressionTests,
     },
   };
 }

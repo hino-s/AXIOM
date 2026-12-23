@@ -151,3 +151,14 @@ test("no protected entry is shadowed by being listed as changeable, and every pr
     assert.ok(exists, `protected entry does not match a tracked file: ${entry}`);
   }
 });
+
+test("every preserved Watcher test file runs as a protected regression test", () => {
+  const paths = ["watcher/src/slack/views.ts", "watcher/src/slack/views.test.ts"];
+  const { runner, preservedPaths } = build(paths);
+  const watcherTests = tracked.filter((p) => p.startsWith("watcher/") && p.endsWith(".test.ts"));
+  assert.ok(watcherTests.length > 40);
+  assert.deepEqual(runner.regressionTests, watcherTests.filter((p) => !paths.includes(p)).sort());
+  assert.ok(runner.regressionTests.includes("watcher/src/slack/status-timeline.test.ts"));
+  assert.ok(!runner.regressionTests.includes("watcher/src/slack/views.test.ts"));
+  assert.ok(runner.regressionTests.every((p) => preservedPaths.includes(p)));
+});

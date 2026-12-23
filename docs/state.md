@@ -38,9 +38,8 @@ Experiment 10 は Prototype 4 まで合格（[記録](experiment-10-self-improve
 
 ダッシュボード（Experiment 09）は http://axiom-dashboard-hino-s-apps.apps.sno.192.168.0.252.nip.io/（`cdcffcf`）で公開中で、スナップショットは user timer `axiom-dashboard-snapshot.timer`（10 分ごと、`deploy-okd.mjs --snapshot-only`）が更新する。再デプロイは `node scripts/dashboard/deploy-okd.mjs --sha <confirmed merge>`。候補コードはすべて隔離環境（`scripts/dashboard/sandbox.mjs` または `experiments/10/sandbox-suite.sh`）で実行する。
 
-1. 回帰の範囲: 保護側の Watcher テスト全件を検証時に回帰として実行する。
-2. 2件目以降の自己改善チケット（検証不合格からの自律復旧、同一プロジェクト内の並行実行）。
-3. 境界ゲートの WORKFLOW 順序への依存をなくす。project 1・2 の project access token は 2027-01-15 に失効（更新は運用者に確認）。
+1. 2件目以降の自己改善チケット（検証不合格からの自律復旧、同一プロジェクト内の並行実行）。自己改善のポリシーは保護側の Watcher テスト全件を回帰テストとして検証器が実行し、ゲートは回帰の合格を要求する（[記録](experiment-10-self-improvement.md#保護された回帰テスト2026-12-23)）。
+2. 境界ゲートの WORKFLOW 順序への依存をなくす。project 1・2 の project access token は 2027-01-15 に失効（更新は運用者に確認）。
 
 ## 未解決の課題
 

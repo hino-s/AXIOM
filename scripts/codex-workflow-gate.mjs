@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +10,7 @@ import {
 } from "./gitlab-trust-boundary/gate.mjs";
 import { publishReceipt } from "./verification/inbox.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
+import { reportVerdict } from "./verification/report-verdict.mjs";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 const { projectId, iid, token, base, report, inbox } = input;
@@ -77,19 +77,14 @@ const gate = createGate(projectId, request, {
   preservedPaths: policySpec.preservedPaths,
   maxBytes: policySpec.maxBytes,
   check(files, refs) {
-    if (refs.head !== report.sha || refs.base !== base || report.policy !== policy) {
-      return "report-mismatch";
-    }
-    const matched = paths.every(
-      (path) => createHash("sha256").update(files[path]).digest("hex") === report.blobs?.[path],
-    );
-    if (!matched) return "report-mismatch";
-    return report.candidateTestsPassed === true &&
-      Array.isArray(report.protectedAcceptance) &&
-      report.protectedAcceptance.length === policySpec.acceptanceCount &&
-      report.protectedAcceptance.every((pass) => pass === true)
-      ? "passed"
-      : "behavior-mismatch";
+    return reportVerdict({
+      report,
+      policy: policySpec,
+      files,
+      head: refs.head,
+      expectedBase: base,
+      observedBase: refs.base,
+    });
   },
 });
 

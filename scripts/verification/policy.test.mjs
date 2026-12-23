@@ -109,3 +109,24 @@ test("dependency links point node_modules into the trusted image and cannot cove
     /cover policy files/,
   );
 });
+
+test("regression tests are preserved test files run against the candidate", () => {
+  const withRegression = (regressionTests) => ({
+    ...valid,
+    preservedPaths: [...valid.preservedPaths, "src/other.test.ts", "src/other.ts"],
+    runner: { ...valid.runner, regressionTests },
+  });
+  assert.deepEqual(
+    parsePolicy(withRegression(["src/other.test.ts"]), "/p").runner.regressionTests,
+    ["src/other.test.ts"],
+  );
+  assert.deepEqual(parsePolicy(valid, "/p").runner.regressionTests, []);
+  for (const regressionTests of [
+    ["src/slug.test.ts"], // changeable: the candidate could weaken it
+    ["src/missing.test.ts"], // not in the policy
+    ["src/other.ts"], // not a test file
+    ["src/other.test.ts", "src/other.test.ts"],
+    "src/other.test.ts",
+  ])
+    assert.throws(() => parsePolicy(withRegression(regressionTests), "/p"), /regressionTests/);
+});
