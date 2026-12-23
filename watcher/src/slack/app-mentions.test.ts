@@ -1,9 +1,93 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { Task } from "../domain/task.ts";
 import { handleAppMention } from "./app.ts";
 import { fakeClient, withStore } from "./app.test-support.ts";
 import { handleSlackCommand } from "./commands/slack-command.ts";
+import { buildStatusSummary, buildStatusSummaryBlocks } from "./views.ts";
+
+describe("Slack status duration", () => {
+  const now = new Date("2026-08-12T11:00:00.000Z");
+  const task: Task = {
+    id: "service-a:ENG-1",
+    serviceName: "service-a",
+    issueIdentifier: "ENG-1",
+    title: "Review",
+    status: "In Review",
+    updatedAt: now.toISOString(),
+  };
+  const label = "• [service-a] ENG-1: Review";
+
+  function assertReviewRow(item: Task, at: Date, row: string) {
+    const links = new Map<string, string>();
+    const parts = ["*Todo (0)*\n• None", "*In Progress (0)*\n• None", `*In Review (1)*\n${row}`];
+    assert.equal(buildStatusSummary([item], links, undefined, at), parts.join("\n\n"));
+    assert.deepEqual(
+      buildStatusSummaryBlocks([item], links, undefined, at).map((block) => block.text?.text),
+      parts,
+    );
+  }
+
+  it("rounds down at minute, hour and day boundaries in text and blocks", () => {
+    for (const [elapsed, expected] of [
+      [0, "1 分未満"],
+      [59_999, "1 分未満"],
+      [60_000, "1 分"],
+      [3_599_999, "59 分"],
+      [3_600_000, "1 時間"],
+      [86_399_999, "23 時間"],
+      [86_400_000, "1 日"],
+      [45 * 86_400_000 + 3 * 3_600_000, "45 日"],
+    ] as const) {
+      const statusChangedAt = new Date(now.getTime() - elapsed).toISOString();
+      assertReviewRow({ ...task, statusChangedAt }, now, `${label}（この状態で ${expected}）`);
+    }
+  });
+
+  it("places the duration after the escaped label and keeps links on the next line", () => {
+    const tasks = [
+      {
+        ...task,
+        title: "<a> & b",
+        statusChangedAt: "2026-08-12T10:55:00Z",
+        linkUrl: "linear",
+        pullRequest: { url: "pr", number: 7 },
+      },
+    ];
+    const links = new Map([[task.id, "slack"]]);
+    const context = { serviceNames: ["service-a"], startedAt: new Date(2026, 7, 12, 11, 0) };
+    const sections = [
+      "*Running services (Started at 08/12 11:00)*\n• service-a",
+      "*Todo (0)*\n• None",
+      "*In Progress (0)*\n• None",
+      "*In Review (1)*\n• [service-a] ENG-1: &lt;a&gt; &amp; b（この状態で 5 分）\n  <slack|Slack> | <linear|Linear> | <pr|PR#7>",
+    ];
+    assert.equal(buildStatusSummary(tasks, links, context, now), sections.join("\n\n"));
+    assert.deepEqual(
+      buildStatusSummaryBlocks(tasks, links, context, now).map((block) => block.text?.text),
+      sections,
+    );
+  });
+
+  it("omits the duration for missing, invalid or future timestamps and invalid clocks", () => {
+    assertReviewRow(task, now, label);
+    const future = new Date(now.getTime() + 1).toISOString();
+    for (const statusChangedAt of [null, 0, now, "", "invalid", future]) {
+      assertReviewRow({ ...task, statusChangedAt } as Task, now, label);
+    }
+    for (const invalid of [new Date(NaN), now.toISOString(), now.getTime(), null]) {
+      assertReviewRow({ ...task, statusChangedAt: now.toISOString() }, invalid as Date, label);
+    }
+  });
+
+  it("counts the duration toward the section limit", () => {
+    const title = "x".repeat(3_000 - "*In Review (1)*\n• [service-a] ENG-1: ".length);
+    const item = { ...task, title };
+    assertReviewRow(item, now, `• [service-a] ENG-1: ${title}`);
+    assertReviewRow({ ...item, statusChangedAt: now.toISOString() }, now, "• … 1 more");
+  });
+});
 
 describe("Slack mention commands", () => {
   it("replies to an exact help mention with the available commands", async () => {
@@ -167,23 +251,23 @@ describe("Slack mention commands", () => {
           "• service-b",
           "",
           "*Todo (1)*",
-          "• [service-a] ENG-60: Plan the change",
+          "• [service-a] ENG-60: Plan the change（この状態で 1 分未満）",
           "  <https://example.slack.com/archives/C123/p10000|Slack> | <https://linear.app/example/issue/ENG-60/plan|Linear>",
           "",
           "*In Progress (1)*",
-          "• [service-a] ENG-61: Build the change",
+          "• [service-a] ENG-61: Build the change（この状態で 1 分未満）",
           "  <https://linear.app/example/issue/ENG-61/build|Linear>",
           "",
           "*In Review (0)*",
           "• None",
         ].join("\n"),
       );
-      const blocks = calls[1].args.blocks as Array<{ type: string }>;
+      const blocks = calls[1].args.blocks as Array<{ type: string; text: { text: string } }>;
       assert.deepEqual(
         blocks.map(({ type }) => type),
         ["section", "section", "section", "section"],
       );
-      assert.match(JSON.stringify(blocks), /Slack.*Linear.*ENG-61/s);
+      assert.equal(blocks.map((block) => block.text.text).join("\n\n"), calls[1].args.text);
     });
   });
 
