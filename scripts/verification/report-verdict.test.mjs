@@ -75,3 +75,16 @@ test("a policy with regression tests requires a report whose regression tests pa
   // A report that does not mention regression (an older verifier) never passes such a policy.
   assert.equal(verdict(report(), withRegression), "behavior-mismatch");
 });
+
+test("a policy with a format check requires a report whose format check passed", () => {
+  const formatted = { ...policy(), runner: { regressionTests: [], formatCheck: true } };
+  assert.equal(verdict(report({ formatPassed: true }), formatted), "passed");
+  for (const formatPassed of [false, undefined, "true"])
+    assert.equal(
+      verdict(report({ formatPassed }), formatted),
+      "behavior-mismatch",
+      String(formatPassed),
+    );
+  // Policies without the check are unaffected.
+  assert.equal(verdict(report()), "passed");
+});

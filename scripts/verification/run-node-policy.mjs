@@ -239,9 +239,30 @@ try {
               ].join("\n"),
     };
   }
+  // Formatting of the changeable files (runner.formatCheck): the formatter from the pinned image,
+  // with the repository's preserved configuration. A non-zero exit is a verdict only when the
+  // formatter itself reports unformatted files; anything else is unusable.
+  let format;
+  if (policy.runner.formatCheck) {
+    const run = execute(["/deps/node_modules/oxfmt/bin/oxfmt", "--check", ...policy.paths]);
+    const lines = run.stdout.split("\n").map((line) => line.trim());
+    if (run.status === 0) format = { passed: true, files: [] };
+    else if (
+      run.status === 1 &&
+      lines.some((line) => /^Format issues found in above \d+ files/.test(line))
+    )
+      format = {
+        passed: false,
+        files: policy.paths.filter((path) =>
+          lines.some((line) => line === path || line.startsWith(`${path} (`)),
+        ),
+      };
+    else throw new Error("The format check reported no result");
+  }
   const passed =
     candidateTestsPassed &&
     (regression?.passed ?? true) &&
+    (format?.passed ?? true) &&
     acceptanceRun.status === 0 &&
     cases.length === policy.acceptanceCount &&
     protectedAcceptance.every(Boolean);
@@ -252,7 +273,8 @@ try {
         expected: limit(
           `All ${policy.acceptanceCount} protected acceptance cases of ${policy.id} pass and ` +
             `the candidate tests (${policy.runner.candidateTests.join(", ")}) exit 0` +
-            (regression ? ` and ${regressionTests.length} protected regression tests pass.` : "."),
+            (regression ? ` and ${regressionTests.length} protected regression tests pass` : "") +
+            (format ? " and the changeable files are formatted." : "."),
         ),
         observed: limit(
           [
@@ -272,6 +294,12 @@ try {
                       ]
                     : []),
                   ...regression.failed.slice(0, 5).map(({ name }) => `- ${name}`),
+                ]
+              : []),
+            ...(format && !format.passed
+              ? [
+                  `Format: ${format.files.length || "some"} changeable file(s) not formatted`,
+                  ...format.files.slice(0, 5).map((path) => `- ${path}`),
                 ]
               : []),
           ].join("\n"),
@@ -294,6 +322,7 @@ try {
         regressionCases: regression.cases,
         regressionNames: regression.names,
       }),
+      ...(format && { formatPassed: format.passed }),
       ...(failure && { failure }),
     }),
   );

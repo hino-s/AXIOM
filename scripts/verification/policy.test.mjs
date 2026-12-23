@@ -166,3 +166,28 @@ test("policy paths may not start with a dash (no option injection into git or no
     /paths/,
   );
 });
+
+test("a format check is opt-in and needs the preserved formatter configuration", () => {
+  const withConfig = { ...valid, preservedPaths: [...valid.preservedPaths, ".oxfmtrc.json"] };
+  assert.equal(
+    parsePolicy({ ...withConfig, runner: { ...valid.runner, formatCheck: true } }, "/p").runner
+      .formatCheck,
+    true,
+  );
+  assert.equal(parsePolicy(withConfig, "/p").runner.formatCheck, undefined);
+  assert.equal(
+    parsePolicy({ ...withConfig, runner: { ...valid.runner, formatCheck: false } }, "/p").runner
+      .formatCheck,
+    undefined,
+  );
+  for (const formatCheck of ["yes", 1, null])
+    assert.throws(
+      () => parsePolicy({ ...withConfig, runner: { ...valid.runner, formatCheck } }, "/p"),
+      /formatCheck/,
+    );
+  // Without the preserved configuration the formatter would silently use its defaults.
+  assert.throws(
+    () => parsePolicy({ ...valid, runner: { ...valid.runner, formatCheck: true } }, "/p"),
+    /formatCheck/,
+  );
+});
