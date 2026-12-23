@@ -44,7 +44,7 @@ Prototype 1 の方式は「AXIOM のテストが隔離環境で動く」こと�
 
 ほかに AXIOM 自身のチケットの前提になること（レビューの指摘）:
 
-- ゲートはツリー全体が `paths`＋`preservedPaths` と一致することを要求するので、AXIOM 用のポリシーは残りの約 460 ファイルをすべて `preservedPaths` に列挙する必要がある（検証器はそれらをすべてステージする）。
+- ゲートはツリー全体が `paths`＋`preservedPaths` と一致することを要求するので、AXIOM 用のポリシーは残りの約 460 ファイルをすべて `preservedPaths` に列挙する必要がある（検証器はそれらをすべてステージする）。ポリシーの読み込み（`scripts/verification/policy.mjs`）は両方を最大 50 件に制限していたため、`preservedPaths` だけ上限を 5000 件（ゲートが読むツリーの上限と同じ）に上げた。`preservedPaths` は制約を増やすだけなので、検証は弱まらない。変更してよい `paths` は 50 件のまま。
 - `requireLab` は `trust-boundary-lab-*` という名前の private プロジェクトを要求する。AXIOM のコピーを置く lab プロジェクトもこの規則に従う。
 - 保護テストは候補のコードを同じプロセスに import するため、候補が import 時に組み込みモジュール（`node:assert` など）の書き換え可能なプロパティを差し替えて判定を歪める余地が理論上ある。これは AXIOM 用に限らず既存の全チケットに共通する残存リスクで、[信頼境界](trust-model.md)に記録する。
 
