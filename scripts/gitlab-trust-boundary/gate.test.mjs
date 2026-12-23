@@ -193,6 +193,87 @@ test("a multi-file policy checks the exact blobs and rejects a changed preserved
   assert.equal((await gate.verify(1)).verification, "out-of-scope");
 });
 
+// A repository larger than one API page (AXIOM itself has hundreds of files): the gate must read
+// every page of the tree, so an extra file on a later page is still out of scope.
+function pagedGate({ files, extraOnPage2 = false, pageSize = 100, maxEntries }) {
+  const pages = [];
+  const gate = createGate(
+    projectId,
+    async (path) => {
+      if (path === "/merge_requests/1")
+        return {
+          iid: 1,
+          sha: head,
+          state: "opened",
+          source_project_id: projectId,
+          target_project_id: projectId,
+          target_branch: "main",
+          source_branch: "lab-big",
+        };
+      if (path === "/repository/branches/main") return { protected: true, commit: { id: base } };
+      if (path === `/repository/commits/${head}`) return { id: head, parent_ids: [base] };
+      const url = new URL(path, "https://simulation.invalid");
+      const current = url.searchParams.get("ref") === head;
+      if (url.pathname === "/repository/tree") {
+        assert.equal(url.searchParams.get("per_page"), String(pageSize));
+        const page = Number(url.searchParams.get("page") ?? "1");
+        pages.push(page);
+        const all = [
+          { path: "src", mode: "040000", type: "tree", id: "0".repeat(40) },
+          ...files.map((name, i) => ({
+            path: name,
+            id: (i === 0 && current ? "1" : "2").repeat(40),
+            mode: "100644",
+            type: "blob",
+          })),
+        ];
+        if (extraOnPage2 && current)
+          all.splice(pageSize, 0, {
+            path: "src/extra.ts",
+            id: "9".repeat(40),
+            mode: "100644",
+            type: "blob",
+          });
+        return all.slice((page - 1) * pageSize, page * pageSize);
+      }
+      const bytes = Buffer.from("changed");
+      return {
+        commit_id: head,
+        blob_id: "1".repeat(40),
+        encoding: "base64",
+        size: bytes.length,
+        content: bytes.toString("base64"),
+      };
+    },
+    {
+      paths: [files[0]],
+      preservedPaths: files.slice(1),
+      maxBytes: 64,
+      policy: "codex-workflow-v1",
+      maxTreeEntries: maxEntries,
+      check: () => "passed",
+    },
+  );
+  return { gate, pages };
+}
+const manyFiles = Array.from({ length: 250 }, (_, i) => `src/f${String(i).padStart(3, "0")}.ts`);
+
+test("a tree spanning several pages is read completely and can pass", async () => {
+  const { gate, pages } = pagedGate({ files: manyFiles });
+  assert.equal((await gate.verify(1)).verification, "passed");
+  assert.ok(pages.includes(3), `pages read: ${pages}`);
+});
+
+test("an extra file on a later page is out of scope, even when the first page matches exactly", async () => {
+  const { gate } = pagedGate({ files: manyFiles.slice(0, 99), extraOnPage2: true });
+  assert.equal((await gate.verify(1)).verification, "out-of-scope");
+});
+
+test("a tree beyond the entry limit fails closed", async () => {
+  const { gate } = pagedGate({ files: manyFiles, maxEntries: 120 });
+  await assert.rejects(() => gate.verify(1), /tree/);
+});
+
 test("an incorrect result cannot reach the merge API", async () => {
   const { gate, mergeCalls, current } = model({ calculator: { ...correctTable, "1+1": 7 } });
   const evidence = await gate.verify(1);

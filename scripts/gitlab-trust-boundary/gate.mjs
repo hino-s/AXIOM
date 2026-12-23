@@ -114,12 +114,24 @@ export function createGate(
       return result("unexpected-parent");
     }
 
-    const treePath = (sha) =>
-      `/repository/tree?ref=${sha}&per_page=100${directories.size ? "&recursive=true" : ""}`;
-    const [previousTree, candidateTree] = await Promise.all([
-      request(treePath(base)),
-      request(treePath(head)),
-    ]);
+    const pageSize = 100;
+    const maxTreeEntries = candidate.maxTreeEntries ?? 5000;
+    const treePath = (sha, page) =>
+      `/repository/tree?ref=${sha}&per_page=${pageSize}&page=${page}${directories.size ? "&recursive=true" : ""}`;
+    // Reads every page: a single page would ignore entries beyond it, so an extra file on a later
+    // page could pass. A short page ends the listing; an oversized tree fails closed.
+    const readTree = async (sha) => {
+      const entries = [];
+      for (let page = 1; ; page++) {
+        const batch = await request(treePath(sha, page));
+        if (!Array.isArray(batch)) throw new Error("unexpected repository tree response");
+        entries.push(...batch);
+        if (entries.length > maxTreeEntries)
+          throw new Error("repository tree exceeds the entry limit");
+        if (batch.length < pageSize) return entries;
+      }
+    };
+    const [previousTree, candidateTree] = await Promise.all([readTree(base), readTree(head)]);
     const blob = (tree, name) =>
       tree.find(
         (entry) =>
