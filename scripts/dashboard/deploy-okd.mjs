@@ -121,7 +121,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (at < 0) throw new Error("remote script produced no output marker");
     return out.slice(at + marker.length).trim();
   };
-  const remoteDir = () => `axiom-deploy/${sha}`;
+  // A per-run remote directory: a concurrent snapshot refresh and redeploy never share files.
+  const runId = `${process.pid}-${Date.now()}`;
+  const remoteDir = () => `axiom-deploy/${sha}-${runId}`;
   // The deployed state is recorded first: it is the restore target, and --snapshot-only refreshes
   // the data of exactly the deployed SHA (checked with that SHA's own parseSnapshot).
   const previous = JSON.parse(remote(remoteStateScript()));
