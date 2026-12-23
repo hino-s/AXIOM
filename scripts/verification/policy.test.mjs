@@ -191,3 +191,33 @@ test("a format check is opt-in and needs the preserved formatter configuration",
     /formatCheck/,
   );
 });
+
+test("with a format check, formatter configuration and ignore files cannot be changeable", () => {
+  const withConfig = { ...valid, preservedPaths: [...valid.preservedPaths, ".oxfmtrc.json"] };
+  for (const name of [
+    "src/.oxfmtrc.json",
+    "src/.oxfmtrc.jsonc",
+    "src/oxfmt.config.ts",
+    "src/.prettierrc",
+    "src/.prettierignore",
+    "src/.gitignore",
+    "src/.editorconfig",
+  ])
+    assert.throws(
+      () =>
+        parsePolicy(
+          {
+            ...withConfig,
+            paths: [...valid.paths, name],
+            runner: { ...valid.runner, formatCheck: true },
+          },
+          "/p",
+        ),
+      /formatCheck/,
+      name,
+    );
+  // Without the check the same paths are a matter for the policy author.
+  assert.doesNotThrow(() =>
+    parsePolicy({ ...withConfig, paths: [...valid.paths, "src/.editorconfig"] }, "/p"),
+  );
+});

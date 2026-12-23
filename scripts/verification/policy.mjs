@@ -122,6 +122,11 @@ export function parsePolicy(value, policyDirectory) {
     fail("runner.formatCheck must be a boolean");
   if (formatCheck && !policy.preservedPaths.includes(".oxfmtrc.json"))
     fail("runner.formatCheck needs .oxfmtrc.json among the preserved files");
+  // Nor may the candidate own anything that steers the formatter (configuration or ignore rules).
+  const steersFormatter = (path) =>
+    /^(\.oxfmtrc|oxfmt\.config|\.prettier|\.gitignore$|\.editorconfig$)/.test(basename(path));
+  if (formatCheck && changeable.some(steersFormatter))
+    fail("runner.formatCheck forbids changeable formatter configuration or ignore files");
   return {
     ...policy,
     runner: {

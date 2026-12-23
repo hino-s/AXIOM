@@ -112,7 +112,11 @@ function execute(args, timeout = 120_000) {
     return { status: 0, stdout };
   } catch (error) {
     if (Number.isInteger(error.status) && error.status > 0 && error.status < 125)
-      return { status: error.status, stdout: String(error.stdout ?? "") };
+      return {
+        status: error.status,
+        stdout: String(error.stdout ?? ""),
+        stderr: String(error.stderr ?? ""),
+      };
     throw new Error("Isolated node command failed");
   } finally {
     try {
@@ -244,19 +248,35 @@ try {
   // formatter itself reports unformatted files; anything else is unusable.
   let format;
   if (policy.runner.formatCheck) {
-    const run = execute(["/deps/node_modules/oxfmt/bin/oxfmt", "--check", ...policy.paths]);
-    const lines = run.stdout.split("\n").map((line) => line.trim());
-    if (run.status === 0) format = { passed: true, files: [] };
+    // Only the root configuration, one thread (the container's process limit), every file named.
+    const run = execute([
+      "/deps/node_modules/oxfmt/bin/oxfmt",
+      "--check",
+      "--threads=1",
+      "--disable-nested-config",
+      "--config=.oxfmtrc.json",
+      ...policy.paths,
+    ]);
+    // oxfmt reports unformatted files on stdout and parse errors on stderr.
+    const lines = `${run.stdout}\n${run.stderr ?? ""}`.split("\n").map((line) => line.trim());
+    const named = policy.paths.filter((path) =>
+      lines.some(
+        (line) => line === path || line.startsWith(`${path} (`) || line.includes(`[${path}:`),
+      ),
+    );
+    const checked = /^Finished in .* on (\d+) files?\b/.exec(
+      lines.find((line) => line.startsWith("Finished in ")) ?? "",
+    )?.[1];
+    if (run.status === 0 && Number(checked) === policy.paths.length)
+      format = { passed: true, files: [] };
     else if (
-      run.status === 1 &&
-      lines.some((line) => /^Format issues found in above \d+ files/.test(line))
+      (run.status === 1 &&
+        lines.some((line) => /^Format issues found in above \d+ files/.test(line))) ||
+      // A file the formatter cannot parse (exit 2): the candidate's defect, so a verdict.
+      (run.status === 2 &&
+        lines.includes("Error occurred when checking code style in the above files."))
     )
-      format = {
-        passed: false,
-        files: policy.paths.filter((path) =>
-          lines.some((line) => line === path || line.startsWith(`${path} (`)),
-        ),
-      };
+      format = { passed: false, files: named };
     else throw new Error("The format check reported no result");
   }
   const passed =
