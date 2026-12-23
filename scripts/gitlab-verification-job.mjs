@@ -5,6 +5,10 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyCandidate } from "./verification/candidate.mjs";
 import { isGitLabUnreachable, UNREACHABLE_EXIT_CODE } from "./verification/gitlab-reachability.mjs";
+import {
+  RUNTIME_CHECKOUT_EXIT_CODE,
+  runtimeCheckoutProblem,
+} from "./verification/runtime-checkout.mjs";
 
 // Independent verification job for one GitLab-bound task. The Watcher starts it when the current
 // implementation attempt has delivered a candidate. It reads the binding and the current launch
@@ -34,6 +38,13 @@ if (
   throw new Error("Invalid verification job configuration");
 
 const scripts = fileURLToPath(new URL(".", import.meta.url));
+// The checkout this job runs from is the trusted verifier; refuse to verify from anything but a
+// clean main branch (see runtime-checkout.mjs).
+const checkoutProblem = runtimeCheckoutProblem(join(scripts, ".."));
+if (checkoutProblem) {
+  console.error(`Refusing to verify from the runtime checkout: ${checkoutProblem}`);
+  process.exit(RUNTIME_CHECKOUT_EXIT_CODE);
+}
 const { createDatabase } = await import("../watcher/src/persistence/database.ts");
 const { getGitLabTaskEvents } = await import("../watcher/src/persistence/gitlab-journal.ts");
 const { deriveGitLabTaskState } = await import("../watcher/src/domain/gitlab-task-state.ts");

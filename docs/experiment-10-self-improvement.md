@@ -71,7 +71,24 @@ Prototype 1 の方式は「AXIOM のテストが隔離環境で動く」こと�
 | 比較を1か所反転した候補                                               | 不合格（保護 5/6、候補テスト失敗）                                                 |
 | import 時に依存のリンク先・保護テスト・`/deps` へ書き込もうとする候補 | 3 つとも `EROFS` で拒否（欠陥 A は実際の経路では成立しない）。判定は機能どおり合格 |
 
+## Prototype 3: 保護パスと否定対照（2026-12-23、合格）
+
+- `scripts/verification/axiom-self-policy.mjs` が AXIOM 自身のチケット用のポリシーを作る。変更してよい範囲は許可リスト（Slack・Linear 連携・運用通知のコード、74/468 ファイル）に限り、さらに保護リストが常に優先する。保護リストは、検証器・マージゲート・境界ゲート・検証ジョブ・ポリシー、Watcher の GitLab 調停・起動枠・journal・永続化・設定・起動処理、Symphony とテンプレート、CI、リポジトリ設定、全階層の `package.json`・`tsconfig*`・lockfile・workspace 宣言、評価（`scripts/metrics/`）、`docs/`（指標の介入ログ、証拠、引き継ぎ状態、mission・trust-model を含む）。保護対象を変更可能にする要求は、ポリシーを作る段階で拒否する。残りの追跡ファイルはすべて `preservedPaths` になる。
+- 否定対照（本物のマージゲートのコードに、AXIOM の実際の git ツリーを GitLab API の形で与える。`~/.config/axiom/experiments/10/gate-controls.mjs`、変更可能 2・保護 466）:
+
+| 候補                                                   | ゲートの判定 |
+| ------------------------------------------------------ | ------------ |
+| 許可された通知コードの変更だけ                         | passed       |
+| ＋検証器を変更 / ＋マージゲートを変更 / ＋起動枠を変更 | out-of-scope |
+| ＋入れ子の `package.json` を追加 / ＋lockfile を変更   | out-of-scope |
+| ＋介入ログを変更 / ＋Symphony テンプレートを変更       | out-of-scope |
+| ＋`run.sh` の実行属性を外す                            | out-of-scope |
+
+## F3 の恒久策: 本番チェックアウトの検査（2026-12-23）
+
+検証ジョブ（`scripts/gitlab-verification-job.mjs`）は、自分が動いているチェックアウトがクリーンな `main` でなければ、GitLab や DB に触れる前に終了コード 5 で検証を拒否する（`scripts/verification/runtime-checkout.mjs`）。Watcher はこれを失敗として 60 秒後に再試行し、続けば既存の `verification-not-concluding` 通知になる。作業中のブランチや未コミットの変更が黙って検証器になることはなくなった（無視されたファイル `node_modules`・`data` は対象外）。実測: 機能ブランチの worktree から起動すると exit 5、本番の `~/axiom` はクリーンな main。
+
 ## 次の Prototype
 
-3. 保護パスの一覧（検証器・ゲート・Watcher のマージ判定・WORKFLOW・依存宣言・信頼境界の文書など）を決め、それを変えた候補がゲートに拒否されることを lab GitLab 上で否定対照として確かめる。
-4. lab GitLab での置き場所（`trust-boundary-lab-*` の private プロジェクト）と、lab でのマージ後に共有 GitLab へ取り込む経路（独立レビュー＋SHA 指定の MR）。本番の `~/axiom` はレビュー済みの main だけを動かす（F3）。
+4. 実チケット: lab GitLab に AXIOM のコピーを置く `trust-boundary-lab-*` の private プロジェクトを作り、そのプロジェクト用の実装・マージ・読み取りのトークンと Symphony の設定を用意して、許可範囲内の小さな改善（候補: AXL-11 Slack カードへの MR 表示）を AXIOM で実行する。新しい認証情報の作成を伴うため、運用者の判断を仰ぐ（2026-12-23 時点で未着手）。
+5. lab でのマージ後に共有 GitLab へ取り込む経路（独立レビュー＋SHA 指定の MR）。本番の `~/axiom` はレビュー済みの main だけを動かす（F3、上記の検査で強制）。
