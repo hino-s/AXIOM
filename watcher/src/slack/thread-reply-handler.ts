@@ -96,7 +96,11 @@ async function createWorkpadReply(
     created = await createLinearWorkpadReply(
       task,
       {
-        text: reply.text,
+        text: reply.text.replace(/&(?:amp|lt|gt);/g, (entity) => {
+          if (entity === "&lt;") return "<";
+          if (entity === "&gt;") return ">";
+          return "&";
+        }),
         authorName,
         files: reply.files.map((file) => ({
           filename: file.name,
