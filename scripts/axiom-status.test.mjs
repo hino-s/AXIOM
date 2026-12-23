@@ -8,7 +8,10 @@ const healthy = {
   bootId: "b",
   git: { branch: "main", head: "abc1234", dirty: [] },
   services: { "axiom-watcher": "active", "axiom-symphonies": "active" },
-  symphony: { counts: { running: 0, retrying: 0, blocked: 0 }, running: [] },
+  symphony: {
+    "axiom-lab": { counts: { running: 0, retrying: 0, blocked: 0 }, running: [] },
+    "axiom-self": { counts: { running: 0, retrying: 0, blocked: 0 }, running: [] },
+  },
   boundaryGate: { ok: true, detail: "matches" },
   journalInvariants: { ok: true, detail: "hold" },
   metrics: {
@@ -34,7 +37,11 @@ test("each failing check appears on the problem line on its own", () => {
     [{ services: { "axiom-watcher": "inactive" } }, "axiom-watcher が inactive"],
     [{ boundaryGate: { ok: false, detail: "stale" } }, "境界ゲートの記録が現在の入力と一致しない"],
     [{ journalInvariants: { ok: false, detail: "broken" } }, "journal 不変条件が成立しない"],
-    [{ symphony: "unreachable" }, "Symphony の状態 API に到達できない"],
+    [
+      { symphony: { ...healthy.symphony, "axiom-self": "unreachable" } },
+      "Symphony axiom-self の状態 API に到達できない",
+    ],
+    [{ symphony: {} }, "有効な Symphony インスタンスが設定にない"],
     [{ git: { ...healthy.git, dirty: [" M x"] } }, "追跡ファイルに未コミットの変更 1 件"],
     [{ metrics: { error: "no db" } }, "指標を算出できない"],
     [
@@ -47,4 +54,10 @@ test("each failing check appears on the problem line on its own", () => {
     assert.deepEqual(problems(s), [expected]);
     assert.equal(problemLine(s), `問題: ${expected}`);
   }
+});
+
+test("every instance gets its own Symphony line", () => {
+  const lines = render(healthy).split("\n");
+  assert.ok(lines.includes("Symphony axiom-lab running=[] retrying=0 blocked=0"));
+  assert.ok(lines.includes("Symphony axiom-self running=[] retrying=0 blocked=0"));
 });
