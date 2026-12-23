@@ -36,9 +36,8 @@ Hermes の運用メモ（`~/.config/axiom/worklog/`）と skill（`axiom-platfor
 
 Experiment 10 は Prototype 4 まで合格（[記録](experiment-10-self-improvement.md#prototype-4-最初の自己改善チケット-axl-342026-12-23合格)）。Symphony は2インスタンス: `axiom-lab`（ポート 4105、lab project 1、`axiom:run`）と `axiom-self`（4106、lab project 2 `root/trust-boundary-lab-axiom`、`axiom:run`＋`axiom:self`）。結び付けは `~/.config/axiom/services/<instance>.env`（`lab.env` の `AXIOM_GITLAB_SERVICES_DIR`）。自己改善チケットの準備は `~/.config/axiom/experiments/10/prepare-self.mjs`（Linear のプロジェクト `c50ba1512fa5` に入れないとディスパッチされない）。lab のマージを本番に入れるのは、独立レビュー（候補は実行しない）→ `experiments/10/sandbox-suite.sh` → 検証済み lab SHA 自体の MR、の順。開発は `~/axiom-dev`（独自の `node_modules`。本番にリンクしない）。
 
-ダッシュボードは VM から配信している: http://192.168.200.48:8090/（user unit `axiom-dashboard-vm.service`。いまは暫定コピー `~/.config/axiom/experiments/11/serve-vm.mjs` で動いており、リポジトリの `scripts/dashboard/serve-vm.mjs` に切り替える予定。描画は `axiom-dashboard-vm-render.timer` が30秒ごと。いまは `~/.config/axiom/experiments/11/` の暫定版で、v2 のページを含む検証済みマージができたら `scripts/dashboard/render-vm.mjs` に切り替える。[Experiment 11](experiment-11-dashboard-vm.md)）。OKD での公開は終了した。候補コードはすべて隔離環境（`scripts/dashboard/sandbox.mjs` または `experiments/10/sandbox-suite.sh`）で実行する。
+ダッシュボードは VM から配信している: http://192.168.200.48:8090/（配信は `scripts/dashboard/serve-vm.mjs`、user unit `axiom-dashboard-vm.service`。描画は `axiom-dashboard-vm-render.timer` が 30 秒ごとに `scripts/dashboard/render-vm.mjs` を実行し、lab project 1 の confirmed マージのうち `dashboard/v2/page.ts` を含む最新のもの（AXIOM 作）を隔離コンテナで動かして、安全検査に合格したページだけを採用する。状態確認にダッシュボードの行がある。[Experiment 11](experiment-11-dashboard-vm.md)）。候補コードはすべて隔離環境（`scripts/dashboard/sandbox.mjs` または `experiments/10/sandbox-suite.sh`）で実行する。
 
-1. ダッシュボード v2 の画面を AXIOM のチケットで作る（lab project 1、`dashboard/v2/`。[Experiment 11 の次の作業](experiment-11-dashboard-vm.md#次の作業)）。
 1. 2件目以降の自己改善チケット（検証不合格からの自律復旧、同一プロジェクト内の並行実行）。自己改善のポリシーは保護側の Watcher テスト全件を回帰テストとして検証器が実行し、ゲートは回帰の合格を要求する（[記録](experiment-10-self-improvement.md#保護された回帰テスト2026-12-23)）。
 1. 境界ゲートの WORKFLOW 順序への依存をなくす。project 1・2 の project access token は 2027-01-15 に失効（更新は運用者に確認）。
 
