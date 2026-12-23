@@ -73,6 +73,9 @@ export function parsePolicy(value, policyDirectory) {
     )
       fail("runner.links targets must be node_modules directories under /deps");
   }
+  // Nested link keys would make the verifier create directories through an earlier link.
+  if (linkEntries.some(([a]) => linkEntries.some(([b]) => a !== b && b.startsWith(`${a}/`))))
+    fail("runner.links keys may not be nested");
   const nodeArgs = runner.nodeArgs ?? [];
   if (
     !Array.isArray(nodeArgs) ||

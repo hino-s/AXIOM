@@ -233,7 +233,7 @@ function pagedGate({
             path: name,
             id: (i === 0 && current ? "1" : "2").repeat(40),
             mode: modes[name]?.[current ? 1 : 0] ?? "100644",
-            type: "blob",
+            type: modes[name]?.[current ? 1 : 0] === "160000" ? "commit" : "blob",
           })),
         ];
         if (extraOnPage2 && current)
@@ -425,6 +425,12 @@ test("preserved executables pass only when mode and content are unchanged; chang
   );
   assert.equal(
     (await pagedGate({ files, modes: { [exec]: ["120000", "120000"] } }).gate.verify(1))
+      .verification,
+    "out-of-scope",
+  );
+  // A gitlink (submodule) is listed by GitLab with type "commit".
+  assert.equal(
+    (await pagedGate({ files, modes: { [exec]: ["160000", "160000"] } }).gate.verify(1))
       .verification,
     "out-of-scope",
   );

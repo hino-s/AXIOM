@@ -81,6 +81,12 @@ test("dependency links point node_modules into the trusted image and cannot cove
     { links: { node_modules: "/deps/../etc/node_modules" } },
     { links: { node_modules: "relative/node_modules" } },
     { links: ["node_modules"] },
+    {
+      links: {
+        node_modules: "/deps/node_modules",
+        "node_modules/x/node_modules": "/deps/x/node_modules",
+      },
+    },
     { nodeArgs: ["--require=/tmp/x.js"] },
     { nodeArgs: ["--conditions=test", "--import=evil"] },
   ];

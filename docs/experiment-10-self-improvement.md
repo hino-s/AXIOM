@@ -58,7 +58,8 @@ Prototype 1 の方式は「AXIOM のテストが隔離環境で動く」こと�
 
 既存の検証器（`run-node-policy.mjs`）とマージゲートを拡張し、AXIOM のリポジトリ全体を対象にできるようにした（`feat/verifier-workspace-runner`）。方式は既存のとおり「信頼側でステージし、読み取り専用でマウントし、保護テストと候補のテストを別コンテナで動かす」。
 
-- 依存イメージ: `scripts/verification/build-deps-image.sh` が信頼側のチェックアウトの依存宣言だけから作る（33 秒）。workspace パッケージへのリンクは `/trial/<package>`（ステージされた検証済みのソース）に張り替える。
+- 依存イメージ: `scripts/verification/build-deps-image.sh` が信頼側のチェックアウトの依存宣言だけから作る（約 30 秒）。リンクのうち、解決先がちょうど workspace パッケージのディレクトリ（`/deps/<workspace>`）になるものだけを `/trial/<workspace>`（ステージされた検証済みのソース）に張り替える。最初の版は張り替えの条件を誤り、外部パッケージの hoist 用リンク約 116 本まで `/trial/<名前>` に向けていた（レビューが実証。ポリシーが変更可能にしたファイルに依存解決が向かう恐れがあった）。修正後はビルド時に自己検査し、`/trial` を指すのは workspace の 3 本だけであること、workspace のコピーを指すリンクが残っていないことを確かめ、満たさなければビルドを失敗させる。
+- ポリシーを書くときの注意: `--conditions` は `package.json` の `exports`/`imports` を通じて解決先を変える。条件の解決先と `package.json` は保護しておく（例: `config/package.json` の `./runtime` は `test` 条件で fixtures を指す）。
 - ポリシー: `runner.links`（ステージ内の `node_modules` → イメージ内の `/deps/.../node_modules`。ポリシーのファイルを覆うことはできない）と `runner.nodeArgs`（`--conditions=<name>` だけ）を追加。リンクは検証器がステージ後に作る。
 - 実測で見つかり直した阻害要因: ① 保護ファイルの読み取りバッファが 1 MB で、30 MB の動画を含む AXIOM では常に失敗（安全側）→ 64 MB にし、代わりに変更可能ファイルの `maxBytes` を検証器でも明示的に検査（これまでは 1 MB のバッファが暗黙の上限だった）。② 実行属性付きの 5 ファイル（`run.sh` など）を検証器もゲートも拒否 → 保護ファイルに限り `100755` を許し、ゲートはモードと内容の両方が変わらないことを要求する。変更可能ファイルは `100644` のまま。
 
