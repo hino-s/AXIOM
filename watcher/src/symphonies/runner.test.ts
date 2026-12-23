@@ -106,7 +106,8 @@ describe("enabledServiceRuntimes", () => {
         }) as never,
       });
 
-      await wait(10);
+      // Wait for the restart instead of a fixed 10 ms: under load the restart can take longer.
+      await waitUntil(() => spawnCount >= 2, 2_000);
       stop();
 
       assert.equal(spawnCount, 2);
@@ -296,6 +297,11 @@ async function withRuntime(run: (runtime: ServiceRuntime) => Promise<void>): Pro
 
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitUntil(condition: () => boolean, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition() && Date.now() < deadline) await wait(5);
 }
 
 function linearTeams() {
