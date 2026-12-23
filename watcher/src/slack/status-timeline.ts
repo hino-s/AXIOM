@@ -28,6 +28,9 @@ import {
 
 const STATUS_TIMELINE_EVENT = "status_timeline";
 const MAX_TIMELINE_HISTORY_EVENTS = 10;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
 
 export interface StatusCardEvent {
   fromStatus: string;
@@ -246,9 +249,11 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
   }
   const lines = card.events
     .filter(({ fromStatus, toStatus }) => fromStatus !== toStatus)
-    .map(({ source, fromStatus, occurredAt, toStatus }) => {
+    .map((event, index, changes) => {
+      const { source, fromStatus, occurredAt, toStatus } = event;
       const attribution = source.type === "manual" ? ` by ${escapeSlack(source.actor.label)}` : "";
-      return `${formatTimelineTime(occurredAt)}\u2003${escapeSlack(fromStatus)} → ${escapeSlack(toStatus)}${attribution}`;
+      const duration = formatStatusDuration(event, changes[index + 1]);
+      return `${formatTimelineTime(occurredAt)}\u2003${escapeSlack(fromStatus)} → ${escapeSlack(toStatus)}${attribution}${duration}`;
     });
   const timeline = truncateTimeline(lines);
   return [
@@ -398,6 +403,19 @@ function formatEventSource(source: StatusEventSource): string {
 function formatTimelineTime(occurredAt: string): string {
   const date = new Date(occurredAt);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatStatusDuration(event: StatusCardEvent, older?: StatusCardEvent): string {
+  if (!older || older.toStatus !== event.fromStatus) return "";
+  const elapsed = Date.parse(event.occurredAt) - Date.parse(older.occurredAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return "";
+
+  let duration: string;
+  if (elapsed < MINUTE_MS) duration = "1 分未満";
+  else if (elapsed < HOUR_MS) duration = `${Math.floor(elapsed / MINUTE_MS)} 分`;
+  else if (elapsed < DAY_MS) duration = `${Math.floor(elapsed / HOUR_MS)} 時間`;
+  else duration = `${Math.floor(elapsed / DAY_MS)} 日`;
+  return `（${escapeSlack(event.fromStatus)} で ${duration}）`;
 }
 
 function truncateTimeline(lines: string[]): string {
