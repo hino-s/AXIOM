@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +30,10 @@ if (!policy.runner) {
   console.error("The policy has no node-test runner");
   process.exit(2);
 }
-const git = (args) => execFileSync("git", ["-C", repository, ...args], { maxBuffer: 1024 * 1024 });
+// Preserved files are fixed by the policy and may be large (AXIOM itself tracks a 30 MB video);
+// the candidate's changeable files are bounded separately by policy.maxBytes.
+const git = (args) =>
+  execFileSync("git", ["-C", repository, ...args], { maxBuffer: 64 * 1024 * 1024 });
 if (
   git(["rev-parse", `${sha}^{commit}`])
     .toString()
@@ -153,26 +157,42 @@ try {
   const blobs = {};
   for (const path of [...policy.paths, ...policy.preservedPaths]) {
     const entry = git(["ls-tree", sha, "--", path]).toString();
-    if (!/^100644 blob [0-9a-f]{40}\t/.test(entry)) throw new Error("Expected a regular file");
+    // Changeable files must be plain files; preserved files may also be executable (the merge
+    // gate checks their mode and content are unchanged).
+    const mode = policy.paths.includes(path)
+      ? /^(100644) blob [0-9a-f]{40}\t/
+      : /^(100644|100755) blob [0-9a-f]{40}\t/;
+    const match = mode.exec(entry);
+    if (!match) throw new Error("Expected a regular file");
     stagedDirectory(join(stage, dirname(path)));
     const bytes = git(["show", `${sha}:${path}`]);
+    if (policy.paths.includes(path) && bytes.length > policy.maxBytes)
+      throw new Error("A changeable file exceeds the policy size limit");
     writeFileSync(join(stage, path), bytes);
-    chmodSync(join(stage, path), 0o644);
+    chmodSync(join(stage, path), match[1] === "100755" ? 0o755 : 0o644);
     if (policy.paths.includes(path)) blobs[path] = createHash("sha256").update(bytes).digest("hex");
   }
   const acceptanceName = ".acceptance/" + basename(policy.runner.acceptance);
   stagedDirectory(join(stage, ".acceptance"));
   copyFileSync(policy.runner.acceptance, join(stage, acceptanceName));
   chmodSync(join(stage, acceptanceName), 0o644);
+  // Trusted dependency links into the pinned image (dangling on the host). Created by the verifier
+  // after staging; the policy guarantees they cover no staged file, and the stage is mounted
+  // read-only, so candidate code cannot redirect them.
+  for (const [from, to] of Object.entries(policy.runner.links)) {
+    stagedDirectory(join(stage, dirname(from)));
+    symlinkSync(to, join(stage, from));
+  }
+  const nodeArgs = policy.runner.nodeArgs;
 
-  const acceptanceRun = execute(["--test", "--test-reporter=tap", acceptanceName]);
+  const acceptanceRun = execute([...nodeArgs, "--test", "--test-reporter=tap", acceptanceName]);
   const cases = topLevelResults(acceptanceRun.stdout);
   // The acceptance file always holds at least one case, and even a candidate that fails to load
   // is reported as a failing file. No TAP result at all means the runner itself did not work;
   // that must never become a verdict about the candidate.
   if (cases.length === 0) throw new Error("The acceptance run reported no results");
   const protectedAcceptance = cases.map(({ passed }) => passed);
-  const testRun = execute(["--test", ...policy.runner.candidateTests]);
+  const testRun = execute([...nodeArgs, "--test", ...policy.runner.candidateTests]);
   const candidateTestsPassed = testRun.status === 0;
   const passed =
     candidateTestsPassed &&

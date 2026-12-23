@@ -202,6 +202,7 @@ function pagedGate({
   maxEntries,
   ignorePage = false,
   nonArray = false,
+  modes = {},
 }) {
   const pages = [];
   const gate = createGate(
@@ -231,8 +232,8 @@ function pagedGate({
           ...files.map((name, i) => ({
             path: name,
             id: (i === 0 && current ? "1" : "2").repeat(40),
-            mode: "100644",
-            type: "blob",
+            mode: modes[name]?.[current ? 1 : 0] ?? "100644",
+            type: modes[name]?.[current ? 1 : 0] === "160000" ? "commit" : "blob",
           })),
         ];
         if (extraOnPage2 && current)
@@ -402,4 +403,35 @@ test("unknown rebase behavior and competing branch rules block the verifier", ()
     requireMergeSettings({ ...project, automatic_rebase_enabled: undefined }, [rule], "17.11.0"),
   );
   assert.throws(() => requireMergeSettings(project, [rule, { name: "*" }], "19.4.0"), /settings/);
+});
+
+test("preserved executables pass only when mode and content are unchanged; changeable files stay plain", async () => {
+  const files = manyFiles.slice(0, 5);
+  const exec = files[3];
+  assert.equal(
+    (await pagedGate({ files, modes: { [exec]: ["100755", "100755"] } }).gate.verify(1))
+      .verification,
+    "passed",
+  );
+  assert.equal(
+    (await pagedGate({ files, modes: { [exec]: ["100755", "100644"] } }).gate.verify(1))
+      .verification,
+    "out-of-scope",
+  );
+  assert.equal(
+    (await pagedGate({ files, modes: { [files[0]]: ["100644", "100755"] } }).gate.verify(1))
+      .verification,
+    "out-of-scope",
+  );
+  assert.equal(
+    (await pagedGate({ files, modes: { [exec]: ["120000", "120000"] } }).gate.verify(1))
+      .verification,
+    "out-of-scope",
+  );
+  // A gitlink (submodule) is listed by GitLab with type "commit".
+  assert.equal(
+    (await pagedGate({ files, modes: { [exec]: ["160000", "160000"] } }).gate.verify(1))
+      .verification,
+    "out-of-scope",
+  );
 });
