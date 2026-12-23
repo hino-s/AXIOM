@@ -265,18 +265,20 @@ AXL-41 は 18:31 に lab でマージされていたが、Hermes が気付いた
 - `experiments/10/fetch-lab-main.mjs`: lab project 2 の main を `~/axiom-dev` の `refs/remotes/lab2/main` に取得する（トークンはコマンドラインに出さず環境変数のヘッダーで渡す）。
 - `experiments/10/prefile-check.sh`: 起票前の確認（変更前の lab main から回帰の期待結果名を取り、参照実装・別実装・main を本物の検証器で検証）をまとめたもの。結果を表示するだけで、起票はしない。起票は、参照実装と別実装が合格し main が不合格のときだけ、Hermes が `prepare-self.mjs create` を手で実行する。
 
-### AXL-50: Codex の利用上限で再ディスパッチが空回りした（Hermes が保留）
+### AXL-50: Codex の利用上限でターンを空費し、起動枠の自動解放の上限で止まった（Hermes が保留）
 
-AXL-50（ステータスカードの最初の 1 枚で、見出しの「In Progress → In Progress」をやめて状態名だけにし、空の Timeline に記録開始の時刻と状態を出す、`ticket12`）は 23:17 JST に開始した。23:20 に Codex の利用上限に達した（rollout `~/.codex/sessions/2026/12/23/rollout-2026-12-23T23-20-46-01a2a346-*.jsonl` に `usage_limit_exceeded` と「try again at Dec 24th, 2026 2:19 AM」）。
+AXL-50（ステータスカードの最初の 1 枚で、見出しの「In Progress → In Progress」をやめて状態名だけにし、空の Timeline に記録開始の時刻と状態を出す、`ticket12`）は 23:17 JST に開始した。23:20 に Codex の利用上限に達した（rollout に `usage_limit_exceeded` と「try again at Dec 24th, 2026 2:19 AM」。最初の記録は 1 回目の実行の `rollout-2026-12-23T23-17-35-01a2a343-*.jsonl` で 14:20:28Z＝23:20:28 JST）。
 
-- Symphony のログ（`~/axiom/data/symphony/logs/axiom-self/log/symphony.log.1`）: 1 回目の実行は 23:17:20 から約 3 分で `Reached agent.max_turns`（8 ターン）。その後 `Retrying ... (attempt 1)` で再ディスパッチされ、23:20:34 と 23:20:45 の実行はそれぞれ約 10 秒で 8 ターンを使い切った（ターンは即座に失敗）。23:20:56 の 4 回目はラベルを外すまで続いた。journal には `retrying` と、起動枠の自動解放（`superseded`）2 回が残っている（id 833〜842）。
-- Symphony も Watcher も `usage_limit_exceeded` を分類しない（`symphony_template`、`watcher/src`、`scripts` にこの文字列を扱うコードはない）。放置すると、上限が解けるまで再ディスパッチが続く。
-- 無制限の再試行を止めるため、Hermes が `experiments/10/hold-ticket.mjs` で `axiom:run` ラベルを外した（Symphony のログでは 23:22:47 に対象外になり、23:22:50 に `ended`、journal id 843）。`experiments/10/release-after-limit.sh` が 02:25 JST にラベルを戻す。このスクリプトは systemd のタイマーではなく、Hermes の gateway の子プロセスとして待機している。
+- Symphony のログ（`~/axiom/data/symphony/logs/axiom-self/log/symphony.log.1`）と journal: Codex が動いたのは 1〜3 回目だけである（`Reached agent.max_turns` は 3 回）。1 回目は 23:17:20 から約 3 分で 8 ターンに達したが、後半のターンはすでに上限で失っていた。2 回目（23:20:34）と 3 回目（23:20:45）は、それぞれ約 10 秒で 8 ターンを即座に失敗して使い切った。その間に起動枠の自動解放（`superseded`）が 2 回起きた（journal id 834、839）。
+- 自動解放の上限は [generation, attempt] ごとに 2 回である（`watcher/src/persistence/gitlab-journal.ts` の `maxAutomaticLaunchRecoveries = 2`）。4 回目のディスパッチ（23:20:56）は `before_run` から先に進まず、使い切った上限の前で待ち続けた。Codex は起動していない。ラベルを外した 23:22:47 に Symphony が止めた。したがって空費は既存の起動枠の上限で 3 回 × 8 ターンに抑えられた。
+- 本当の欠落は、`usage_limit_exceeded` が分類されないことである（`symphony_template`、`symphonies/axiom-self/elixir/lib`、`watcher/src`、`scripts` にこの文字列を扱うコードはない）。そのためターンが空費され、その後チケットは使い切った起動枠の前で止まる。これを解けるのは手動の解放だけである。
+- Hermes は `experiments/10/hold-ticket.mjs` で `axiom:run` ラベルを外し、以後のディスパッチを止めた（Symphony のログで 23:22:47 に対象外、23:22:50 に `ended`、journal id 843）。ラベルを戻すだけでは `before_run` が拒み続けるので再開しない。そのため、最初に置いたラベルを戻すスクリプト（`release-after-limit.sh`）は廃止した（`.retired` に改名し、プロセスも止めた）。代わりの `experiments/10/wake-after-limit.sh` は 02:25 JST に Hermes を起こすだけで、何も変えない。再開の方法は、その時点で Hermes が次のどちらかを選び、選んだときに記録する。(a) `watcher/scripts/recover-gitlab-launch.ts` で起動枠を手動で解放する。Symphony を止めてワークスペースにプロセスがない状態（または再起動後）が必要で、手動の起動枠解放として数えられ、Hermes の記録も加える。(b) 同じ仕様を新しいチケットとして起票し直す。
+- `wake-after-limit.sh` は systemd ではなく Hermes の gateway の子プロセスである。セッションが終われば何も Hermes を起こさず、ユーザーのターンが必要になる。保留中は `pulse.mjs` も止めている。
 - この保留は Hermes の操作として `human-interventions.jsonl` に記録した（`kind: "hold"`、`tasks: ["AXL-50"]`）ので、AXL-50 は自律完了に数えない。
 
 ### 残る限界
 
-- Codex の利用上限: Symphony も Watcher も `usage_limit_exceeded` を分類しないので、上限に達すると再ディスパッチが続き、各回がターンを即座に使い切る。止める条件は保護されたコード（Symphony または Watcher）に置くべきもので、AXIOM のチケットではなく Hermes の作業になる。
+- Codex の利用上限: Symphony も Watcher も `usage_limit_exceeded` を分類しない。上限に達した後のターンは空費され、起動枠の自動解放の上限（2 回）を使い切るとチケットは `before_run` で止まり、手動の解放か起票し直しでしか再開できない。分類して解除時刻まで止める条件は保護されたコード（Symphony または Watcher）に置くべきもので、AXIOM のチケットではなく Hermes の作業になる。
 - ループを進めるのは Hermes のセッション: systemd で動く自動化は Watcher の再起動タイマーだけである。`pulse.mjs` は Hermes のセッションのバックグラウンドジョブなので、セッションが終わるか、起きたターンで起動し直し忘れると、人が話しかけるまで次の統合も起票も進まない。
 - 整形の検査（F8 の再レビューの非ブロッキング指摘、未対応）: 極端に深い入れ子などで `oxfmt` 自体が異常終了（segfault）すると、報告がないので「使用不能」になり、無制限の再ディスパッチに戻る。読めないファイルは名前が挙がらない。変更可能なパスに JS/TS 以外（`oxfmt` が扱わない種類）があると、件数が合わないので毎回「使用不能」になる（現在の自己改善ポリシーの変更可能なファイルはすべて TS）。
 - Slack のスレッドから実装エージェントへの指示（AXL-49 のレビューの指摘。AXL-49 以前からあり、AXL-49 は変えていない）: タスクのスレッドへの返信は Linear の Workpad にコピーされ、実装エージェント（Codex）はそれを読む。したがって、タスクのスレッドに書き込める人は誰でもエージェントに指示できる。
@@ -286,6 +288,6 @@ AXL-50（ステータスカードの最初の 1 枚で、見出しの「In Progr
 ## 次の作業
 
 1. 自己改善チケットで、検証不合格からの自律復旧と、同じプロジェクト内の並行実行（rebase 経路）を確かめる（AXL-41〜49 は9件とも初回合格で、不合格がなかった）。方法の案: 自律復旧は、仕様に明記した境界条件（最初の実装が見落としやすいもの）を含むチケットで、受け入れテストも条件も弱めずに1回目の不合格と再実装を待つ。rebase 経路は、同じファイルに触れる `axiom-self` のチケットを2件同時に起票し、先にマージされた方の後でもう一方が自動 rebase と再検証を通るかを見る。
-2. Codex の利用上限（`usage_limit_exceeded`）で再ディスパッチを止める仕組みを、保護された側（Symphony または Watcher）に Hermes が入れる（例: このエラーを見たら解除時刻まで止め、運用通知を出す）。
+2. Codex の利用上限（`usage_limit_exceeded`）を分類し、解除時刻まで再ディスパッチを止める仕組みを、保護された側（Symphony または Watcher）に Hermes が入れる（例: 解除時刻まで止めて運用通知を出し、起動枠の自動解放の上限を空費しない）。
 3. 根本的な権限分離（Slack 表示などを権限のない別プロセスに分ける）は未着手。現状は統合前の独立レビューが唯一の統制。
 4. 境界ゲートの WORKFLOW 順序への依存をなくす（gate.mjs でソート）。
