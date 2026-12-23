@@ -155,6 +155,32 @@ test("the expected regression names are a non-empty list of test names and need 
   );
 });
 
+test("the commit the regression names were measured on is a full commit id and needs the names", () => {
+  const base = {
+    ...valid,
+    preservedPaths: [...valid.preservedPaths, "src/other.test.ts"],
+    runner: { ...valid.runner, regressionTests: ["src/other.test.ts"], regressionNames: ["a"] },
+  };
+  const commit = "3".repeat(40);
+  assert.equal(
+    parsePolicy({ ...base, runner: { ...base.runner, regressionNamesBase: commit } }, "/p").runner
+      .regressionNamesBase,
+    commit,
+  );
+  assert.equal(parsePolicy(base, "/p").runner.regressionNamesBase, undefined);
+  for (const regressionNamesBase of ["3ed3485", "G".repeat(40), "A".repeat(40), 1, null])
+    assert.throws(
+      () => parsePolicy({ ...base, runner: { ...base.runner, regressionNamesBase } }, "/p"),
+      /regressionNamesBase/,
+      String(regressionNamesBase),
+    );
+  const { regressionNames: _, ...withoutNames } = base.runner;
+  assert.throws(
+    () => parsePolicy({ ...base, runner: { ...withoutNames, regressionNamesBase: commit } }, "/p"),
+    /regressionNamesBase/,
+  );
+});
+
 test("policy paths may not start with a dash (no option injection into git or node)", () => {
   assert.throws(() => parsePolicy({ ...valid, paths: ["-x.ts"] }, "/p"), /paths/);
   assert.throws(

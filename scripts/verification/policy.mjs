@@ -115,6 +115,19 @@ export function parsePolicy(value, policyDirectory) {
       ))
   )
     fail("runner.regressionNames must list the result names of the regression tests");
+  // The main commit those names were measured on. A candidate on another base (main moved while
+  // the ticket was in flight, e.g. another ticket added tests to a protected file) is compared with
+  // the names the verifier measures on that base's own tree instead (run-node-policy.mjs), and the
+  // merge gate binds that measurement to the base it merges onto (report-verdict.mjs). Without it
+  // the policy's names are compared on every base.
+  const { regressionNamesBase } = runner;
+  if (
+    regressionNamesBase !== undefined &&
+    (regressionNames === undefined ||
+      typeof regressionNamesBase !== "string" ||
+      !/^[0-9a-f]{40}$/.test(regressionNamesBase))
+  )
+    fail("runner.regressionNamesBase must be the full commit id the regression names come from");
   // Formatting of the changeable files (opt-in). The formatter must read the repository's own
   // configuration, preserved and so unchanged by the candidate, never its defaults.
   const { formatCheck } = runner;
@@ -138,6 +151,7 @@ export function parsePolicy(value, policyDirectory) {
       nodeArgs: [...nodeArgs],
       regressionTests,
       ...(regressionNames !== undefined && { regressionNames: [...regressionNames].sort() }),
+      ...(regressionNamesBase !== undefined && { regressionNamesBase }),
       ...(formatCheck && { formatCheck: true }),
     },
   };

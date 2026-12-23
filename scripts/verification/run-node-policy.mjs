@@ -19,9 +19,18 @@ import { loadPolicy } from "./policy.mjs";
 // objects, staged with the verifier's protected acceptance test, and executed in a container
 // without network, capabilities, or writable root. Prints one JSON report.
 // Exit 0: passed. Exit 1: behavior or candidate test failure (report printed). Exit 2: unusable.
-const [repository, sha, policyFile] = process.argv.slice(2);
-if (!repository || !/^[0-9a-f]{40}$/.test(sha ?? "") || !policyFile) {
-  console.error("Usage: node scripts/verification/run-node-policy.mjs REPOSITORY COMMIT POLICY");
+// EXPECTED_BASE (optional, the target head the caller read from GitLab): the candidate's parent
+// must be this commit; the verification job always passes it.
+const [repository, sha, policyFile, expectedBase] = process.argv.slice(2);
+if (
+  !repository ||
+  !/^[0-9a-f]{40}$/.test(sha ?? "") ||
+  !policyFile ||
+  (expectedBase !== undefined && !/^[0-9a-f]{40}$/.test(expectedBase))
+) {
+  console.error(
+    "Usage: node scripts/verification/run-node-policy.mjs REPOSITORY COMMIT POLICY [EXPECTED_BASE]",
+  );
   process.exit(2);
 }
 
@@ -61,12 +70,13 @@ function cpuControllerAvailable() {
 const cpuLimit = cpuControllerAvailable() ? ["--cpus", "1"] : [];
 const limit = (text, size = 900) => (text.length > size ? text.slice(0, size - 1) + "…" : text);
 
-function execute(args, timeout = 120_000) {
+// `directory` is the staged tree mounted at /trial (the candidate's, or the base's).
+function execute(args, timeout = 120_000, directory = stage) {
   const name = `axiom-verification-${randomUUID()}`;
   const mount =
     cli === "podman"
-      ? ["--volume", `${stage}:/trial:ro,Z`]
-      : ["--mount", `type=bind,source=${stage},target=/trial,readonly`];
+      ? ["--volume", `${directory}:/trial:ro,Z`]
+      : ["--mount", `type=bind,source=${directory},target=/trial,readonly`];
   try {
     const stdout = execFileSync(
       cli,
@@ -147,20 +157,22 @@ function topLevelResults(tap) {
   return results;
 }
 
-try {
+// Stages the policy's files of `commit` into `root` (created by the caller), with modes the
+// container user can read, and the trusted dependency links. Returns the changeable files' sha256.
+function stageTree(commit, root, { candidate }) {
   // The container runs as UID 65534, so staged files must be world-readable whatever the
   // caller's umask is (the Watcher unit runs with UMask=0077); set modes explicitly.
-  chmodSync(stage, 0o755);
+  chmodSync(root, 0o755);
   const stagedDirectory = (path) => {
     mkdirSync(path, { recursive: true });
-    for (let directory = path; directory.startsWith(stage); directory = dirname(directory)) {
+    for (let directory = path; directory.startsWith(root); directory = dirname(directory)) {
       chmodSync(directory, 0o755);
-      if (directory === stage) break;
+      if (directory === root) break;
     }
   };
   const blobs = {};
   for (const path of [...policy.paths, ...policy.preservedPaths]) {
-    const entry = git(["ls-tree", sha, "--", path]).toString();
+    const entry = git(["ls-tree", commit, "--", path]).toString();
     // Changeable files must be plain files; preserved files may also be executable (the merge
     // gate checks their mode and content are unchanged).
     const mode = policy.paths.includes(path)
@@ -168,25 +180,37 @@ try {
       : /^(100644|100755) blob [0-9a-f]{40}\t/;
     const match = mode.exec(entry);
     if (!match) throw new Error("Expected a regular file");
-    stagedDirectory(join(stage, dirname(path)));
-    const bytes = git(["show", `${sha}:${path}`]);
-    if (policy.paths.includes(path) && bytes.length > policy.maxBytes)
+    stagedDirectory(join(root, dirname(path)));
+    const bytes = git(["show", `${commit}:${path}`]);
+    if (candidate && policy.paths.includes(path) && bytes.length > policy.maxBytes)
       throw new Error("A changeable file exceeds the policy size limit");
-    writeFileSync(join(stage, path), bytes);
-    chmodSync(join(stage, path), match[1] === "100755" ? 0o755 : 0o644);
+    writeFileSync(join(root, path), bytes);
+    chmodSync(join(root, path), match[1] === "100755" ? 0o755 : 0o644);
     if (policy.paths.includes(path)) blobs[path] = createHash("sha256").update(bytes).digest("hex");
   }
-  const acceptanceName = ".acceptance/" + basename(policy.runner.acceptance);
-  stagedDirectory(join(stage, ".acceptance"));
-  copyFileSync(policy.runner.acceptance, join(stage, acceptanceName));
-  chmodSync(join(stage, acceptanceName), 0o644);
   // Trusted dependency links into the pinned image (dangling on the host). Created by the verifier
   // after staging; the policy guarantees they cover no staged file, and the stage is mounted
   // read-only, so candidate code cannot redirect them.
   for (const [from, to] of Object.entries(policy.runner.links)) {
-    stagedDirectory(join(stage, dirname(from)));
-    symlinkSync(to, join(stage, from));
+    stagedDirectory(join(root, dirname(from)));
+    symlinkSync(to, join(root, from));
   }
+  return { blobs, stagedDirectory };
+}
+
+let baseStage;
+try {
+  // The gate merges only a single commit on the target head, so the candidate's base is its
+  // parent; the caller's target head, when given, must be that parent.
+  const parents = git(["rev-list", "--parents", "-n", "1", sha]).toString().trim().split(" ");
+  const base = parents.length === 2 ? parents[1] : undefined;
+  if (expectedBase !== undefined && base !== expectedBase)
+    throw new Error("The candidate's parent is not the expected base");
+  const { blobs, stagedDirectory } = stageTree(sha, stage, { candidate: true });
+  const acceptanceName = ".acceptance/" + basename(policy.runner.acceptance);
+  stagedDirectory(join(stage, ".acceptance"));
+  copyFileSync(policy.runner.acceptance, join(stage, acceptanceName));
+  chmodSync(join(stage, acceptanceName), 0o644);
   const nodeArgs = policy.runner.nodeArgs;
 
   const acceptanceRun = execute([...nodeArgs, "--test", "--test-reporter=tap", acceptanceName]);
@@ -204,13 +228,43 @@ try {
   const regressionTests = policy.runner.regressionTests;
   let regression;
   if (regressionTests.length) {
-    const run = execute(
-      [...nodeArgs, "--test", "--test-reporter=tap", "--test-concurrency=1", ...regressionTests],
-      240_000,
-    );
+    const regressionArgs = [
+      ...nodeArgs,
+      "--test",
+      "--test-reporter=tap",
+      "--test-concurrency=1",
+      ...regressionTests,
+    ];
+    // Whether main's names must be measured on the candidate's base (see below). Every run's
+    // timeout together stays under the job's runner timeout (gitlab-verification-job.mjs), so the
+    // two regression runs share what one gets otherwise (the Watcher suite takes about 30 s).
+    const measureBase =
+      policy.runner.regressionNames !== undefined &&
+      policy.runner.regressionNamesBase !== undefined &&
+      base !== policy.runner.regressionNamesBase;
+    const regressionTimeout = measureBase ? 160_000 : 240_000;
+    const run = execute(regressionArgs, regressionTimeout);
     const results = topLevelResults(run.stdout);
     if (results.length === 0) throw new Error("The regression run reported no results");
-    const expected = policy.runner.regressionNames;
+    // Main's names: the policy's, measured on the commit it records. When the candidate sits on
+    // another base (main moved while the ticket was in flight), the same protected files are run
+    // on the base's own tree, staged separately from the candidate's (the candidate's preserved
+    // files equal the base's, which the merge gate checks), and those names are expected instead.
+    // The base is never the candidate's: the gate merges only onto a parent equal to its target
+    // head and requires the report to name exactly that base.
+    const namesBase = policy.runner.regressionNamesBase;
+    let expected = policy.runner.regressionNames;
+    let measured;
+    if (measureBase) {
+      if (base === undefined) throw new Error("The candidate has no single parent to measure");
+      baseStage = mkdtempSync(join(process.env.AXIOM_VERIFY_STAGE_ROOT ?? tmpdir(), "axiom-base-"));
+      stageTree(base, baseStage, { candidate: false });
+      const baseRun = execute(regressionArgs, regressionTimeout, baseStage);
+      const baseResults = topLevelResults(baseRun.stdout);
+      if (baseResults.length === 0) throw new Error("The base regression run reported no results");
+      measured = baseResults.map(({ name }) => name).sort();
+      expected = measured;
+    }
     const failedResults = results.filter((r) => !r.passed);
     const names = results.map(({ name }) => name).sort();
     // Multiset difference against main's names (both sorted).
@@ -231,13 +285,18 @@ try {
       cases: results.length,
       names,
       failed: failedResults,
+      // Which commit's names were expected (only for policies that record one).
+      base:
+        namesBase === undefined || expected === undefined ? undefined : measured ? base : namesBase,
+      measured,
       problem:
         expected === undefined
           ? "no expected regression test names in the policy"
           : sameNames
             ? undefined
             : [
-                `Regression: results differ from main (${results.length} results, expected ${expected.length})`,
+                `Regression: results differ from main${measured ? ` at ${base.slice(0, 12)}` : ""} ` +
+                  `(${results.length} results, expected ${expected.length})`,
                 ...missing.slice(0, 3).map((name) => `- missing: ${name}`),
                 ...unexpected.slice(0, 3).map((name) => `- unexpected: ${name}`),
               ].join("\n"),
@@ -341,6 +400,8 @@ try {
         regressionTestsPassed: regression.passed,
         regressionCases: regression.cases,
         regressionNames: regression.names,
+        ...(regression.base && { regressionBase: regression.base }),
+        ...(regression.measured && { regressionExpectedNames: regression.measured }),
       }),
       ...(format && { formatPassed: format.passed }),
       ...(failure && { failure }),
@@ -352,4 +413,5 @@ try {
   process.exitCode = 2;
 } finally {
   rmSync(stage, { recursive: true, force: true });
+  if (baseStage) rmSync(baseStage, { recursive: true, force: true });
 }

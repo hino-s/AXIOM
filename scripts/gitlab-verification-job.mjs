@@ -179,8 +179,18 @@ try {
   );
   const runner = spawnSync(
     process.execPath,
-    [join(scripts, "verification", "run-node-policy.mjs"), repository, mr.sha, policyFile],
-    { encoding: "utf8", timeout: 600_000, maxBuffer: 1024 * 1024 },
+    [
+      join(scripts, "verification", "run-node-policy.mjs"),
+      repository,
+      mr.sha,
+      policyFile,
+      // The target head read from GitLab above: the verifier refuses a candidate on any other
+      // parent, and measures main's regression names on it when the policy's came from elsewhere.
+      main.commit.id,
+    ],
+    // Worst case of all verifier runs (680 s when the base's regression names are measured) plus
+    // the fetch and the gate stays under the Watcher's 15 min job limit.
+    { encoding: "utf8", timeout: 700_000, maxBuffer: 1024 * 1024 },
   );
   if (runner.status !== 0 && runner.status !== 1)
     throw new Error("Verification runner unusable: " + (runner.stderr ?? "").slice(0, 300));

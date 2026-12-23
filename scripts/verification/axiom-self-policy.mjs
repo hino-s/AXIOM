@@ -132,6 +132,7 @@ export function buildSelfPolicy({
   candidateTests,
   policyDirectory,
   regressionNames,
+  regressionNamesBase,
 }) {
   const closure = protectedImportClosure(tracked, read);
   const refused = paths.map((path) => [path, refusal(path, closure)]).filter(([, why]) => why);
@@ -165,6 +166,9 @@ export function buildSelfPolicy({
       // Result names measured on the unchanged main (the verifier reports them); without them no
       // candidate passes.
       ...(regressionNames !== undefined && { regressionNames: [...regressionNames].sort() }),
+      // The lab main commit those names were measured on: a candidate rebuilt on a later main is
+      // compared with the names measured on its own base (policy.mjs).
+      ...(regressionNamesBase !== undefined && { regressionNamesBase }),
       // The changeable files must be formatted as the repository requires (its CI checks this;
       // the verifier did not, so an unformatted candidate merged on lab).
       formatCheck: true,
@@ -177,9 +181,12 @@ export function buildSelfPolicy({
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
   // --regression-names=FILE: a JSON list of result names (the verifier's regressionNames for the
-  // unchanged main).
+  // unchanged main). --regression-names-base=SHA: the main commit they were measured on.
   const flag = args.find((arg) => arg.startsWith("--regression-names="));
-  const [id, checkout, acceptance, count, image, ...paths] = args.filter((arg) => arg !== flag);
+  const baseFlag = args.find((arg) => arg.startsWith("--regression-names-base="));
+  const [id, checkout, acceptance, count, image, ...paths] = args.filter(
+    (arg) => arg !== flag && arg !== baseFlag,
+  );
   const tracked = execFileSync("git", ["-C", checkout, "ls-files"], { encoding: "utf8" })
     .split("\n")
     .filter(Boolean);
@@ -198,6 +205,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     ...(flag && {
       regressionNames: JSON.parse(readFileSync(flag.slice("--regression-names=".length), "utf8")),
     }),
+    ...(baseFlag && { regressionNamesBase: baseFlag.slice("--regression-names-base=".length) }),
   });
   console.log(JSON.stringify(policy, null, 2));
 }
