@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 
 // A verification policy is trusted data owned by the verifier, not by the candidate. It fixes
 // which repository files a candidate may change, which must stay byte-identical, the size limit,
@@ -54,6 +54,32 @@ export function parsePolicy(value, policyDirectory) {
   if (typeof runner.acceptance !== "string" || !/^[\w.-]+\.test\.ts$/.test(runner.acceptance))
     fail("runner.acceptance must be a .test.ts file next to the policy");
   if (!isAbsolute(policyDirectory ?? "")) fail("policy directory must be absolute");
+  // Dependencies come from the trusted image, never from the candidate: `links` maps a
+  // `node_modules` directory of the staged tree to a directory inside the image. The verifier
+  // creates these links itself; they may not name or contain a policy file.
+  const links = runner.links ?? {};
+  if (typeof links !== "object" || links === null || Array.isArray(links)) fail("runner.links");
+  const linkEntries = Object.entries(links);
+  if (linkEntries.length > 10) fail("runner.links has too many entries");
+  for (const [from, to] of linkEntries) {
+    if (!repositoryPath.test(from) || normalize(from) !== from || basename(from) !== "node_modules")
+      fail("runner.links keys must be node_modules directories");
+    if ([...changeable, ...preserved].some((path) => path === from || path.startsWith(`${from}/`)))
+      fail("runner.links may not cover policy files");
+    if (
+      typeof to !== "string" ||
+      !/^\/deps(?:\/[\w.@-]+)*\/node_modules$/.test(to) ||
+      normalize(to) !== to
+    )
+      fail("runner.links targets must be node_modules directories under /deps");
+  }
+  const nodeArgs = runner.nodeArgs ?? [];
+  if (
+    !Array.isArray(nodeArgs) ||
+    nodeArgs.length > 4 ||
+    nodeArgs.some((a) => typeof a !== "string" || !/^--conditions=[\w-]+$/.test(a))
+  )
+    fail("runner.nodeArgs may only set --conditions");
   return {
     ...policy,
     runner: {
@@ -61,6 +87,8 @@ export function parsePolicy(value, policyDirectory) {
       image: runner.image,
       candidateTests,
       acceptance: join(policyDirectory, runner.acceptance),
+      links: Object.fromEntries(linkEntries),
+      nodeArgs: [...nodeArgs],
     },
   };
 }

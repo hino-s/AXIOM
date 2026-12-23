@@ -132,17 +132,24 @@ export function createGate(
       }
     };
     const [previousTree, candidateTree] = await Promise.all([readTree(base), readTree(head)]);
-    const blob = (tree, name) =>
-      tree.find(
-        (entry) =>
-          entry.path === name &&
-          entry.mode === "100644" &&
-          entry.type === "blob" &&
-          isSha(entry.id),
-      )?.id;
+    const entryOf = (tree, name) =>
+      tree.find((entry) => entry.path === name && entry.type === "blob" && isSha(entry.id));
+    // Changeable files must be plain files. Preserved files may also be executable (AXIOM tracks
+    // scripts), but mode and content must both stay identical.
+    const blob = (tree, name) => {
+      const entry = entryOf(tree, name);
+      return entry?.mode === "100644" ? entry.id : undefined;
+    };
+    const preservedBlob = (tree, name) => {
+      const entry = entryOf(tree, name);
+      return entry && (entry.mode === "100644" || entry.mode === "100755")
+        ? `${entry.mode}:${entry.id}`
+        : undefined;
+    };
     const expectedTree = (tree) =>
       tree.length === filePaths.length + directories.size &&
-      filePaths.every((path) => blob(tree, path)) &&
+      paths.every((path) => blob(tree, path)) &&
+      preserved.every((path) => preservedBlob(tree, path)) &&
       [...directories].every((path) =>
         tree.some(
           (entry) => entry.path === path && entry.mode === "040000" && entry.type === "tree",
@@ -151,7 +158,9 @@ export function createGate(
     if (
       !expectedTree(previousTree) ||
       !expectedTree(candidateTree) ||
-      preserved.some((path) => blob(previousTree, path) !== blob(candidateTree, path)) ||
+      preserved.some(
+        (path) => preservedBlob(previousTree, path) !== preservedBlob(candidateTree, path),
+      ) ||
       paths.every((path) => blob(previousTree, path) === blob(candidateTree, path))
     ) {
       return result("out-of-scope");

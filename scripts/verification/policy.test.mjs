@@ -59,3 +59,47 @@ test("a large repository can be fully preserved, while the changeable set stays 
     /paths must be a list/,
   );
 });
+
+test("dependency links point node_modules into the trusted image and cannot cover policy files", () => {
+  const withRunner = (runner) => ({ ...valid, runner: { ...valid.runner, ...runner } });
+  const ok = parsePolicy(
+    withRunner({
+      links: {
+        node_modules: "/deps/node_modules",
+        "watcher/node_modules": "/deps/watcher/node_modules",
+      },
+      nodeArgs: ["--conditions=test"],
+    }),
+    "/trusted/policies",
+  );
+  assert.deepEqual(ok.runner.links["watcher/node_modules"], "/deps/watcher/node_modules");
+  assert.deepEqual(ok.runner.nodeArgs, ["--conditions=test"]);
+  assert.deepEqual(parsePolicy(valid, "/trusted/policies").runner.links, {});
+  const bad = [
+    { links: { src: "/deps/node_modules" } },
+    { links: { "src/node_modules": "/etc" } },
+    { links: { node_modules: "/deps/../etc/node_modules" } },
+    { links: { node_modules: "relative/node_modules" } },
+    { links: ["node_modules"] },
+    { nodeArgs: ["--require=/tmp/x.js"] },
+    { nodeArgs: ["--conditions=test", "--import=evil"] },
+  ];
+  for (const runner of bad)
+    assert.throws(
+      () => parsePolicy(withRunner(runner), "/trusted/policies"),
+      /Invalid verification policy/,
+      JSON.stringify(runner),
+    );
+  // A link may not shadow a file the policy stages.
+  assert.throws(
+    () =>
+      parsePolicy(
+        {
+          ...withRunner({ links: { "src/node_modules": "/deps/node_modules" } }),
+          preservedPaths: ["src/node_modules/x.js"],
+        },
+        "/trusted/policies",
+      ),
+    /cover policy files/,
+  );
+});

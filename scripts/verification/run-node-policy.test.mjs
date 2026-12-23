@@ -12,7 +12,7 @@ const runner = fileURLToPath(new URL("./run-node-policy.mjs", import.meta.url));
 // UID 65534, so every staged directory must be world-searchable and every file world-readable.
 // It then runs the requested node command in the staged directory.
 const fakePodman = `#!/usr/bin/env node
-const { readdirSync, statSync } = require("node:fs");
+const { lstatSync, readdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
@@ -20,7 +20,8 @@ if (args[0] !== "run") process.exit(0);
 if (process.env.FAKE_PODMAN_BROKEN) process.exit(1);
 const stage = args[args.indexOf("--volume") + 1].split(":")[0];
 const readable = (path) => {
-  const stat = statSync(path);
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return true;
   if (stat.isDirectory()) return (stat.mode & 0o005) === 0o005 && readdirSync(path).every((name) => readable(join(path, name)));
   return (stat.mode & 0o004) === 0o004;
 };
@@ -30,7 +31,7 @@ const result = spawnSync(process.execPath, command, { cwd: stage, stdio: "inheri
 process.exit(result.status ?? 1);
 `;
 
-function fixture(context) {
+function fixture(context, { policy = {}, acceptance, extraFiles = {}, executables = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "axiom-run-node-policy-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
@@ -52,7 +53,9 @@ function fixture(context) {
         image: "docker.io/library/node:24@sha256:" + "0".repeat(64),
         candidateTests: ["src/double.test.ts"],
         acceptance: "T-1.acceptance.test.ts",
+        ...policy.runner,
       },
+      ...Object.fromEntries(Object.entries(policy).filter(([key]) => key !== "runner")),
     }),
   );
   writeFileSync(
@@ -60,7 +63,8 @@ function fixture(context) {
     'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
       'import { double } from "../src/double.ts";\n' +
       'test("doubles", () => assert.equal(double(2), 4));\n' +
-      'test("doubles zero", () => assert.equal(double(0), 0));\n',
+      'test("doubles zero", () => assert.equal(double(0), 0));\n' +
+      (acceptance ?? ""),
   );
   const work = join(root, "work");
   mkdirSync(join(work, "src"), { recursive: true });
@@ -70,6 +74,9 @@ function fixture(context) {
     'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
       'import { double } from "./double.ts";\ntest("two", () => assert.equal(double(1), 2));\n',
   );
+  for (const [name, content] of Object.entries(extraFiles))
+    writeFileSync(join(work, name), content);
+  for (const name of executables) chmodSync(join(work, name), 0o755);
   const git = (...args) => execFileSync("git", args, { cwd: work, encoding: "utf8" }).trim();
   git("init", "--quiet");
   git("add", ".");
@@ -113,4 +120,38 @@ test("a container that produces no results is unusable, never a verdict", (conte
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "", "no report means no receipt can be published");
   assert.match(result.stderr, /reported no results/);
+});
+
+test("trusted dependency links, allowed node conditions and executable preserved files reach the container", (context) => {
+  const { run } = fixture(context, {
+    policy: {
+      preservedPaths: ["run.sh"],
+      acceptanceCount: 3,
+      runner: { links: { node_modules: "/deps/node_modules" }, nodeArgs: ["--conditions=test"] },
+    },
+    extraFiles: { "run.sh": "#!/bin/sh\n" },
+    executables: ["run.sh"],
+    acceptance:
+      'import { readlinkSync, statSync } from "node:fs";\n' +
+      'test("trusted environment", () => {\n' +
+      '  assert.equal(readlinkSync("node_modules"), "/deps/node_modules");\n' +
+      '  assert.ok(process.execArgv.includes("--conditions=test"));\n' +
+      '  assert.equal(statSync("run.sh").mode & 0o111, 0o111);\n' +
+      "});\n",
+  });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.deepEqual(JSON.parse(result.stdout).protectedAcceptance, [true, true, true]);
+});
+
+test("an executable changeable file and an oversized changeable file are unusable, never a verdict", (context) => {
+  const exec = fixture(context, { executables: ["src/double.ts"] });
+  const execResult = exec.run();
+  assert.equal(execResult.status, 2);
+  assert.match(execResult.stderr, /regular file/);
+  const big = fixture(context, { policy: { maxBytes: 8 } });
+  const bigResult = big.run();
+  assert.equal(bigResult.status, 2);
+  assert.match(bigResult.stderr, /size limit/);
+  assert.equal(bigResult.stdout, "");
 });
