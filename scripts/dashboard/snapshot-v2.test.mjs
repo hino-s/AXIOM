@@ -279,3 +279,138 @@ test("the snapshot holds no SHA that is not 40 hex characters and no secret-look
   assert.equal(s.tasks[0].verifiedSha, null);
   assert.doesNotMatch(JSON.stringify(s), /glpat|token"|secret/i);
 });
+
+test("each task carries its verification evidence: cases, tests, verified files, verdict and landing", () => {
+  const H = "c".repeat(64);
+  const s = base({
+    tasks: [
+      { id: "axiom-lab:AXL-8", issue_identifier: "AXL-8", title: "x", linear_state_type: "done" },
+    ],
+    events: [
+      ev("axiom-lab:AXL-8", "started", "2026-12-23T05:00:00Z"),
+      ev("axiom-lab:AXL-8", "gitlab_merge_observed", "2026-12-23T05:09:00Z", {
+        state: "confirmed",
+        mergedHead: A,
+      }),
+    ],
+    evidence: {
+      "AXL-8-g1-a2": {
+        attempt: 2,
+        mrIid: 31,
+        policy: "axl-8-v1",
+        head: A,
+        base: B,
+        startedAt: "2026-12-23T05:08:00Z",
+        finishedAt: "2026-12-23T05:08:30.5Z",
+        report: {
+          acceptanceCases: [
+            { name: "renders", passed: true },
+            { name: 5, passed: true },
+            { name: "x".repeat(300), passed: false },
+          ],
+          candidateTestsPassed: true,
+          regressionTestsPassed: true,
+          blobs: { "src/a.ts": H, "../etc/passwd": H, "src/b.ts": "short" },
+          failure: { observed: "candidate-controlled output" },
+        },
+        gate: {
+          evidence: { verification: "passed", projectId: 1 },
+          landing: { publication: "confirmed", observedHead: A },
+        },
+      },
+      "AXL-8-g1-a1": {
+        attempt: 1,
+        head: "zz",
+        report: { protectedAcceptance: [true, false] },
+        gate: { evidence: { verification: "Behavior Mismatch!" } },
+      },
+    },
+  });
+  const [first, second] = s.tasks[0].evidence;
+  assert.deepEqual(first, {
+    attempt: 1,
+    policy: null,
+    projectId: null,
+    mrIid: null,
+    head: null,
+    base: null,
+    startedAt: null,
+    finishedAt: null,
+    verdict: "unknown",
+    publication: null,
+    landedHead: null,
+    candidateTestsPassed: null,
+    regressionTestsPassed: null,
+    cases: [
+      { name: "受け入れテスト 1", passed: true },
+      { name: "受け入れテスト 2", passed: false },
+    ],
+    files: [],
+  });
+  assert.deepEqual(second, {
+    attempt: 2,
+    policy: "axl-8-v1",
+    projectId: 1,
+    mrIid: 31,
+    head: A,
+    base: B,
+    startedAt: "2026-12-23T05:08:00.000Z",
+    finishedAt: "2026-12-23T05:08:30.500Z",
+    verdict: "passed",
+    publication: "confirmed",
+    landedHead: A,
+    candidateTestsPassed: true,
+    regressionTestsPassed: true,
+    cases: [
+      { name: "renders", passed: true },
+      { name: "x".repeat(160), passed: false },
+    ],
+    files: [{ path: "src/a.ts", sha256: H }],
+  });
+  assert.doesNotMatch(JSON.stringify(s), /candidate-controlled/);
+});
+
+test("evidence is bounded: newest 20 tasks, 5 attempts, 30 cases of 160 characters, 20 files; odd times and policies dropped", () => {
+  const H = "d".repeat(64);
+  const tasks = [];
+  const events = [];
+  const evidence = {};
+  for (let n = 1; n <= 22; n++) {
+    tasks.push({
+      id: `axiom-lab:AXL-${n}`,
+      issue_identifier: `AXL-${n}`,
+      title: "t",
+      linear_state_type: "started",
+    });
+    events.push(
+      ev(`axiom-lab:AXL-${n}`, "started", new Date(Date.UTC(2026, 11, 23, 0, n)).toISOString()),
+    );
+    for (let a = 1; a <= 7; a++)
+      evidence[`AXL-${n}-g1-a${a}`] = {
+        attempt: a,
+        policy: a === 7 ? "Bad Policy!" : "axl-1-v2",
+        startedAt: a === 7 ? "1" : "2026-12-23T00:00:00Z",
+        report: {
+          acceptanceCases: Array.from({ length: 40 }, (_, i) => ({
+            name: `${"n".repeat(300)}${i}`,
+            passed: true,
+          })),
+          blobs: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`src/f${i}.ts`, H])),
+        },
+      };
+  }
+  const s = base({ tasks, events, evidence });
+  assert.equal(s.tasks.length, 22);
+  assert.deepEqual(
+    s.tasks.map((t) => t.evidence.length),
+    [...Array(20).fill(5), 0, 0],
+  );
+  const last = s.tasks[0].evidence.at(-1);
+  assert.equal(last.attempt, 7);
+  assert.equal(last.policy, null);
+  assert.equal(last.startedAt, null);
+  assert.equal(s.tasks[0].evidence[0].policy, "axl-1-v2");
+  assert.equal(last.cases.length, 30);
+  assert.equal(last.cases[0].name.length, 160);
+  assert.equal(last.files.length, 20);
+});

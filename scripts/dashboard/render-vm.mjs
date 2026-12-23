@@ -71,6 +71,11 @@ export function validatePage(output) {
   if (element) return `page contains a ${element[1].toLowerCase()} element`;
   const attribute = new RegExp(urlAttribute.source, "i").exec(output);
   if (attribute) return `page contains a ${attribute[1].toLowerCase()} that leaves the page`;
+  // List-valued or beacon attributes with a value: refused whatever the value (defence in depth
+  // beside CSP). Like urlAttribute this also refuses text such as "ping=" (fails closed), but plain
+  // words ("ping test") pass; without a value these attributes cannot name a URL.
+  const listed = /(?<![\w:-])(srcset|ping|attributionsrc)[\t\n\f\r ]*=/i.exec(output);
+  if (listed) return `page contains a ${listed[1].toLowerCase()} attribute`;
   return null;
 }
 
