@@ -101,6 +101,9 @@ test("every relative import in protected code resolves to a tracked file (or the
     "config/src/root-config.ts -> ../../config.ts",
     // Source text of a generated probe written into a sandbox, not an import of this module.
     "scripts/codex-workflow-verification.mjs -> ./${source}",
+    // Source text of the trusted render entry written next to candidate files in the sandbox.
+    "scripts/dashboard/render-vm.mjs -> ./dashboard/v2/snapshot.ts",
+    "scripts/dashboard/render-vm.mjs -> ./dashboard/v2/page.ts",
   ]);
   const pattern = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
   const unresolved = [];

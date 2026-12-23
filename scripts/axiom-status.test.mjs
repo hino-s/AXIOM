@@ -61,3 +61,29 @@ test("every instance gets its own Symphony line", () => {
   assert.ok(lines.includes("Symphony axiom-lab running=[] retrying=0 blocked=0"));
   assert.ok(lines.includes("Symphony axiom-self running=[] retrying=0 blocked=0"));
 });
+
+// collect() is async: a caller that forgets to await it reads fields of a Promise (the dashboard
+// snapshot did so after collect became async and failed on every run until it was noticed).
+test("every script that calls collect() from axiom-status awaits it", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const root = new URL("..", import.meta.url).pathname;
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules") continue;
+      if (entry.isDirectory()) walk(join(dir, entry.name));
+      else if (entry.name.endsWith(".mjs") && !entry.name.endsWith(".test.mjs"))
+        files.push(join(dir, entry.name));
+    }
+  };
+  walk(join(root, "scripts"));
+  const unawaited = files.filter((file) => {
+    const source = readFileSync(file, "utf8");
+    return (
+      /axiom-status\.mjs/.test(source) &&
+      /(?<!await\s+)\bcollect\(\)/.test(source.replace(/export async function collect\(\)/, ""))
+    );
+  });
+  assert.deepEqual(unawaited, []);
+});
