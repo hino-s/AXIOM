@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -92,6 +92,33 @@ test("modules imported (transitively) by protected code are refused", () => {
   // No changeable file is reachable from protected (non-composition-root) code.
   for (const path of tracked.filter((p) => !refusal(p, closure)))
     assert.ok(!closure.has(path), path);
+});
+
+// A relative import the closure cannot resolve (extensionless "./x", ".js" naming a .ts file)
+// would silently escape it; fail here so the resolver is extended before such imports appear.
+test("every relative import in protected code resolves to a tracked file (or the known untracked user config)", () => {
+  const known = new Set([
+    "config/src/root-config.ts -> ../../config.ts",
+    // Source text of a generated probe written into a sandbox, not an import of this module.
+    "scripts/codex-workflow-verification.mjs -> ./${source}",
+  ]);
+  const pattern = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
+  const unresolved = [];
+  // Test files are skipped: their fixtures contain import text for synthetic trees.
+  const protectedModules = tracked.filter(
+    (p) =>
+      /\.(?:m?[jt]s)$/.test(p) &&
+      !/\.test\.(?:m?[jt]s)$/.test(p) &&
+      refusal(p, closure)?.startsWith("protected"),
+  );
+  for (const file of protectedModules) {
+    for (const [, spec] of read(file).matchAll(pattern)) {
+      const target = join(dirname(file), spec);
+      if (!tracked.includes(target) && !known.has(`${file} -> ${spec}`))
+        unresolved.push(`${file} -> ${spec}`);
+    }
+  }
+  assert.deepEqual(unresolved, []);
 });
 
 test("the import closure is transitive and follows static and dynamic relative imports", () => {
