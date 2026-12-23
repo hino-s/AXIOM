@@ -195,7 +195,14 @@ test("a multi-file policy checks the exact blobs and rejects a changed preserved
 
 // A repository larger than one API page (AXIOM itself has hundreds of files): the gate must read
 // every page of the tree, so an extra file on a later page is still out of scope.
-function pagedGate({ files, extraOnPage2 = false, pageSize = 100, maxEntries }) {
+function pagedGate({
+  files,
+  extraOnPage2 = false,
+  pageSize = 100,
+  maxEntries,
+  ignorePage = false,
+  nonArray = false,
+}) {
   const pages = [];
   const gate = createGate(
     projectId,
@@ -216,7 +223,8 @@ function pagedGate({ files, extraOnPage2 = false, pageSize = 100, maxEntries }) 
       const current = url.searchParams.get("ref") === head;
       if (url.pathname === "/repository/tree") {
         assert.equal(url.searchParams.get("per_page"), String(pageSize));
-        const page = Number(url.searchParams.get("page") ?? "1");
+        if (nonArray) return { message: "not a list" };
+        const page = ignorePage ? 1 : Number(url.searchParams.get("page") ?? "1");
         pages.push(page);
         const all = [
           { path: "src", mode: "040000", type: "tree", id: "0".repeat(40) },
@@ -271,7 +279,18 @@ test("an extra file on a later page is out of scope, even when the first page ma
 
 test("a tree beyond the entry limit fails closed", async () => {
   const { gate } = pagedGate({ files: manyFiles, maxEntries: 120 });
-  await assert.rejects(() => gate.verify(1), /tree/);
+  await assert.rejects(() => gate.verify(1), /entry limit/);
+});
+
+test("a server that ignores the page parameter stops at the entry limit instead of looping", async () => {
+  const { gate, pages } = pagedGate({ files: manyFiles, ignorePage: true });
+  await assert.rejects(() => gate.verify(1), /entry limit/);
+  assert.ok(pages.length < 200, `pages read: ${pages.length}`);
+});
+
+test("a non-array tree response fails closed", async () => {
+  const { gate } = pagedGate({ files: manyFiles, nonArray: true });
+  await assert.rejects(() => gate.verify(1), /unexpected repository tree response/);
 });
 
 test("an incorrect result cannot reach the merge API", async () => {

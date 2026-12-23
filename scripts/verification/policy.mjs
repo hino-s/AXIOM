@@ -12,8 +12,10 @@ function fail(message) {
   throw new Error(`Invalid verification policy: ${message}`);
 }
 
-function pathList(value, name, { allowEmpty = false } = {}) {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > 50)
+// `paths` (what a candidate may change) stays small; `preservedPaths` only add constraints and may
+// list a whole repository (the merge gate reads at most 5000 tree entries).
+function pathList(value, name, { allowEmpty = false, max = 50 } = {}) {
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > max)
     fail(`${name} must be a list of repository paths`);
   for (const path of value)
     if (typeof path !== "string" || !repositoryPath.test(path) || normalize(path) !== path)
@@ -28,7 +30,7 @@ export function parsePolicy(value, policyDirectory) {
   if (typeof id !== "string" || !policyIdPattern.test(id)) fail("id");
   if (target !== "main") fail("target must be main");
   const changeable = pathList(paths, "paths");
-  const preserved = pathList(preservedPaths, "preservedPaths", { allowEmpty: true });
+  const preserved = pathList(preservedPaths, "preservedPaths", { allowEmpty: true, max: 5000 });
   if (changeable.some((path) => preserved.includes(path))) fail("paths overlap preservedPaths");
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 262144) fail("maxBytes");
   if (!Number.isSafeInteger(acceptanceCount) || acceptanceCount < 1 || acceptanceCount > 200)

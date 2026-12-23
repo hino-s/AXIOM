@@ -44,3 +44,18 @@ test("policies reject escapes, overlaps, unpinned images and empty acceptance", 
     assert.throws(() => parsePolicy(policy, "/trusted/policies"), /Invalid verification policy/);
   assert.throws(() => parsePolicy(valid, "relative"), /Invalid verification policy/);
 });
+
+test("a large repository can be fully preserved, while the changeable set stays small", () => {
+  const files = (n, prefix) => Array.from({ length: n }, (_, i) => `${prefix}/f${i}.ts`);
+  // AXIOM itself has ~465 files: every file outside `paths` must be listed as preserved.
+  const large = parsePolicy({ ...valid, preservedPaths: files(460, "keep") }, "/trusted/policies");
+  assert.equal(large.preservedPaths.length, 460);
+  assert.throws(
+    () => parsePolicy({ ...valid, preservedPaths: files(5001, "keep") }, "/trusted/policies"),
+    /preservedPaths/,
+  );
+  assert.throws(
+    () => parsePolicy({ ...valid, paths: files(51, "src") }, "/trusted/policies"),
+    /paths must be a list/,
+  );
+});
