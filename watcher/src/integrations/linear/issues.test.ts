@@ -1,9 +1,167 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 
+import { isLinearRateLimitError } from "./client.ts";
 import { fetchLinearIssueState, fetchLinearIssueStateSummaries } from "./issues.ts";
 
+function mockBatches(context: TestContext, failure: (ids: string[]) => Response | undefined) {
+  const batches: string[][] = [];
+  context.mock.method(globalThis, "fetch", async (_url, options) => {
+    const { variables } = JSON.parse(String(options?.body));
+    const ids = Object.values<string>(variables);
+    batches.push(ids);
+    const response = failure(ids);
+    if (response) return response;
+
+    const data = Object.fromEntries(
+      ids.map((id, index) => [
+        `issue${index}`,
+        { identifier: id.replace("OLD-", "NEW-"), state: { name: "Done", type: "completed" } },
+      ]),
+    );
+    return Response.json({ data });
+  });
+  return batches;
+}
+
+function missingIssue(status = 200) {
+  return Response.json(
+    {
+      errors: [{ message: "Entity not found: Issue", extensions: { code: "INPUT_ERROR" } }],
+      data: null,
+    },
+    { status },
+  );
+}
+
 describe("fetchLinearIssueStateSummaries", () => {
+  it("isolates a missing issue and keeps requested keys across odd splits", async (context) => {
+    const batches = mockBatches(context, (ids) => {
+      if (ids.includes("GONE-2")) return missingIssue();
+    });
+    const input = ["OLD-1", "", "GONE-2", "OLD-1", "ENG-3"];
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual(
+      result,
+      new Map([
+        ["OLD-1", { identifier: "NEW-1", state: "Done", stateType: "completed" }],
+        ["ENG-3", { identifier: "ENG-3", state: "Done", stateType: "completed" }],
+      ]),
+    );
+    const expected = [
+      ["OLD-1", "GONE-2", "ENG-3"],
+      ["OLD-1", "GONE-2"],
+      ["OLD-1"],
+      ["GONE-2"],
+      ["ENG-3"],
+    ];
+    assert.deepEqual(batches.sort(), expected.sort());
+  });
+
+  it("splits HTTP 400 GraphQL errors only within the failing 50-issue chunk", async (context) => {
+    const input = Array.from({ length: 52 }, (_, i) => `ENG-${i + 1}`);
+    const batches = mockBatches(context, (ids) => {
+      if (ids.includes("ENG-1")) return missingIssue(400);
+    });
+
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual(new Set(result.keys()), new Set(input.slice(1)));
+    const firstChunk = input.slice(0, 50);
+    const secondChunk = input.slice(50);
+    assert.deepEqual(batches[0], firstChunk);
+    const later = batches.filter((ids) => ids.some((id) => secondChunk.includes(id)));
+    assert.deepEqual(later, [secondChunk]);
+    assert.ok(batches.length - later.length <= 13);
+  });
+
+  it("skips a transient half but still recovers issues in the other half", async (context) => {
+    const input = ["ENG-1", "GONE-2", "ENG-3", "FLAKY-4"];
+    const batches = mockBatches(context, (ids) => {
+      if (ids.includes("GONE-2")) return missingIssue();
+      if (ids.includes("FLAKY-4")) return new Response(null, { status: 503 });
+    });
+
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual([...result.keys()], ["ENG-1"]);
+    const expected = [input, ["ENG-1", "GONE-2"], ["ENG-1"], ["GONE-2"], ["ENG-3", "FLAKY-4"]];
+    assert.deepEqual(batches.sort(), expected.sort());
+  });
+
+  for (const status of [200, 400, 429]) {
+    it(`propagates an HTTP ${status} rate limit from a split request`, async (context) => {
+      mockBatches(context, (ids) => {
+        if (ids.includes("GONE-2")) return missingIssue();
+        if (ids.includes("LIMIT-3")) {
+          if (status === 429) return new Response(null, { status });
+          const errors = [{ extensions: { code: "RATELIMITED" } }];
+          return Response.json({ errors }, { status });
+        }
+      });
+
+      const input = ["ENG-1", "GONE-2", "LIMIT-3"];
+      await assert.rejects(
+        fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" }),
+        isLinearRateLimitError,
+      );
+    });
+  }
+
+  it("does not split or retry transient failures", async (context) => {
+    const failures = [
+      new TypeError("fetch failed"),
+      new DOMException("timeout", "TimeoutError"),
+      new DOMException("aborted", "AbortError"),
+      new Response(null, { status: 408 }),
+      new Response(null, { status: 500 }),
+    ];
+    const input = ["ENG-1", "ENG-2"];
+    for (const failure of failures) {
+      const batches = mockBatches(context, () => {
+        if (failure instanceof Response) return failure;
+        throw failure;
+      });
+      const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+      assert.equal(result.size, 0);
+      assert.deepEqual(batches, [input]);
+    }
+  });
+
+  it("isolates ordinary fetch errors, missing data and invalid JSON", async (context) => {
+    const input = ["BAD-1", "ENG-2", "BAD-3", "ENG-4"];
+    const batches = mockBatches(context, (ids) => {
+      if (ids.length === 4) throw new Error("unexpected failure");
+      if (ids.includes("BAD-1")) return Response.json({});
+      if (ids.includes("BAD-3")) return new Response("invalid JSON");
+    });
+
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual(new Set(result.keys()), new Set(["ENG-2", "ENG-4"]));
+    assert.equal(batches.length, 7);
+  });
+
+  it("accepts a partial success without splitting or filling missing aliases", async (context) => {
+    const input = ["ENG-1", "ENG-2", "ENG-3"];
+    const data = { issue0: {}, issue2: { identifier: "ENG-3" } };
+    const batches = mockBatches(context, () => Response.json({ data }));
+
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual(batches, [input]);
+    assert.deepEqual([...result.keys()], ["ENG-3"]);
+    assert.deepEqual(result.get("ENG-3"), { identifier: "ENG-3", state: null, stateType: null });
+  });
+
+  it("sends no requests without a key or identifiers", async (context) => {
+    const batches = mockBatches(context, () => undefined);
+    assert.equal((await fetchLinearIssueStateSummaries(["ENG-1"])).size, 0);
+    assert.equal((await fetchLinearIssueStateSummaries([""], { apiKey: "lin_test" })).size, 0);
+    assert.deepEqual(batches, []);
+  });
+
   it("fetches multiple issue states in one lightweight GraphQL request", async (context) => {
     const requests: Array<{ query: string; variables: Record<string, string> }> = [];
     context.mock.method(globalThis, "fetch", async (_url, options) => {
