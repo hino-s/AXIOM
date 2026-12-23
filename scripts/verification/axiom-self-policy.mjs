@@ -131,6 +131,7 @@ export function buildSelfPolicy({
   image,
   candidateTests,
   policyDirectory,
+  regressionNames,
 }) {
   const closure = protectedImportClosure(tracked, read);
   const refused = paths.map((path) => [path, refusal(path, closure)]).filter(([, why]) => why);
@@ -161,6 +162,9 @@ export function buildSelfPolicy({
         .filter((path) => path.startsWith("watcher/") && path.endsWith(".test.ts"))
         .filter((path) => !paths.includes(path))
         .sort(),
+      // Result names measured on the unchanged main (the verifier reports them); without them no
+      // candidate passes.
+      ...(regressionNames !== undefined && { regressionNames: [...regressionNames].sort() }),
     },
   };
   parsePolicy(policy, policyDirectory);
@@ -168,7 +172,11 @@ export function buildSelfPolicy({
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [id, checkout, acceptance, count, image, ...paths] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  // --regression-names=FILE: a JSON list of result names (the verifier's regressionNames for the
+  // unchanged main).
+  const flag = args.find((arg) => arg.startsWith("--regression-names="));
+  const [id, checkout, acceptance, count, image, ...paths] = args.filter((arg) => arg !== flag);
   const tracked = execFileSync("git", ["-C", checkout, "ls-files"], { encoding: "utf8" })
     .split("\n")
     .filter(Boolean);
@@ -184,6 +192,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     image,
     candidateTests,
     policyDirectory: "/trusted/policies",
+    ...(flag && {
+      regressionNames: JSON.parse(readFileSync(flag.slice("--regression-names=".length), "utf8")),
+    }),
   });
   console.log(JSON.stringify(policy, null, 2));
 }

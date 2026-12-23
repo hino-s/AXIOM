@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 // which repository files a candidate may change, which must stay byte-identical, the size limit,
 // and how many protected acceptance cases a passing report must contain.
 export const policyIdPattern = /^[a-z0-9][a-z0-9.-]{0,62}-v[0-9]+$/;
-const repositoryPath = /^(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))[\w.@-]+(?:\/[\w.@-]+)*$/;
+const repositoryPath =
+  /^(?!-)(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))(?!.*\/-)[\w.@-]+(?:\/[\w.@-]+)*$/;
 const imagePattern = /^[\w.:/-]+@sha256:[0-9a-f]{64}$/;
 
 function fail(message) {
@@ -96,6 +97,24 @@ export function parsePolicy(value, policyDirectory) {
     )
   )
     fail("runner.regressionTests must name preserved test files");
+  // The names of the top-level results the regression run must report (a multiset, stored
+  // sorted), measured on the unchanged main when the policy is made. Without them a regression
+  // run never passes. Names, not only a count: a candidate can end a protected file early
+  // (process.exit(0) on import; the file then reports one result named after the file) and pad
+  // the count by registering tests itself when imported by another protected file.
+  const { regressionNames } = runner;
+  if (
+    regressionNames !== undefined &&
+    (!regressionTests.length ||
+      !Array.isArray(regressionNames) ||
+      regressionNames.length < 1 ||
+      regressionNames.length > 5000 ||
+      regressionNames.some(
+        (name) =>
+          typeof name !== "string" || name.length < 1 || name.length > 1000 || /[\r\n]/.test(name),
+      ))
+  )
+    fail("runner.regressionNames must list the result names of the regression tests");
   return {
     ...policy,
     runner: {
@@ -106,6 +125,7 @@ export function parsePolicy(value, policyDirectory) {
       links: Object.fromEntries(linkEntries),
       nodeArgs: [...nodeArgs],
       regressionTests,
+      ...(regressionNames !== undefined && { regressionNames: [...regressionNames].sort() }),
     },
   };
 }

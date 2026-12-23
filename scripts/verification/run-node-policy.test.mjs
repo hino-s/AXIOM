@@ -156,41 +156,54 @@ test("an executable changeable file and an oversized changeable file are unusabl
   assert.equal(bigResult.stdout, "");
 });
 
-const regressionFixture = (context, double) =>
+const usesDouble =
+  'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
+  'import { double } from "./double.ts";\n' +
+  'test("existing caller: doubles three", () => assert.equal(double(3), 6));\n' +
+  'test("existing caller: doubles four", () => assert.equal(double(4), 8));\n';
+const otherCaller =
+  'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
+  'import { double } from "./double.ts";\n' +
+  'test("other caller: doubles one", () => assert.equal(double(1), 2));\n';
+// The names of the top-level results of the unchanged regression files, as measured on main.
+const mainNames = [
+  "existing caller: doubles four",
+  "existing caller: doubles three",
+  "other caller: doubles one",
+];
+const regressionFixture = (context, double, runner = { regressionNames: mainNames }) =>
   fixture(context, {
     policy: {
-      preservedPaths: ["src/uses-double.test.ts"],
-      runner: { regressionTests: ["src/uses-double.test.ts"] },
+      preservedPaths: ["src/uses-double.test.ts", "src/other.test.ts"],
+      runner: { regressionTests: ["src/uses-double.test.ts", "src/other.test.ts"], ...runner },
     },
     extraFiles: {
-      "src/uses-double.test.ts":
-        'import assert from "node:assert/strict";\nimport { test } from "node:test";\n' +
-        'import { double } from "./double.ts";\n' +
-        'test("existing caller: doubles three", () => assert.equal(double(3), 6));\n',
+      "src/uses-double.test.ts": usesDouble,
+      "src/other.test.ts": otherCaller,
       ...(double && { "src/double.ts": double }),
     },
   });
+const broken = "export const double = (n: number) => (n < 3 ? n * 2 : 0);\n";
 
 test("protected regression tests run against the candidate and are part of the verdict", (context) => {
   const pass = regressionFixture(context).run();
   assert.equal(pass.status, 0, pass.stderr + pass.stdout);
   const report = JSON.parse(pass.stdout);
   assert.equal(report.regressionTestsPassed, true);
+  assert.equal(report.regressionCases, 3);
+  assert.deepEqual(report.regressionNames, mainNames);
   assert.equal(report.failure, undefined);
 
   // Acceptance (2, 0) and the candidate's own test (1) still pass; only the existing caller breaks.
-  const broken = regressionFixture(
-    context,
-    "export const double = (n: number) => (n < 3 ? n * 2 : 0);\n",
-  ).run();
-  assert.equal(broken.status, 1, broken.stderr + broken.stdout);
-  const failed = JSON.parse(broken.stdout);
+  const failedRun = regressionFixture(context, broken).run();
+  assert.equal(failedRun.status, 1, failedRun.stderr + failedRun.stdout);
+  const failed = JSON.parse(failedRun.stdout);
   assert.deepEqual(failed.protectedAcceptance, [true, true]);
   assert.equal(failed.candidateTestsPassed, true);
   assert.equal(failed.regressionTestsPassed, false);
   assert.match(
     failed.failure.observed,
-    /Regression: 1 failing tests in 1 protected regression test files/,
+    /Regression: 2 failing tests in 2 protected regression test files/,
   );
   assert.match(failed.failure.observed, /existing caller: doubles three/);
 });
@@ -199,4 +212,44 @@ test("a policy without regression tests reports none and keeps its verdict", (co
   const result = fixture(context).run();
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.equal(JSON.parse(result.stdout).regressionTestsPassed, undefined);
+});
+
+test("a candidate that ends a protected regression file early fails on the expected names", (context) => {
+  // Passes acceptance and its own test, breaks the existing caller, and exits with 0 as soon as it
+  // is imported by that protected file, so the file reports "ok" without its tests.
+  const evasive =
+    'if (process.argv.some((a) => a.includes("uses-double"))) process.exit(0);\n' + broken;
+  const result = regressionFixture(context, evasive).run();
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.protectedAcceptance, [true, true]);
+  assert.equal(report.candidateTestsPassed, true);
+  assert.equal(report.regressionTestsPassed, false);
+  assert.match(report.failure.observed, /Regression: results differ from main/);
+  assert.match(report.failure.observed, /missing: existing caller: doubles four/);
+});
+
+test("padding the count with tests registered by the candidate does not hide an early exit", (context) => {
+  // The early exit turns two results into one file-level result; the candidate registers one test
+  // when imported by the other protected file, so the count (3) matches main again.
+  const compensating =
+    'import { test } from "node:test";\n' +
+    'if (process.argv.some((a) => a.includes("uses-double"))) process.exit(0);\n' +
+    'if (process.argv.some((a) => a.includes("other.test"))) test("padding", () => {});\n' +
+    broken;
+  const result = regressionFixture(context, compensating).run();
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.regressionCases, 3);
+  assert.equal(report.regressionTestsPassed, false);
+  assert.match(report.failure.observed, /unexpected: .*padding/);
+});
+
+test("regression tests without expected names never pass, but report the observed names", (context) => {
+  const result = regressionFixture(context, undefined, {}).run();
+  assert.equal(result.status, 1, result.stderr + result.stdout);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.regressionTestsPassed, false);
+  assert.deepEqual(report.regressionNames, mainNames);
+  assert.match(report.failure.observed, /no expected regression test names/);
 });

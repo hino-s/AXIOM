@@ -52,13 +52,26 @@ test("failing acceptance, a wrong acceptance count or failing candidate tests ar
   assert.equal(verdict(report({ candidateTestsPassed: false })), "behavior-mismatch");
 });
 
-test("a policy with regression tests requires a report whose regression tests passed", () => {
-  const withRegression = policy(["src/y.test.ts"]);
-  assert.equal(verdict(report({ regressionTestsPassed: true }), withRegression), "passed");
+test("a policy with regression tests requires a report whose regression tests passed with main's names", () => {
+  const withRegression = {
+    ...policy(["src/y.test.ts"]),
+    runner: { regressionTests: ["src/y.test.ts"], regressionNames: ["a", "b"] },
+  };
+  const ok = { regressionTestsPassed: true, regressionNames: ["a", "b"] };
+  assert.equal(verdict(report(ok), withRegression), "passed");
   assert.equal(
-    verdict(report({ regressionTestsPassed: false }), withRegression),
+    verdict(report({ ...ok, regressionTestsPassed: false }), withRegression),
     "behavior-mismatch",
   );
+  // Names other than main's, or none, never pass (defence in depth behind the verifier).
+  for (const regressionNames of [["a"], ["a", "c"], ["a", "b", "b"], undefined, "a,b"])
+    assert.equal(
+      verdict(report({ ...ok, regressionNames }), withRegression),
+      "behavior-mismatch",
+      String(regressionNames),
+    );
+  // A policy with regression tests but no expected names never passes.
+  assert.equal(verdict(report(ok), policy(["src/y.test.ts"])), "behavior-mismatch");
   // A report that does not mention regression (an older verifier) never passes such a policy.
   assert.equal(verdict(report(), withRegression), "behavior-mismatch");
 });
