@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { listGitLabBindings } from "../config/gitlab-binding.ts";
+import { codexQuotaPausedEvent } from "../domain/codex-quota-pause.ts";
 import { isTerminalLinearStateType } from "../domain/linear.ts";
 import {
   gitLabIntentEvent,
@@ -43,11 +44,13 @@ const journalTypes = [
   gitLabLaunchRecoveredEvent,
   verificationDispatchedEvent,
   candidateRebasedEvent,
+  codexQuotaPausedEvent,
 ];
 
 // Alerts that need someone to look; posted to the channel as well as the task thread.
 const broadcastKinds = new Set<OpsAlertKind>([
   "boundary-check-failed",
+  "codex-quota-paused",
   "host-restarted",
   "integration-down",
   "verification-unusable",

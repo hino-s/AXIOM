@@ -18,6 +18,8 @@ export interface Snapshot {
   running: SnapshotRow[];
   retrying: SnapshotRow[];
   blocked: SnapshotRow[];
+  /** Symphony: dispatch paused on an exhausted Codex account quota (domain/codex-quota-pause.ts). */
+  codex_quota_pause?: unknown;
 }
 
 export type SnapshotsByService = Record<string, Snapshot | undefined>;

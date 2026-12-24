@@ -25,6 +25,7 @@ import { syncPullRequestStatuses } from "./pull-request-status-sync.ts";
 import { effectiveLinearStateTypeForService, serviceConfigFor } from "./runtime-config.ts";
 import { sendInReviewReminder } from "./in-review-reminder.ts";
 import { collectSnapshots } from "./snapshots.ts";
+import { recordCodexQuotaPauses } from "./codex-quota-pause.ts";
 import { deliverPendingStatusHooksSafely } from "./status-hooks.ts";
 import { publishTaskActivities } from "./task-activity.ts";
 
@@ -114,6 +115,8 @@ export async function runOnce({
   }
 
   store.replaceSnapshots(current);
+  // After the events above created the tasks; the row feeds one ops alert per pause.
+  recordCodexQuotaPauses(store, current);
   await publishTaskActivities(slackClient, store, current);
   clearInactivePullRequestMonitorState({
     config,

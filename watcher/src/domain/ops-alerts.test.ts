@@ -294,3 +294,74 @@ test("an integration is reported down after consecutive failures and recovered o
   assert.equal(up?.kind, "integration-recovered");
   assert.equal(health("svc", "GitLab", true, t(5)), undefined);
 });
+
+// A journalled Codex account-quota pause (watcher/src/watcher/codex-quota-pause.ts). The type is
+// spelled out so this test fails on an assertion, not an import, where pauses are not handled.
+const quotaPause = (minute: number, resumeMinute: number) =>
+  event(
+    "codex_quota_paused",
+    {
+      service: "axiom-self",
+      issueIdentifier: "AXL-9",
+      code: "usageLimitExceeded",
+      pausedAt: at(minute),
+      resumeAt: at(resumeMinute),
+      resumeSource: "reset_time",
+      message: "You’ve hit your usage limit. ... try again at 12:26 PM.",
+    },
+    minute,
+  );
+
+test("a Codex account-quota pause raises one alert with the resume time", () => {
+  nextId = 1;
+  const events = [requirement(0), event("gitlab_launch_reserved", "[1,1]", 1), quotaPause(2, 140)];
+  const alerts = deriveTaskOpsAlerts(task, events, options(3));
+  assert.deepEqual(
+    alerts.map((a) => a.key),
+    [`codex-quota-paused:${taskId}:3`],
+  );
+  assert.equal(alerts[0]!.kind, "codex-quota-paused");
+  assert.match(alerts[0]!.text, /AXL-9/);
+  assert.match(alerts[0]!.text, /axiom-self/);
+  assert.match(alerts[0]!.text, /usageLimitExceeded/);
+  assert.match(alerts[0]!.text, new RegExp(at(140).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  // The quota message is Codex's text: it is not copied into Slack.
+  assert.doesNotMatch(alerts[0]!.text, /try again at/);
+  // Deriving again yields the same single key (delivery posts each key once).
+  assert.deepEqual(
+    deriveTaskOpsAlerts(task, events, options(10)).map((a) => a.key),
+    alerts.map((a) => a.key),
+  );
+});
+
+test("a task waiting out a Codex quota pause is not reported as stalled until the pause has ended", () => {
+  nextId = 1;
+  const events = [requirement(0), event("gitlab_launch_reserved", "[1,1]", 1), quotaPause(2, 140)];
+  const kinds = (minute: number) =>
+    deriveTaskOpsAlerts(task, events, options(minute)).map((a) => a.kind);
+  // Idle for 98 minutes (stall limit 30) but the pause lasts until minute 140.
+  assert.deepEqual(kinds(100), ["codex-quota-paused"]);
+  assert.deepEqual(kinds(169), ["codex-quota-paused"]);
+  // Nothing happened for 30 minutes after the pause ended: that is a stall again.
+  assert.deepEqual(kinds(170), ["codex-quota-paused", "stalled"]);
+});
+
+test("an extended Codex quota pause keeps one alert and suppresses stalls until the new end", () => {
+  nextId = 1;
+  const events = [requirement(0), event("gitlab_launch_reserved", "[1,1]", 1), quotaPause(2, 140)];
+  // Symphony announced a later reset during the same pause (same pausedAt), observed at minute 50.
+  events.push({ ...quotaPause(2, 200), createdAt: at(50) });
+  const alerts = (minute: number) => deriveTaskOpsAlerts(task, events, options(minute));
+  assert.deepEqual(
+    alerts(60).map((a) => a.key),
+    [`codex-quota-paused:${taskId}:3`],
+  );
+  assert.deepEqual(
+    alerts(229).map((a) => a.kind),
+    ["codex-quota-paused"],
+  );
+  assert.deepEqual(
+    alerts(230).map((a) => a.kind),
+    ["codex-quota-paused", "stalled"],
+  );
+});
