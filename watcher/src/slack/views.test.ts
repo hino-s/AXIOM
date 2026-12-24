@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 import { TASK_STATUS_ACTION_ID, taskIdFromBlockId } from "./interactions.ts";
 import { buildStatusCard } from "./status-timeline.ts";
 import {
+  buildRelatedIssuesMessage,
+  buildRelatedIssuesMessageBlocks,
   buildStatusChangedMessage,
   buildStatusSummary,
   buildStatusSummaryBlocks,
@@ -20,6 +22,91 @@ import {
   type TaskCard,
   type VerificationFact,
 } from "./views.ts";
+
+describe("Next task", () => {
+  const deploy = {
+    identifier: "ENG-67",
+    title: "Deploy | verify",
+    url: "https://linear.app/acme/issue/ENG-67/deploy",
+  };
+  const verify = {
+    identifier: "ENG-68",
+    title: "Verify production",
+    url: "https://linear.app/acme/issue/ENG-68/verify",
+  };
+
+  it("replaces every pipe in link labels and preserves the fallback separators", () => {
+    assert.equal(
+      buildRelatedIssuesMessage([{ ...deploy, title: "A | B|C" }, verify]),
+      `Next task | <${deploy.url}|ENG-67: A ｜ B｜C> | <${verify.url}|ENG-68: Verify production>`,
+    );
+    assert.equal(
+      buildRelatedIssuesMessageBlocks([deploy])[1].text?.text,
+      `<${deploy.url}|ENG-67: Deploy ｜ verify>`,
+    );
+  });
+
+  it("escapes Slack markup once in both versions of the link", () => {
+    const issues = [{ ...deploy, title: "Fix | <@U999> & >" }];
+    const link = `<${deploy.url}|ENG-67: Fix ｜ &lt;@U999&gt; &amp; &gt;>`;
+    assert.equal(buildRelatedIssuesMessage(issues), `Next task | ${link}`);
+    assert.equal(buildRelatedIssuesMessageBlocks(issues)[1].text?.text, link);
+  });
+
+  it("preserves pipes in unlinked issues alongside escaped links", () => {
+    const issues = [
+      { ...deploy, title: "A | B" },
+      { identifier: "ENG-69", title: "C | D & <E>", url: null },
+    ];
+    const link = `<${deploy.url}|ENG-67: A ｜ B>`;
+    const plain = "ENG-69: C | D &amp; &lt;E&gt;";
+    assert.deepEqual(
+      buildRelatedIssuesMessageBlocks(issues).map((block) => block.text?.text),
+      ["*Next task*", link, plain],
+    );
+    assert.equal(buildRelatedIssuesMessage(issues), `Next task | ${link} | ${plain}`);
+  });
+
+  it("posts the escaped links once in the task closed thread", async () => {
+    const { publishWatcherEvent } = await import("./app.ts");
+    const { fakeClient, withStore } = await import("./app.test-support.ts");
+    await withStore(async (store) => {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const client = fakeClient(calls);
+      const issue = {
+        service: "service-a",
+        issueIdentifier: "ENG-66",
+        issueTitle: "Merge the change",
+        issueUrl: "https://linear.app/acme/issue/ENG-66/merge",
+      };
+      await publishWatcherEvent(client, store, "C123", {
+        ...issue,
+        type: "started",
+        resolvedState: "In Progress",
+        resolvedStateType: "started",
+      });
+      await publishWatcherEvent(client, store, "C123", {
+        ...issue,
+        type: "updated",
+        resolvedState: "Done",
+        resolvedStateType: "completed",
+        relatedIssues: [deploy, verify],
+      });
+
+      const posts = calls.filter(({ method }) => method === "postMessage");
+      const closed = posts.findIndex(({ args }) => String(args.text).startsWith("Task closed"));
+      const replies = posts.filter(({ args }) => String(args.text).startsWith("Next task"));
+      assert.ok(closed >= 0);
+      assert.equal(replies.length, 1);
+      const { args } = replies[0];
+      assert.equal(args.channel, "C123");
+      assert.equal(args.thread_ts, `${closed + 1}.000`);
+      const link = `<${deploy.url}|ENG-67: Deploy ｜ verify>`;
+      assert.equal(args.text, `Next task | ${link} | <${verify.url}|ENG-68: Verify production>`);
+      assert.equal((args.blocks as SectionBlock[])[1].text?.text, link);
+    });
+  });
+});
 
 describe("dashboardProofUrl", () => {
   it("preserves the host, port and path and removes all trailing slashes", () => {

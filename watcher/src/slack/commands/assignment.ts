@@ -9,7 +9,7 @@ import { withTaskCardQueue } from "../task-card-queue.ts";
 import { reloadStatusTimeline } from "../status-timeline.ts";
 import type { MentionCommandContext } from "../mention-commands.ts";
 
-const MAX_ASSIGNEES_LENGTH = 2_000 - "*Assignees*\\n".length;
+const MAX_ASSIGNEES_LENGTH = 2_000 - "*Assignees*\n".length;
 
 async function resolveCommandAssignee(
   { event, client, args }: MentionCommandContext,
