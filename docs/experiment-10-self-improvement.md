@@ -348,7 +348,7 @@ AXL-50 の節のとおり、空費は起動枠の自動解放の上限で 3 回�
 
 - 「開始」は `started`、「lab マージ」は `gitlab_merge_observed`（confirmed）の時刻。6 件とも `gitlab_verification` は 1 件（合格）だけで、受け入れ 8/8、候補テスト合格、回帰合格（期待結果名 170・170・170・170・171・173 件）、整形合格（証拠ファイル）。起票前の確認は 6 件とも参照実装 8/8、独立の別実装 8/8、変更前の main 0/8。起票後に人も Hermes も受け入れテストやチケットに手を入れていない。
 - 全検査は `suite-axl54.log`〜`suite-axl59.log`（6 項目すべて OK。scripts は AXL-54 の候補だけ 95、ほかは F9 の修正を含む 110）。独立レビューはどれも候補を実行しない静的レビューで合格。
-- 細かな記録: AXL-55 には Symphony の `retrying`（journal id 933〜934、`Ended | Attempt: 1`）があるが、これは実装エージェントの実行の続きで、検証のリトライ（`gitlab_retry_reserved`）ではない。AXL-57 では実装の終了前に検証ジョブが 1 回、終了コード 3（古い候補）で終わり（id 969）、終了後の次のジョブ（id 972）で検証された。
+- 細かな記録: AXL-55 には Symphony の `retrying`（journal id 933〜934、`Ended | Attempt: 1`）があるが、これは実装エージェントの実行の続きで、検証のリトライ（`gitlab_retry_reserved`）ではない。AXL-57 では実装の終了前に検証ジョブが 1 回、終了コード 3（検証すべき候補がまだない）で終わり（id 969）、終了後の次のジョブ（id 972）で検証された。
 - AXL-54 の統合: 共有 main には F9 の修正（`d1dbf4d`、Hermes のコード）が入っていたが、lab main（`132d664`）にはなかった。そのためマージ結果のツリーは検証済みの lab コミットのツリーと一致しない。Hermes はマージ結果そのもの（`git merge-tree --write-tree origin/main bea20ea` のツリー `48f9b60` を持つコミット `4e19da5`）を隔離環境の全検査にかけ（`suite-axl54-merge.log`: Watcher 512、scripts 110、6 項目 OK）、`integrate-lab.mjs` に加えた `--suite-verified-tree=<tree>` でそのツリーだけを受け入れて統合した（MR !40 → `c504260`、ツリー `48f9b60`）。その後、開いたままだった lab の MR !12（AXL-50）と !13（AXL-51）を `experiments/10/lab-mrs.mjs close` で閉じ、lab project 2 の main を `sync-lab-main.mjs` で共有 main `c504260` に同期した。AXL-55〜59 の統合では、マージ後の共有 main のツリーが lab コミットのツリーと完全に一致した。
 - AXL-52・53 の統合では、共有 main にだけある文書（MR !36）のためにツリーが一致しなかった。`integrate-lab.mjs` を変更し、共有 main が変更して候補が触れていない `docs/` のファイル（共有 main と同じ内容）の差だけを許すようにした（コードは完全一致のまま）。差分は `docs/` の 4 ファイルだけだった。
 
