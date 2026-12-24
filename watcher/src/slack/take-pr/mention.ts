@@ -23,17 +23,18 @@ export async function handleTakePrMention(
       client,
       event.channel,
       threadTs,
-      "The take-pr command is only allowed in the configured watcher channel.",
+      `The take-pr command is only allowed in the configured watcher channel. Run it in <#${options.authorizedChannelId}>.`,
     );
     return;
   }
   const pullRequestUrl = args.length === 1 ? parseGitHubPullRequestUrl(args[0]) : undefined;
   if (!pullRequestUrl) {
+    const mention = event.botMention ? `${event.botMention} ` : "";
     await postTakePrError(
       client,
       event.channel,
       threadTs,
-      "Usage: `@AXIOM take-pr <GitHub PR URL>`",
+      `Usage: ${mention}\`take-pr <GitHub PR URL>\``,
     );
     return;
   }
