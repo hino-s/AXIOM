@@ -374,6 +374,7 @@ AXL-50 の節のとおり、空費は起動枠の自動解放の上限で 3 回�
 - `podman run` のタイムアウト（`execFileSync` の timeout）は、SIGTERM を無視する PID 1 の node を止めない。そのような実行は検証器の外側の 620 秒の打ち切りでしか終わらず（「使用不能」）、コンテナが残る（F9 の修正以前からある。2 回目のレビューの指摘）。
 - `integrate-lab.mjs` が検証済みの lab コミットと違うツリーを受け入れるのは 2 つの場合だけである。(a) 共有 main が変更して候補が触れていない `docs/` のファイル（共有 main と同じ内容）の差。(b) `--suite-verified-tree` で指定した、隔離環境の全検査に合格したマージ結果そのもののツリー。(b) はスクリプトが全検査の合格を確かめるのではなく、全検査をかけたツリーを Hermes が渡す手順に頼っている。
 - Linear の無料プランの課題数の上限: 起票が止まり、アーカイブかプランの変更には人の判断が要る。課題が増えればまた起きる。
+- （追記、journal id ≤ 1286）Slack の `WebClient` の 429 の待ち: Watcher の `WebClient`（`start-watcher.ts:62`、オプションなし）は、429 の `Retry-After` の秒数を上限なしで待つ（`@slack/web-api` 8.1.1、`WebClient.js:431-451`）。`reactions.ts` の `retryAfter` の分岐は今の配線では通らない。`start-watcher.ts` は自己改善の変更可能な範囲の外なので、Hermes 側の後続作業で、未対応。[設計上の注記](#設計上の注記-reactionsts-の-retryafter-の分岐は今の配線では通らない既知の限界hermes-側の後続作業未対応) を参照。
 
 ## 自己改善チケットの続き: AXL-60〜63 と Codex の利用上限での一時停止（2026-12-24）
 
@@ -501,9 +502,75 @@ AXL-68 の実行中の 14:52:43 に、Codex のアカウントの利用上限に
 - 自律完了の 25 件（AXL-41〜49、AXL-52〜60、AXL-62〜68）はどれも初回合格で、検証の不合格からの自律復旧の証拠ではない。AXL-68 の自動解放 1 回は、一時停止からの設計どおりの再開で（`superseded`）、指標の定義上、自律の判定には触れない。
 - 以前の値（journal id ≤ 1106: 全期間 50 タスク・マージ 43・自律 37、18:20 以降 23 タスク・マージ 20・自律 20）は [前の節の指標](#指標journal-id--1106) に残している。
 
+## 自己改善チケットの続き: AXL-69〜72 と AXL-73 での 2 回目の一時停止（2026-12-24）
+
+出典: journal（`task_events` id 1207〜1286。時刻は journal の UTC に 9 時間を足した JST）、検証の証拠（`~/.config/axiom/evidence/AXL-69-g1-a1.json`〜`AXL-72-g1-a1.json`）、ポリシー（`~/.config/axiom/policies/AXL-62.json`〜`AXL-73.json`）、Symphony のログ（`~/axiom/data/symphony/logs/axiom-self/log/symphony.log.2`）と状態 API（`127.0.0.1:4106/api/v1/state`、19:32:10 JST に読んだもの）、共有 GitLab main の履歴（`9145050..1e18237`、MR !58〜!61）、lab GitLab project 2 のイベント（読み取り専用トークンで読んだ push の記録）、Hermes の作業記録（`~/.config/axiom/worklog/07b-08-state.md` の 12-24 17:56〜19:29）、隔離環境の全検査のログ（同じディレクトリの `suite-axl69.log`〜`suite-axl72.log`）、チケット仕様（`~/.config/axiom/experiments/10/ticket29`〜`ticket33/ticket.md`）、`@slack/web-api` 8.1.1 の `dist/WebClient.js`。MR !57（`9145050`）は AXL-64〜68 と一時停止の初めての実地動作の記録の文書で、この節の前にすでに main に入っている。
+
+### AXL-69〜72: 4 件とも初回合格
+
+| チケット | 内容                                                                                                                                                       | lab マージ（project 2） | 開始 → lab マージ（JST）      | 検証（journal id） | 全検査（Watcher / scripts） | 独立レビュー   | 共有 main への統合 |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------- | ------------------ | --------------------------- | -------------- | ------------------ |
+| AXL-69   | PR を持たないイベントでタスクカードを作り直しても、タスクに保存された PR を PR 欄に残す（`ticket29`）                                                      | `106b3a9`               | 17:56:49 → 18:04:02（7.2 分） | 1 回（1215）       | 633 / 110                   | deleg_22fe7789 | MR !58 → `beb7628` |
+| AXL-70   | In Review リマインダーで、グループの中のタスクを課題番号の順（キー、番号の数値の順）に並べ、`Unassigned` のグループを最後に置く（`ticket30`）              | `2f632b8`               | 18:20:20 → 18:26:17（6.0 分） | 1 回（1233）       | 643 / 110                   | deleg_16e6fb13 | MR !59 → `b125687` |
+| AXL-71   | `assign` / `unassign` で、空白を含む名前（2 つ以上の引数）を 1 つの名前として調べ、照合では空白をまとめる（`ticket31`）                                    | `f8d4e78`               | 18:43:06 → 18:50:41（7.6 分） | 1 回（1251）       | 648 / 110                   | deleg_dd963395 | MR !60 → `f8b2fb3` |
+| AXL-72   | Slack のファイル取得で `Retry-After` を決まりどおりに読み、10,000 ミリ秒を超える待ちを求められたら待たずに `SlackFileHttpError` で失敗させる（`ticket32`） | `22f69ec`               | 19:06:43 → 19:13:30（6.8 分） | 1 回（1269）       | 674 / 110                   | deleg_9cb423ed | MR !61 → `1e18237` |
+
+- 「開始」は `started`（journal id 1208、1226、1244、1262）、「lab マージ」は `gitlab_merge_observed`（confirmed、id 1218、1236、1254、1272）の時刻。4 件とも `gitlab_verification` は 1 件（合格、attempt 1）だけで、受け入れ 8/8、候補テスト合格、回帰合格（期待結果名 184・182・187・188 件）、整形合格（証拠ファイル）。**AXL-69〜72 に検証の不合格は 1 件もない。** 起票前の確認は 4 件とも参照実装 8/8、独立の別実装 8/8、変更前の main 0/8（作業記録の 17:56、18:20、18:42、19:06）。起票後に人も Hermes も受け入れテストやチケットに手を入れていない。独立レビューはどれも候補を実行しない静的レビューで合格、全検査は 6 項目すべて OK。
+- 4 件とも、候補の親はポリシーの `regressionNamesBase` と同じだった（証拠の `regressionBase` は `62a0681`・`beb7628`・`b125687`・`f8b2fb3` で、`regressionBasePassed` はない）。F9 の修正の再計測は、ここでもまだ本物のチケットで通っていない。
+- AXL-69 の統合は、`integrate-lab.mjs` の `docs/` の例外（(a)）で通った。AXL-69 の lab コミット `106b3a9` は MR !57 の文書の前の main `62a0681` の上にあり、マージ結果（`beb7628`）のツリーとの差は、共有 main が MR !57 で変更して候補が触れていない `docs/experiment-10-self-improvement.md`、`docs/experiments.md`、`docs/state.md` の 3 ファイルだけだった（`git diff --stat 106b3a9 beb7628`）。コードは検証済みのツリーと同じ。AXL-70〜72 の統合では、マージ後の共有 main のツリーが lab コミットのツリーと完全に一致した（`fb62d25`、`904d72c`、`b8db84f`）。
+- lab GitLab project 2 の push の記録では、各統合の後に lab main が共有 main の merge commit に早送りされている（18:17:38 に `beb7628`、18:40:11 に `b125687`、19:04:07 に `f8b2fb3`、19:23:39 に `1e18237`）。そのため AXL-70〜73 の検証の base（ポリシーの `regressionNamesBase`）は共有 main の merge commit である（AXL-70 は `beb7628`、journal id 1233）。作業記録にはこの同期の行がない。
+- AXL-72 の変更（`git diff f8b2fb3 22f69ec -- watcher/src/integrations/slack/files.ts`）: `Retry-After` は数字だけの値を秒数、IMF-fixdate 形式の日付を今からの差として読み、それ以外は指示なし（`retryDelayMs`）として扱う。求めた待ちが `MAX_RETRY_AFTER_MS`（10,000 ミリ秒）を超えると、待つ時間を 10,000 ミリ秒に切り詰めるのではなく、待たずにその応答の `SlackFileHttpError` を投げる（チケットの仕様どおり。ちょうど 10,000 ミリ秒は待つ）。スレッド返信の処理は、これを既存の `Slack returned HTTP <status> when downloading the attached file.` の文面でスレッドに伝える（`thread-reply-handler.ts` は変えていない）。
+
+### 保護された回帰テストから変更可能になったテストファイル（AXL-69〜72）
+
+- それまで保護された回帰テストだったテストファイルを、各チケットのポリシーが変更可能なパス（`paths`）に入れた（`~/.config/axiom/policies/AXL-62.json`〜`AXL-73.json` の `paths` と `runner.regressionTests` で確認）。AXL-69 は `watcher/src/slack/app-publishing.test.ts`（AXL-62〜68 では回帰テスト）、AXL-70 は `watcher/src/slack/views.test.ts`（AXL-67〜69 では回帰テスト。AXL-63〜66 では変更可能だった）、AXL-71 は `watcher/src/slack/app-assignments.test.ts`（AXL-67〜70 では回帰テスト。AXL-66 では変更可能だった）、AXL-72 は `watcher/src/integrations/slack/files.test.ts`（AXL-62〜71 では回帰テスト）。実行中の AXL-73 のポリシーも `app-publishing.test.ts` を変更可能にしている（AXL-70〜72 では回帰テスト）。チケットには既存のテストを消さず、期待値も変えないと書いた。変更可能にしたファイルは回帰テストから外れるので、回帰の期待結果名の集合もその分小さくなる（AXL-69〜72 で 184・182・187・188 件）。
+- これらのファイルへの各チケットの差分（`git diff --numstat <base> <lab の sha> -- <file>`）: AXL-69 の `app-publishing.test.ts` は +226/−1（`62a0681..106b3a9`。−1 は `./app.ts` からの import の行に `handleAppMention` を足した書き換え）、AXL-70 の `views.test.ts` は +199/−0（`beb7628..2f632b8`）、AXL-71 の `app-assignments.test.ts` は +133/−0（`b125687..f8d4e78`）、AXL-72 の `files.test.ts` は +134/−1（`f8b2fb3..22f69ec`。−1 は `./files.ts` からの import の行に `SlackFileHttpError` を足した書き換え）。どちらの −1 も、既存のテストの削除や期待値の変更ではない。
+- 限界: こうしたファイルへの変更が追加だけであることは、検証器もゲートも確かめない（変更可能なパスなので、候補はテストを消すことも期待値を変えることもできる）。確かめているのは Hermes の統合前の静的レビュー（独立レビュー）だけである。
+
+### AXL-73: Codex の利用上限での 2 回目の実地の一時停止（未完了、一時停止中）
+
+AXL-73（`ticket33`: 「Next task」の返信でリンクのプレビュー（unfurl）を止める）は 19:26 頃に起票した（起票前の確認は参照実装 8/8、独立の別実装 8/8、変更前の main 0/8、期待結果名 188 件、base `1e18237`。作業記録の 19:26）。実行中の 19:29 に Codex のアカウントの利用上限に達し、MR !48（`38d48ec`）の一時停止が本番で 2 回目に働いた。**AXL-73 は終わっていない**（journal id ≤ 1286 の時点で実行中・一時停止中）。
+
+| journal id | 時刻（JST）        | 出来事                                                                                                                                                                                                                 |
+| ---------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1279〜1283 | 19:26:20〜19:26:31 | 開始（lab MR !35、起動枠 [1,1]）。Symphony のログでは 19:26:18 にディスパッチ                                                                                                                                          |
+| —          | 19:29:10           | Codex のセッションが `codex_account_quota_exhausted`（`usageLimitExceeded`）で終わった。文面は「… try again at Dec 27th, 2026 7:17 PM.」                                                                               |
+| 1284       | 19:29:11           | `retrying`（本文は「dispatch paused until 2026-12-27T10:17:59Z」と「Attempt: 1」）。Symphony のログでは「pausing all dispatch until 2026-12-27T10:17:59Z (reset_time)」と「Retrying … in 258528076ms (attempt 1)」     |
+| 1285       | 19:29:11           | `codex_quota_paused`（`code: usageLimitExceeded`、`pausedAt` 10:29:10Z、`resumeAt` 2026-12-27T10:17:59Z = 12-27 19:17:59 JST、`resumeSource: reset_time`）。解除時刻は上の文面の「Dec 27th, 2026 7:17 PM」から読まれた |
+| 1286       | 19:29:39           | 運用通知 `codex-quota-paused`（1 件だけ。journal の `codex-quota-paused` の通知は全期間で 1188 とこの 1286 の 2 件）                                                                                                   |
+
+- 停止の長さは約 72 時間（19:29:10 から 12-27 19:17:59 まで、約 3 日）で、Symphony が解除時刻を収める範囲（1 分〜8 日）の中にある。AXL-68 の文面は時刻だけ（「try again at 5:35 PM」）だったが、今回は日付つきの文面で、その日付も読まれた（`resumeSource: reset_time`）。
+- 停止中の様子（journal id ≤ 1286、状態 API は 19:32:10 JST）: 1286 の後に journal の行はない。再起動の繰り返しはなく、起動枠の解放（`gitlab_launch_recovered`）は全期間で 11 件（自動 8・手動 3）のままで、AXL-73 の分は 0 件。状態 API の `axiom-self` は `running` が空、`retrying` に AXL-73（attempt 1、`due_at` 2026-12-27T10:17:58Z）、`codex_quota_pause` あり、`blocked` は空。
+- Hermes は介入していない。保留も、ラベルの変更も、起動枠の解放も、サービスの再起動もしていない。Hermes はユーザーに状況を伝え、待つか利用枠を買い足すかを尋ねた（作業記録の 19:29）だけで、AXIOM の状態は変えていない。`human-interventions.jsonl` には行を立てていない。
+- AXL-73 は未完了として扱う。指標では GitLab 管理タスクに入り、マージされていないタスクとして数える（下の指標を参照）。解除後には、AXL-68 と同じく、同じ試行番号での再開と、`before_run` での `superseded` の自動解放 1 回と `launch-slot-recovered` の運用通知が設計上の動きだが、journal id ≤ 1286 の時点ではまだ起きていない。
+- 限界: 一時停止と連続回数は今も Symphony のメモリだけにあり、約 3 日の停止中に Symphony を再起動すると失われる。一時停止は解除時刻が来たときだけ終わり（`orchestrator.ex` の `active_codex_quota_pause/2` は解除時刻と今の時刻だけで判断する）、解除時刻より前に解く操作は実装にない（状態 API は表示だけ）。AXL-73 の上限での終了は 1 回目で、3 回続いたときのブロックはまだ本番で起きていない。停止中は `axiom-self` のディスパッチがすべて止まるので、自己改善のループも解除時刻まで止まっている。
+
+### 設計上の注記: `reactions.ts` の `retryAfter` の分岐は今の配線では通らない（既知の限界、Hermes 側の後続作業、未対応）
+
+- AXL-72 の起票のとき、`watcher/src/slack/reactions.ts:29-35` の `retryDelayMs` が、`ErrorCode.RateLimitedError` の `retryAfter` を上限なしで `× 1000` して待つことを、AXL-72 の仕様に入らなかった残りの候補として記録した（作業記録の 19:06）。
+- 次のチケットの設計の段階で、この分岐は潜在的なもので、今の配線では通らないことがわかった（作業記録の 19:20）。Watcher の Slack クライアントは `new WebClient(slackConfig.botToken)`（`watcher/src/watcher/start-watcher.ts:62`）で、オプションを渡していない。`@slack/web-api` 8.1.1 の `WebClient` の既定は `rejectRateLimitedCalls = false`（`WebClient.js:123`）で、429 の応答は `WebClient` が自分で処理する。`Retry-After` の秒数を読み、要求の列を止めて `retrySec * 1000` ミリ秒を上限なしで待ち、再試行する（`WebClient.js:431-451`）。レート制限のエラーで呼び出し側に返すのは `rejectRateLimitedCalls` が true のときだけである（`WebClient.js:435-437`）。
+- したがって、実際に上限のない待ちがあるのは `WebClient` の中である。`WebClient` を作るのは `watcher/src/watcher/start-watcher.ts` で、自己改善の変更可能な範囲（`scripts/verification/axiom-self-policy.mjs` の `changeableAreas`: `watcher/src/slack/`、`watcher/src/integrations/linear/`、`watcher/src/integrations/slack/`）の外にあるので、AXIOM のチケットにはせず、Hermes 側の後続作業として記録する。まだ何も直していない。AXL-73 は、この代わりに選んだチケットである。
+
+### 前回の文書からの持ち越しの訂正
+
+- [state.md](state.md) の環境の表で、lab project 2 の main を「AXL-62〜68 のマージで `f7f9f22`」と書いていた。lab GitLab の push の記録では、AXL-68 の統合の後の 17:54:11 に lab main は共有 main の `62a0681` に早送りされていた（AXL-69 の検証の base が `62a0681`、journal id 1215）。ツリーは同じなので、ほかの記述は変わらない。journal id ≤ 1286 の時点の lab main は `1e18237`（共有 main と同じコミット）で、表を直した。
+- [experiments.md](experiments.md) の「自律復旧は未証明」の journal id の範囲を 1206 から 1286 に更新した。
+
+### 指標（journal id ≤ 1286）
+
+`journal-metrics.mjs`（このブランチの `human-interventions.jsonl` を `--interventions` で指定。このブランチでは `human-interventions.jsonl` を変更していない。AXL-73 が一時停止中で、ほかに実行中のタスクはない）:
+
+- 全期間: GitLab 管理タスク 60、confirmed マージ 52（0.867）、自律完了 46（0.767）。自律から除いた 6 件は前の節と同じ（AXL-2・3・30・36・38・40）。マージに達していないのは、前の節の AXL-1・18・24・25・50・51・61 の 7 件と、一時停止中で未完了の AXL-73 の 8 件。検証 58、リトライ 5、起動 76、起動枠の解放は自動 8・手動 3（前の節から増えていない）、リードタイム中央値 5.9 分・p90 8.3 分、ゲートが観測したマージのうち合格判定のない head は 0 件、人間の介入 11 件、運用エージェント（Hermes）の操作 7 件（前の節から増えていない）。検証失敗からの自律復旧は 1 件中 1 件（AXL-15 だけ）。AXL-2・32・36・51 は `falseVerdictTasks` として集計から除いている（前の節と同じ）。
+- 2026-12-23 18:20 JST 以降（`--since 2026-12-23T18:20:00+09:00`、AXL-41〜73）: GitLab 管理タスク 33、confirmed マージ 29（0.879）、自律完了 29（0.879）。マージされていない 4 件は、保留した AXL-50、F9 で終わった AXL-51、保留して取り消した AXL-61、一時停止中で未完了の AXL-73。検証 31、検証の不合格があったタスク 0（AXL-51 は `falseVerdictTasks` として除外。1 回目の正しい不合格（journal id 858）もタスク単位の集計なので外れる）、検証の不合格からの復旧 0、リトライ 1（AXL-51）、起動 39、起動枠の解放は自動 5・手動 0、人間の介入 1（Linear のアーカイブの承認）、運用エージェントの操作 2（AXL-50 と AXL-61 の保留）、リードタイム中央値 6.0 分・p90 7.6 分（標本 29 件）。
+- 率が前の節（0.893）から 0.879 に下がったのは、未完了の AXL-73 が管理タスクに入り、まだマージされていないためで、不合格や介入が増えたためではない。AXL-73 が解除後にマージされれば変わる。
+- 全期間の中央値は 5.8 分から 5.9 分、p90 は 8.8 分から 8.3 分になった。AXL-69〜72 の 4 件（7.2・6.0・7.6・6.8 分）が標本に加わり（48 件から 52 件）、分位点の位置の値が変わったためである。AXL-68 の 173.9 分は標本に残っている。全期間の値は非加算で、標本も小さく、傾向を言える数ではない。
+- 自律完了の 29 件（AXL-41〜49、AXL-52〜60、AXL-62〜72）はどれも初回合格で、検証の不合格からの自律復旧の証拠ではない。
+- 以前の値（journal id ≤ 1206: 全期間 55 タスク・マージ 48・自律 42、18:20 以降 28 タスク・マージ 25・自律 25）は [前の節の指標](#指標journal-id--1206) に残している。
+
 ## 次の作業
 
-1. 自己改善チケットで、検証不合格からの自律復旧と、同じプロジェクト内の並行実行（rebase 経路）をマージまで確かめる。AXL-51 で自律リトライは実際に動いたが、F9 の偽の不合格でマージに届かず、AXL-52〜60・62・63 は 11 件とも初回合格だった（追記、journal id ≤ 1206: AXL-64〜68 も 5 件とも初回合格で、合わせて 16 件）。F9 の修正（`regressionNamesBase`）は入ったが、移動した main の上での再計測はまだ本物のチケットで通っていない。方法の案: 自律復旧は、仕様に明記した境界条件（最初の実装が見落としやすいもの）を含むチケットで、受け入れテストも条件も弱めずに1回目の不合格と再実装を待つ。rebase 経路は、`regressionNamesBase` を記録したポリシーで `axiom-self` のチケットを2件同時に起票し、後からマージされる方が移動した main の上の再計測（報告に `regressionBasePassed: true`）を経て合格するかを見る。
-2. Codex の利用上限での一時停止（MR !48 → `38d48ec`、デプロイ済み）が本番で働くことを確かめる。次に上限に達したとき、journal に `codex_quota_paused` が 1 行と運用通知が 1 件出て、停止中に起動がなく（起動枠の自動解放が増えない）、解除後に 1 回だけ再開するかを見る。一時停止と連続回数を Symphony の再起動の後も保つかどうかを決める（今はメモリだけ）。（追記、journal id ≤ 1206: AXL-68 で 1 回確かめた。`codex_quota_paused` 1 行（1187）、運用通知 1 件（1188）、停止中の起動なし、解除後の再開で自動解放 1 回（1189）。残るのは、3 回続いたときのブロックの実地での確認と、再起動の後も状態を保つかの判断。[AXL-68 の節](#axl-68-codex-の利用上限での一時停止が初めて実地で働いた)）
+1. 自己改善チケットで、検証不合格からの自律復旧と、同じプロジェクト内の並行実行（rebase 経路）をマージまで確かめる。AXL-51 で自律リトライは実際に動いたが、F9 の偽の不合格でマージに届かず、AXL-52〜60・62・63 は 11 件とも初回合格だった（追記、journal id ≤ 1206: AXL-64〜68 も 5 件とも初回合格で、合わせて 16 件）（追記、journal id ≤ 1286: AXL-69〜72 も 4 件とも初回合格で、合わせて 20 件。どれも候補の親がポリシーの base と同じで、再計測は起きていない）。F9 の修正（`regressionNamesBase`）は入ったが、移動した main の上での再計測はまだ本物のチケットで通っていない。方法の案: 自律復旧は、仕様に明記した境界条件（最初の実装が見落としやすいもの）を含むチケットで、受け入れテストも条件も弱めずに1回目の不合格と再実装を待つ。rebase 経路は、`regressionNamesBase` を記録したポリシーで `axiom-self` のチケットを2件同時に起票し、後からマージされる方が移動した main の上の再計測（報告に `regressionBasePassed: true`）を経て合格するかを見る。
+2. Codex の利用上限での一時停止（MR !48 → `38d48ec`、デプロイ済み）が本番で働くことを確かめる。次に上限に達したとき、journal に `codex_quota_paused` が 1 行と運用通知が 1 件出て、停止中に起動がなく（起動枠の自動解放が増えない）、解除後に 1 回だけ再開するかを見る。一時停止と連続回数を Symphony の再起動の後も保つかどうかを決める（今はメモリだけ）。（追記、journal id ≤ 1206: AXL-68 で 1 回確かめた。`codex_quota_paused` 1 行（1187）、運用通知 1 件（1188）、停止中の起動なし、解除後の再開で自動解放 1 回（1189）。残るのは、3 回続いたときのブロックの実地での確認と、再起動の後も状態を保つかの判断。[AXL-68 の節](#axl-68-codex-の利用上限での一時停止が初めて実地で働いた)）（追記、journal id ≤ 1286: AXL-73 で 2 回目が起きて停止中。`codex_quota_paused` 1 行（1285、`resumeAt` 12-27 19:17:59 JST）、運用通知 1 件（1286）、停止中の起動なし。解除後の再開はまだ起きていない。解除時刻の後に、再開と自動解放 1 回を journal で確かめる。[AXL-73 の節](#axl-73-codex-の利用上限での-2-回目の実地の一時停止未完了一時停止中)）
 3. 根本的な権限分離（Slack 表示などを権限のない別プロセスに分ける）は未着手。現状は統合前の独立レビューが唯一の統制。
 4. 境界ゲートの WORKFLOW 順序への依存をなくす（gate.mjs でソート）。
+5. Watcher の Slack クライアント（`@slack/web-api` の `WebClient`）が 429 の `Retry-After` を上限なしで待つ（[設計上の注記](#設計上の注記-reactionsts-の-retryafter-の分岐は今の配線では通らない既知の限界hermes-側の後続作業未対応)）。`WebClient` を作る `watcher/src/watcher/start-watcher.ts` は自己改善の変更可能な範囲の外なので、Hermes の作業として扱う。未着手。
