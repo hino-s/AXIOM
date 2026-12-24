@@ -17,6 +17,10 @@ export async function resolveSlackAssigneeId(
   return result.kind === "resolved" ? result.id : undefined;
 }
 
+function normalizeName(name: string | undefined): string {
+  return typeof name === "string" ? name.trim().replace(/\s+/g, " ").toLowerCase() : "";
+}
+
 export async function resolveSlackAssignee(
   client: Pick<SlackClient, "users">,
   value: string,
@@ -29,9 +33,9 @@ export async function resolveSlackAssignee(
   }
 
   const name = value.replace(/^@/, "");
-  if (value.startsWith("<") || !name || !client.users?.list) return { kind: "invalid" };
+  const normalizedName = normalizeName(name);
+  if (value.startsWith("<") || !normalizedName || !client.users?.list) return { kind: "invalid" };
 
-  const normalizedValue = name.toLowerCase();
   const matchingUserIds = new Set<string>();
   let cursor: string | undefined;
 
@@ -56,7 +60,7 @@ export async function resolveSlackAssignee(
         member.profile?.display_name,
         member.profile?.real_name,
       ];
-      if (names.some((candidate) => candidate?.toLowerCase() === normalizedValue)) {
+      if (names.some((candidate) => normalizeName(candidate) === normalizedName)) {
         matchingUserIds.add(member.id);
       }
     }
