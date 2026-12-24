@@ -586,7 +586,7 @@ AXL-73（`ticket33`: 「Next task」の返信でリンクのプレビュー（un
 | —          | 22:54:21           | Symphony のログ: `axiom-self` の HTTP の待ち受けが始まり、AXL-73 をディスパッチした（`attempt=nil`。メモリの一時停止は再起動で消えている）                                               |
 | 1291       | 22:54:22           | `gitlab_launch_recovered`（`proof: superseded`）。`before_run` が、一時停止の前の実行（19:26 に [1,1] を予約した Symphony のプロセス）が終わっていることを確かめ、起動枠を自動で解放した |
 | 1292〜1293 | 22:54:22           | [1,1] を予約し直した                                                                                                                                                                     |
-| 1294〜1298 | 22:54:22〜22:54:23 | 両インスタンスの状態 API が戻った（`recovered`）                                                                                                                                         |
+| 1294〜1298 | 22:54:22〜22:54:23 | 両インスタンスの状態 API が戻った（`axiom-lab` は 1294 `status_timeline`・1295 `recovered`、`axiom-self` は 1297 `status_timeline`・1298 `recovered`）。1296 は AXL-73 の `updated` の行 |
 | 1299       | 22:54:51           | 運用通知 `launch-slot-recovered`                                                                                                                                                         |
 | 1301       | 22:57:42           | `ended`（Symphony のログでは 22:57:40 に In Review を見て実行を止めた。再起動の後の実行は 22:54:21 → 22:57:40 の 3.3 分）                                                                |
 | 1303       | 22:59:02           | `gitlab_verification`（合格、attempt 1、head `e29db05`、base `1e18237`）。受け入れ 8/8、候補テスト合格、回帰合格（期待結果名 188 件）、整形合格（証拠ファイル）                          |
@@ -622,7 +622,7 @@ AXL-73（`ticket33`: 「Next task」の返信でリンクのプレビュー（un
 ### lab main の同期（Hermes の操作）
 
 - 各統合の後で次の起票の前に、Hermes が `~/.config/axiom/experiments/10/sync-lab-main.mjs` で lab project 2 の main を共有 main の merge commit に早送りした。lab GitLab の push の記録では、23:29:34 に `59de8ec`、00:32:36 に `c029da5`、01:02:19 に `819ff25`、01:32:59 に `f0062b8` で、どれも対応する lab MR のない main への push である。AXL-74〜76 の検証の base（journal id 1321、1339、1357）が、それぞれ直前の同期の SHA と同じである。
-- 前の節で作業記録の抜けを書いた後、Hermes は同期を作業記録に書くようにした（作業記録の 20:00 の行）。今回の 4 回は 4 回とも作業記録に Hermes の操作として書いてある。ただし SHA まで書いたのは 3 回（23:29 の行の `59de8ec`、00:32 の行の `c029da5`、01:02 の行の `819ff25`。どれも `lab main now <40 桁の SHA>`）で、AXL-76 の後の `f0062b8` の同期は 01:32 の行に「lab main synced to shared main」とだけあり、作業記録に `f0062b8` の文字列はない（`grep` で確認）。
+- 前の節で作業記録の抜けを書いた後、Hermes は同期を作業記録に書くようにした（作業記録の 20:00 の行）。同じ行に SHA まで書いたのは 3 回（23:29 の行の `59de8ec`、00:32 の行の `c029da5`、01:02 の行の `819ff25`。どれも `lab main now <40 桁の SHA>`）。AXL-76 の後の `f0062b8` の同期は、01:32 の行には「lab main synced to shared main」とだけ SHA なしで書かれ、この文書の下書きの後の 01:43 に、Hermes が訂正の行（`lab main now f0062b8b44a2dad2efc4b1ad287d72e5d8515633 (AXL-76 MR !66)`）で SHA を足した（`grep` で確認）。したがって 4 回とも作業記録にあり、うち 3 回は同じ行に SHA がある。
 - 前の節と同じ理由で、`human-interventions.jsonl` には同期の行を立てていない。
 
 ### 手順の逸脱（Hermes）
@@ -635,7 +635,7 @@ AXL-73（`ticket33`: 「Next task」の返信でリンクのプレビュー（un
 
 ### Slack クライアントの上限の修正は保留のまま
 
-- [設計上の注記](#設計上の注記-reactionsts-の-retryafter-の分岐は今の配線では通らない既知の限界hermes-側の後続作業未対応) の Hermes のブランチ `fix/slack-client-bounded-waits`（`71da9d7`）は、journal id ≤ 1366 の時点でも未マージで、保留している（`git merge-base --is-ancestor 71da9d7 origin/main` は偽）。保留の理由は監査でわかった副作用である（作業記録の 19:48）。(1) Slack の失敗で Watcher が落ちると、`axiom-watcher.service`（`Restart=on-failure`、`RestartSec=15`）は再起動を繰り返す。`StartLimitIntervalSec` は 10 秒（`StartLimitBurst=5`）で、再起動の間隔 15 秒がそれより長いので、起動の回数の上限は発動せず、繰り返しに上限がない（この性質はブランチの前からある）。(2) 一度しか送らない運用通知（連携の停止・回復）は、1 回の送信の失敗で失われうる。上限のない 429 の待ちは直っていない。
+- [設計上の注記](#設計上の注記-reactionsts-の-retryafter-の分岐は今の配線では通らない既知の限界hermes-側の後続作業未対応) の Hermes のブランチ `fix/slack-client-bounded-waits`（`71da9d7`）は、journal id ≤ 1366 の時点でも未マージで、保留している（`git merge-base --is-ancestor 71da9d7 origin/main` は偽）。保留の理由は監査でわかった副作用である（作業記録の 19:48）。(1) Slack の失敗で Watcher が落ちると、`axiom-watcher.service`（`Restart=on-failure`、`RestartSec=15`）は再起動を繰り返す。`StartLimitIntervalSec` は 10 秒（`StartLimitBurst=5`）で、再起動の間隔 15 秒がそれより長いので、起動の回数の上限は発動せず、繰り返しに上限がない（この性質はブランチの前からある）。(2) 一度しか送らない運用通知（連携の停止・回復）は、1 回の送信の失敗で失われうる。(3) タイムアウトで、`chat.postMessage` が二重に送られうる。上限のない 429 の待ちは直っていない。
 
 ### 見送った候補の記録（backlog-notes.md）
 
