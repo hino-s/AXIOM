@@ -12,6 +12,10 @@ defmodule SymphonyElixir.Orchestrator do
   alias SymphonyElixir.Tracker.Issue
 
   @continuation_retry_delay_ms 1_000
+  # Stop condition for the Codex account-quota pause: the same issue ending on the quota this many
+  # launches in a row is blocked instead of retried. A correctly announced reset succeeds on the
+  # first resume, so three in a row means the reset was misread or the limit outlasts it.
+  @max_consecutive_codex_quota_pauses 3
   @failure_retry_base_ms 10_000
   # Slightly above the dashboard render interval so "checking now…" can render.
   @poll_transition_render_delay_ms 20
@@ -46,7 +50,9 @@ defmodule SymphonyElixir.Orchestrator do
       codex_rate_limits: nil,
       # Set while the Codex account quota is exhausted (see pause_for_codex_quota/4): nothing is
       # dispatched until resume_at_ms.
-      codex_quota_pause: nil
+      codex_quota_pause: nil,
+      # Issue id => consecutive launches that ended on the account quota (stop condition).
+      codex_quota_strikes: %{}
     ]
   end
 
@@ -146,8 +152,13 @@ defmodule SymphonyElixir.Orchestrator do
 
         state =
           case Map.get(running_entry, :codex_account_quota) do
-            %{code: _, message: _} = quota -> pause_for_codex_quota(state, issue_id, running_entry, quota)
-            _ -> handle_agent_down(reason, state, issue_id, running_entry, session_id)
+            %{code: _, message: _} = quota ->
+              pause_for_codex_quota(state, issue_id, running_entry, quota)
+
+            _ ->
+              # A launch that did not hit the quota ends the issue's run of consecutive quota pauses.
+              %{state | codex_quota_strikes: Map.delete(state.codex_quota_strikes, issue_id)}
+              |> then(&handle_agent_down(reason, &1, issue_id, running_entry, session_id))
           end
 
         Logger.info("Agent task finished for issue_id=#{issue_id} session_id=#{session_id} reason=#{inspect(reason)}")
@@ -301,17 +312,31 @@ defmodule SymphonyElixir.Orchestrator do
         "pausing all dispatch until #{DateTime.to_iso8601(pause.resume_at)} (#{pause.resume_source})"
     )
 
-    attempt = max(normalize_retry_attempt(Map.get(running_entry, :retry_attempt)), 1)
+    strikes = Map.get(state.codex_quota_strikes, issue_id, 0) + 1
+    state = %{state | codex_quota_pause: pause}
 
-    %{state | codex_quota_pause: pause}
-    |> schedule_issue_retry(issue_id, attempt, %{
-      identifier: running_entry.identifier,
-      issue_url: running_entry.issue.url,
-      error: codex_quota_retry_error(pause),
-      delay_ms: max(pause.resume_at_ms - now_ms, 0),
-      worker_host: Map.get(running_entry, :worker_host),
-      workspace_path: Map.get(running_entry, :workspace_path)
-    })
+    if strikes >= @max_consecutive_codex_quota_pauses do
+      error =
+        "codex account quota exhausted (#{quota.code}) on #{strikes} consecutive launches; " <>
+          "not retrying until the issue is moved out of and back into an active state"
+
+      Logger.warning("Issue blocked: issue_id=#{issue_id} issue_identifier=#{running_entry.identifier}; #{error}")
+
+      %{state | codex_quota_strikes: Map.delete(state.codex_quota_strikes, issue_id)}
+      |> block_issue_from_entry(issue_id, running_entry, error)
+    else
+      attempt = max(normalize_retry_attempt(Map.get(running_entry, :retry_attempt)), 1)
+
+      %{state | codex_quota_strikes: Map.put(state.codex_quota_strikes, issue_id, strikes)}
+      |> schedule_issue_retry(issue_id, attempt, %{
+        identifier: running_entry.identifier,
+        issue_url: running_entry.issue.url,
+        error: codex_quota_retry_error(pause),
+        delay_ms: max(pause.resume_at_ms - now_ms, 0),
+        worker_host: Map.get(running_entry, :worker_host),
+        workspace_path: Map.get(running_entry, :workspace_path)
+      })
+    end
   end
 
   defp codex_quota_retry_error(pause) do
@@ -1419,7 +1444,8 @@ defmodule SymphonyElixir.Orchestrator do
       state
       | claimed: MapSet.delete(state.claimed, issue_id),
         blocked: Map.delete(state.blocked, issue_id),
-        retry_attempts: Map.delete(state.retry_attempts, issue_id)
+        retry_attempts: Map.delete(state.retry_attempts, issue_id),
+        codex_quota_strikes: Map.delete(state.codex_quota_strikes, issue_id)
     }
   end
 

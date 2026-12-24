@@ -62,32 +62,47 @@ defmodule SymphonyElixir.Codex.AccountQuota do
   When to dispatch again after `quota` was observed at `now` (UTC).
 
   Returns `{resume_at, :reset_time}` when the message names a reset time, or
-  `{resume_at, :default}` otherwise. The result is always between one minute and eight days
-  after `now`.
+  `{resume_at, :default}` otherwise. Never raises: a reset outside the current local year ±1, or
+  one the local-time conversion rejects, is a default pause. The result is always between one
+  minute and eight days after `now`.
 
   Codex formats the reset in the host's local time zone as `%-I:%M %p` for a reset later the same
   day, or `%b %-d<suffix>, %Y %-I:%M %p` otherwise. Options (for tests): `:local_to_utc`
   (`NaiveDateTime -> {:ok, DateTime} | :error`) and `:utc_to_local` (`DateTime -> NaiveDateTime`).
   """
   @spec resume_at(quota(), DateTime.t(), keyword()) :: {DateTime.t(), :reset_time | :default}
-  def resume_at(%{message: message}, %DateTime{} = now, opts \\ []) do
+  def resume_at(quota, now, opts \\ [])
+
+  def resume_at(%{message: message}, %DateTime{} = now, opts) do
     local_to_utc = Keyword.get(opts, :local_to_utc, &erlang_local_to_utc/1)
     utc_to_local = Keyword.get(opts, :utc_to_local, &erlang_utc_to_local/1)
 
-    case parse_reset(message, utc_to_local.(now)) do
-      {:ok, local_reset} ->
-        case local_to_utc.(local_reset) do
-          {:ok, %DateTime{} = reset} ->
-            delay = DateTime.diff(reset, now, :millisecond) + @reset_margin_ms
-            {now |> DateTime.add(clamp(delay), :millisecond) |> DateTime.truncate(:second), :reset_time}
+    # Total: this runs in the orchestrator's :DOWN handler, so nothing read from the message may
+    # raise there. Any failure is a default pause.
+    case reset_utc(message, now, local_to_utc, utc_to_local) do
+      {:ok, %DateTime{} = reset} ->
+        delay = DateTime.diff(reset, now, :millisecond) + @reset_margin_ms
+        {now |> DateTime.add(clamp(delay), :millisecond) |> DateTime.truncate(:second), :reset_time}
 
-          _ ->
-            default_resume(now)
-        end
-
-      :error ->
+      _ ->
         default_resume(now)
     end
+  end
+
+  def resume_at(_quota, %DateTime{} = now, _opts), do: default_resume(now)
+
+  defp reset_utc(message, now, local_to_utc, utc_to_local) do
+    local_now = utc_to_local.(now)
+
+    with {:ok, %NaiveDateTime{year: year} = local_reset} <- parse_reset(message, local_now),
+         # Codex announces a reset at most days ahead: any other year is a misread.
+         true <- abs(year - local_now.year) <= 1 do
+      local_to_utc.(local_reset)
+    else
+      _ -> :error
+    end
+  rescue
+    _error -> :error
   end
 
   defp default_resume(now), do: {now |> DateTime.add(@default_pause_ms, :millisecond) |> DateTime.truncate(:second), :default}

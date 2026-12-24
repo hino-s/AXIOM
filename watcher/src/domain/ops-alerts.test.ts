@@ -345,3 +345,23 @@ test("a task waiting out a Codex quota pause is not reported as stalled until th
   // Nothing happened for 30 minutes after the pause ended: that is a stall again.
   assert.deepEqual(kinds(170), ["codex-quota-paused", "stalled"]);
 });
+
+test("an extended Codex quota pause keeps one alert and suppresses stalls until the new end", () => {
+  nextId = 1;
+  const events = [requirement(0), event("gitlab_launch_reserved", "[1,1]", 1), quotaPause(2, 140)];
+  // Symphony announced a later reset during the same pause (same pausedAt), observed at minute 50.
+  events.push({ ...quotaPause(2, 200), createdAt: at(50) });
+  const alerts = (minute: number) => deriveTaskOpsAlerts(task, events, options(minute));
+  assert.deepEqual(
+    alerts(60).map((a) => a.key),
+    [`codex-quota-paused:${taskId}:3`],
+  );
+  assert.deepEqual(
+    alerts(229).map((a) => a.kind),
+    ["codex-quota-paused"],
+  );
+  assert.deepEqual(
+    alerts(230).map((a) => a.kind),
+    ["codex-quota-paused", "stalled"],
+  );
+});

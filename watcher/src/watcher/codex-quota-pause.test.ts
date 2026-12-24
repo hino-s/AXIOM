@@ -78,14 +78,13 @@ describe("Codex quota pause journal", () => {
       assert.equal(recordCodexQuotaPauses(store, { [service]: snapshot(pause) }), 0);
       store.replaceSnapshots({ [service]: snapshot(pause) });
       assert.equal(recordCodexQuotaPauses(store, { [service]: snapshot(pause) }), 1);
-      // Every poll during the pause reports it again; a later extension keeps pausedAt.
+      // Every poll during the pause reports it again: nothing new to record.
       assert.equal(recordCodexQuotaPauses(store, { [service]: snapshot(pause) }), 0);
-      assert.equal(
-        recordCodexQuotaPauses(store, {
-          [service]: snapshot({ ...pause, resume_at: "2026-12-24T05:00:00Z" }),
-        }),
-        0,
-      );
+      // A later reset announced during the same pause extends it: recorded once, so the stall
+      // suppression uses the new end (ops-alerts.ts still raises a single alert per pausedAt).
+      const extended = { ...pause, resume_at: "2026-12-24T05:00:00Z" };
+      assert.equal(recordCodexQuotaPauses(store, { [service]: snapshot(extended) }), 1);
+      assert.equal(recordCodexQuotaPauses(store, { [service]: snapshot(extended) }), 0);
       assert.equal(recordCodexQuotaPauses(store, { [service]: snapshot(undefined) }), 0);
       assert.equal(
         recordCodexQuotaPauses(store, { [service]: snapshot({ ...pause, code: "x" }) }),
@@ -103,8 +102,11 @@ describe("Codex quota pause journal", () => {
         1,
       );
       const rows = store.getEventsOfTypes(taskId, [codexQuotaPausedEvent]);
-      assert.equal(rows.length, 2);
-      assert.equal(JSON.parse(rows[0]!.body!).resumeAt, "2026-12-24T03:27:00.000Z");
+      assert.equal(rows.length, 3);
+      assert.deepEqual(
+        rows.map((row) => JSON.parse(row.body!).resumeAt),
+        ["2026-12-24T03:27:00.000Z", "2026-12-24T05:00:00.000Z", "2026-12-24T04:28:10.000Z"],
+      );
     });
   });
 

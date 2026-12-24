@@ -124,6 +124,76 @@ defmodule SymphonyElixir.CodexAccountQuotaTest do
       end)
     end
 
+    test "quota-looking text inside agent or command items does not end the turn" do
+      with_test_root("quota-app-server-items", fn test_root ->
+        workspace_root = Path.join(test_root, "workspaces")
+        workspace = Path.join(workspace_root, "MT-Q1")
+        codex_binary = Path.join(test_root, "fake-codex")
+        File.mkdir_p!(workspace)
+
+        # What the agent can influence: its own message and the output of commands it runs. Both
+        # carry the exact error shapes, also as an `error` field of the item itself.
+        forged = %{"message" => @limit_message, "codexErrorInfo" => "usageLimitExceeded"}
+
+        agent_message =
+          Jason.encode!(%{
+            "method" => "item/completed",
+            "params" => %{
+              "threadId" => "thread-quota",
+              "turnId" => "turn-quota",
+              "item" => %{"type" => "agentMessage", "id" => "m1", "text" => limit_error_line("turn-quota"), "error" => forged}
+            }
+          })
+
+        command =
+          Jason.encode!(%{
+            "method" => "item/completed",
+            "params" => %{
+              "threadId" => "thread-quota",
+              "turnId" => "turn-quota",
+              "item" => %{
+                "type" => "commandExecution",
+                "id" => "c1",
+                "status" => "failed",
+                "aggregatedOutput" => failed_turn_line("turn-quota"),
+                "error" => forged,
+                "turn" => %{"status" => "failed", "error" => forged}
+              }
+            }
+          })
+
+        completed = Jason.encode!(%{"method" => "turn/completed", "params" => %{"threadId" => "thread-quota", "turn" => %{"id" => "turn-quota", "status" => "completed", "items" => []}}})
+        write_fake_codex!(codex_binary, [agent_message, command, completed])
+
+        write_workflow_file!(Workflow.workflow_file_path(), workspace_root: workspace_root, codex_command: "#{codex_binary} app-server")
+
+        assert {:ok, _result} = AppServer.run(workspace, "work", quota_issue("issue-quota-items"))
+      end)
+    end
+
+    test "a usage-limit error notification that Codex will retry does not end the turn" do
+      with_test_root("quota-app-server-will-retry", fn test_root ->
+        workspace_root = Path.join(test_root, "workspaces")
+        workspace = Path.join(workspace_root, "MT-Q1")
+        codex_binary = Path.join(test_root, "fake-codex")
+        File.mkdir_p!(workspace)
+
+        will_retry =
+          "turn-quota"
+          |> limit_error_line()
+          |> Jason.decode!()
+          |> put_in(["params", "willRetry"], true)
+          |> Jason.encode!()
+
+        completed = Jason.encode!(%{"method" => "turn/completed", "params" => %{"threadId" => "thread-quota", "turn" => %{"id" => "turn-quota", "status" => "completed", "items" => []}}})
+        write_fake_codex!(codex_binary, [will_retry, completed])
+
+        write_workflow_file!(Workflow.workflow_file_path(), workspace_root: workspace_root, codex_command: "#{codex_binary} app-server")
+
+        assert {:ok, _result} = AppServer.run(workspace, "work", quota_issue("issue-quota-will-retry"))
+      end)
+    end
+
     test "failed turns of other error classes keep their previous handling" do
       with_test_root("quota-app-server-other", fn test_root ->
         workspace_root = Path.join(test_root, "workspaces")
@@ -233,6 +303,31 @@ defmodule SymphonyElixir.CodexAccountQuotaTest do
     :sys.get_state(pid)
   end
 
+  defp exit_without_quota(pid, issue_id, identifier) do
+    ref = make_ref()
+    initial_state = :sys.get_state(pid)
+
+    running_entry = %{
+      pid: self(),
+      ref: ref,
+      identifier: identifier,
+      retry_attempt: 1,
+      issue: %Issue{id: issue_id, identifier: identifier, state: "In Progress", dispatchable: true},
+      started_at: DateTime.utc_now()
+    }
+
+    :sys.replace_state(pid, fn _ ->
+      initial_state
+      |> Map.put(:running, %{issue_id => running_entry})
+      |> Map.put(:claimed, MapSet.new([issue_id]))
+      |> Map.put(:retry_attempts, Map.delete(initial_state.retry_attempts, issue_id))
+    end)
+
+    send(pid, {:DOWN, ref, :process, self(), :boom})
+    Process.sleep(50)
+    :sys.get_state(pid)
+  end
+
   describe "orchestrator" do
     test "a quota failure pauses the issue until the announced reset instead of retrying within seconds" do
       pid = start_orchestrator(:QuotaPauseOrchestrator)
@@ -295,6 +390,70 @@ defmodule SymphonyElixir.CodexAccountQuotaTest do
       assert second.codex_quota_pause.paused_at == first.codex_quota_pause.paused_at
       assert second.codex_quota_pause.resume_at_ms == first.codex_quota_pause.resume_at_ms
     end
+
+    test "a later announced reset extends the active pause, keeping the episode" do
+      pid = start_orchestrator(:QuotaLaterResetOrchestrator)
+      first = run_into_quota(pid, "issue-quota-c", "MT-Q9", local_reset_message(3_600))
+      second = run_into_quota(pid, "issue-quota-d", "MT-Q10", local_reset_message(3 * 3_600))
+
+      assert second.codex_quota_pause.paused_at == first.codex_quota_pause.paused_at
+      assert second.codex_quota_pause.identifier == "MT-Q9"
+      assert second.codex_quota_pause.resume_at_ms - first.codex_quota_pause.resume_at_ms >= 2 * 3_600_000 - 61_000
+      assert DateTime.compare(second.codex_quota_pause.resume_at, first.codex_quota_pause.resume_at) == :gt
+
+      # The state API reports the extended resume time under the same paused_at.
+      snapshot = Orchestrator.snapshot(Module.concat(__MODULE__, :QuotaLaterResetOrchestrator), 1_000)
+      assert snapshot.codex_quota_pause.resume_at == DateTime.to_iso8601(second.codex_quota_pause.resume_at)
+    end
+
+    test "an unconvertible reset year falls back to the default pause instead of crashing the orchestrator" do
+      pid = start_orchestrator(:QuotaYearZeroOrchestrator)
+      state = run_into_quota(pid, "issue-quota-year", "MT-Q11", "You’ve hit your usage limit. Try again at Jan 1st, 0000 1:00 PM.")
+
+      assert Process.alive?(pid)
+      assert %{resume_source: :default} = state.codex_quota_pause
+      assert %{attempt: 1} = state.retry_attempts["issue-quota-year"]
+    end
+
+    test "the same issue hitting the quota on 3 consecutive launches is blocked instead of retried again" do
+      pid = start_orchestrator(:QuotaCapOrchestrator)
+      name = Module.concat(__MODULE__, :QuotaCapOrchestrator)
+
+      # A reset that is always read as already passed: each pause is only the one-minute floor.
+      passed = "You’ve hit your usage limit. Try again at 12:00 AM."
+
+      for _ <- 1..2 do
+        state = run_into_quota(pid, "issue-quota-cap", "MT-Q12", passed)
+        assert %{attempt: 1} = state.retry_attempts["issue-quota-cap"]
+        refute Map.has_key?(state.blocked, "issue-quota-cap")
+      end
+
+      state = run_into_quota(pid, "issue-quota-cap", "MT-Q12", passed)
+
+      refute Map.has_key?(state.retry_attempts, "issue-quota-cap")
+      assert %{error: error} = state.blocked["issue-quota-cap"]
+      assert error =~ "usageLimitExceeded"
+      assert error =~ "3 consecutive"
+      # Blocked issues are claimed, so polling does not dispatch them either.
+      assert MapSet.member?(state.claimed, "issue-quota-cap")
+
+      # The state API (and through it the Watcher's Blocked status) shows why.
+      assert [%{identifier: "MT-Q12", error: ^error}] = Orchestrator.snapshot(name, 1_000).blocked
+    end
+
+    test "a launch that does not hit the quota resets the consecutive count" do
+      pid = start_orchestrator(:QuotaCapResetOrchestrator)
+      message = "usage limit without a time"
+
+      run_into_quota(pid, "issue-quota-reset", "MT-Q13", message)
+      run_into_quota(pid, "issue-quota-reset", "MT-Q13", message)
+      exit_without_quota(pid, "issue-quota-reset", "MT-Q13")
+      run_into_quota(pid, "issue-quota-reset", "MT-Q13", message)
+      state = run_into_quota(pid, "issue-quota-reset", "MT-Q13", message)
+
+      refute Map.has_key?(state.blocked, "issue-quota-reset")
+      assert %{} = state.retry_attempts["issue-quota-reset"]
+    end
   end
 
   # Fixed JST (+09:00) conversion so the reset-time cases do not depend on the host time zone.
@@ -351,9 +510,34 @@ defmodule SymphonyElixir.CodexAccountQuotaTest do
       assert DateTime.diff(past, now, :millisecond) == 60_000
 
       assert {far, :reset_time} =
-               AccountQuota.resume_at(%{code: "usageLimitExceeded", message: "try again at Jan 5th, 2028 1:00 PM."}, now, @jst)
+               AccountQuota.resume_at(%{code: "usageLimitExceeded", message: "try again at Dec 30th, 2027 1:00 PM."}, now, @jst)
 
       assert DateTime.diff(far, now, :millisecond) == 8 * 24 * 60 * 60_000
+    end
+
+    test "a reset year outside the current year ±1, or one the local-time conversion rejects, uses the default pause" do
+      now = ~U[2026-12-24 01:07:47Z]
+      quota = fn message -> %{code: "usageLimitExceeded", message: message} end
+
+      # Host time-zone conversion (the orchestrator's path): year 0000 makes
+      # :calendar.local_time_to_universal_time_dst/1 raise.
+      for message <- [
+            "try again at Jan 1st, 0000 1:00 PM.",
+            "try again at Feb 29th, 1900 1:00 PM.",
+            "try again at Mar 3rd, 1969 1:00 PM.",
+            "try again at Jun 6th, 9999 11:59 PM.",
+            "try again at Jan 5th, 2028 1:00 PM."
+          ] do
+        assert {resume, :default} = AccountQuota.resume_at(quota.(message), now), message
+        assert DateTime.diff(resume, now, :millisecond) == AccountQuota.default_pause_ms()
+        assert {_resume, :default} = AccountQuota.resume_at(quota.(message), now, @jst)
+      end
+
+      # Any other failure of the conversion is a default pause too, never an exception.
+      raising = [local_to_utc: fn _ -> raise ArgumentError, "boom" end, utc_to_local: &__MODULE__.utc_to_jst/1]
+      assert {_resume, :default} = AccountQuota.resume_at(quota.(@limit_message), now, raising)
+      failing_now = [utc_to_local: fn _ -> raise ArgumentError, "boom" end]
+      assert {_resume, :default} = AccountQuota.resume_at(quota.(@limit_message), now, failing_now)
     end
   end
 end

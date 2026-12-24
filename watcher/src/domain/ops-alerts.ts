@@ -111,11 +111,16 @@ export function deriveTaskOpsAlerts(
   const passedHeads = new Set<string>();
   // End of the latest Codex quota pause: nothing can happen before it, so it is not a stall.
   let pausedUntil = Number.NEGATIVE_INFINITY;
+  // One alert per pause; later rows of the same pause only extend it.
+  const alertedPauses = new Set<string>();
   for (const event of ordered) {
     if (event.type === codexQuotaPausedEvent) {
       const pause = parseCodexQuotaPauseEvent(event);
       if (!pause) continue;
       pausedUntil = Math.max(pausedUntil, Date.parse(pause.resumeAt));
+      const episode = `${pause.service}:${pause.pausedAt}`;
+      if (alertedPauses.has(episode)) continue;
+      alertedPauses.add(episode);
       const source =
         pause.resumeSource === "reset_time"
           ? "Codex が示したリセット時刻"
