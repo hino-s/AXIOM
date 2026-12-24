@@ -11,6 +11,90 @@ import { handleAppMention } from "./mention-commands.ts";
 import { fakeClient, withStore } from "./app.test-support.ts";
 import { handleTakePrAction, handleTakePrMention } from "./take-pr.ts";
 
+describe("take-pr mention errors", () => {
+  const usage = "[error] Usage: <@UBOT> `take-pr <GitHub PR URL>`";
+  const usageWithoutMention = "[error] Usage: `take-pr <GitHub PR URL>`";
+  const channelError =
+    "[error] The take-pr command is only allowed in the configured watcher channel.";
+
+  for (const testCase of [
+    { text: "<@UBOT> take-pr", botUserId: "UBOT", expected: usage },
+    {
+      text: "<@UBOT> take-pr https://github.com/example/widget/issues/42",
+      botUserId: "UBOT",
+      expected: usage,
+    },
+    { text: `<@UBOT> take-pr ${pullRequest.url} please`, botUserId: "UBOT", expected: usage },
+    { text: "<@UAXIOM9> take-pr", expected: "[error] Usage: <@UAXIOM9> `take-pr <GitHub PR URL>`" },
+    { text: "<@UCOLLEAGUE> hello <@UBOT> take-pr", botUserId: "UBOT", expected: usage },
+    { text: "<@UBOT> take-pr", botUserId: "UBOT", thread_ts: "10.000", expected: usage },
+    {
+      text: `<@UBOT> take-pr ${pullRequest.url}`,
+      channel: "COTHER",
+      expected: `${channelError} Run it in <#C123>.`,
+    },
+    {
+      text: "<@UBOT> take-pr",
+      thread_ts: "10.000",
+      authorizedChannelId: "CWATCH",
+      expected: `${channelError} Run it in <#CWATCH>.`,
+    },
+  ]) {
+    const { text, botUserId, channel = "C123", thread_ts, expected } = testCase;
+    const authorizedChannelId = testCase.authorizedChannelId ?? "C123";
+    it(`rejects ${text} at ${thread_ts ?? "top level"} for #${authorizedChannelId}`, async (t) => {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const findPullRequest = t.mock.fn(async () => pullRequest);
+      const store = { createPendingTakePrRequest: t.mock.fn(), getTaskBySlackThread: t.mock.fn() };
+      await handleAppMention(
+        {
+          event: { channel, ts: "20.000", thread_ts, text },
+          client: fakeClient(calls),
+          logger: { error: (error) => assert.fail(String(error)) },
+        },
+        store as never,
+        botUserId,
+        options({ authorizedChannelId, findPullRequest }),
+      );
+
+      assert.equal(findPullRequest.mock.callCount(), 0);
+      assert.equal(store.createPendingTakePrRequest.mock.callCount(), 0);
+      assert.deepEqual(calls, [
+        {
+          method: "postMessage",
+          args: { channel, thread_ts: thread_ts ?? "20.000", text: expected },
+        },
+      ]);
+    });
+  }
+
+  for (const [event, text] of [
+    [{ botMention: "<@UBOT>" }, usage],
+    [{}, usageWithoutMention],
+    [{ botMention: "" }, usageWithoutMention],
+  ] as const) {
+    it(`shows usage for a direct call with ${JSON.stringify(event)}`, async (t) => {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const findPullRequest = t.mock.fn(async () => pullRequest);
+      const store = { createPendingTakePrRequest: t.mock.fn() };
+      await handleTakePrMention(
+        { channel: "C123", ts: "20.000", ...event },
+        [],
+        fakeClient(calls),
+        { error: (error) => assert.fail(String(error)) },
+        store as never,
+        options({ findPullRequest }),
+      );
+
+      assert.equal(findPullRequest.mock.callCount(), 0);
+      assert.equal(store.createPendingTakePrRequest.mock.callCount(), 0);
+      assert.deepEqual(calls, [
+        { method: "postMessage", args: { channel: "C123", thread_ts: "20.000", text } },
+      ]);
+    });
+  }
+});
+
 describe("take-pr Slack flow", () => {
   it("expires abandoned requests after 24 hours", async () => {
     await withStore((store) => {

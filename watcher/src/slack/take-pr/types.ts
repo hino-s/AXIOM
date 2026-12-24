@@ -28,6 +28,7 @@ export interface TakePrOptions {
 export interface TakePrMentionEvent {
   channel: string;
   ts: string;
+  botMention?: string;
   user?: string;
   threadTs?: string;
 }
