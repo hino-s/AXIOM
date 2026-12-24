@@ -388,6 +388,57 @@ describe("Slack rendering", () => {
     assert.equal(taskIdFromBlockId(updatedActions.block_id), task.id);
   });
 
+  it("escapes the fallback and linked title once and keeps status options plain", () => {
+    const linkUrl = "https://linear.app/acme/issue/ENG-62/example";
+    const title = "Fix <!channel> & <script> handling";
+    const status = "Q&A <Ops>";
+    const statuses = ["Todo", status, "Done"];
+    const card = buildTaskCard({ ...task, title, linkUrl, status }, statuses);
+
+    assert.equal(card.text, "[service-a] Fix &lt;!channel&gt; &amp; &lt;script&gt; handling");
+    assert.deepEqual(card.blocks[0].text, {
+      type: "mrkdwn",
+      text: `*<${linkUrl}|[service-a] Fix &lt;!channel&gt; &amp; &lt;script&gt; handling>*`,
+    });
+    const [select] = card.blocks[1].elements as Array<Record<string, unknown>>;
+    const options = statuses.map((value) => ({ text: { type: "plain_text", text: value }, value }));
+    assert.deepEqual(select.options, options);
+    assert.deepEqual(select.initial_option, options[1]);
+  });
+
+  it("escapes the title prefix and service name in the fallback", () => {
+    const card = buildTaskCard(
+      { ...task, serviceName: "ops<&>", title: "Plain title" },
+      [],
+      undefined,
+      [],
+      { titlePrefix: "<Replay>" },
+    );
+
+    assert.equal(card.text, "&lt;Replay&gt; [ops&lt;&amp;&gt;] Plain title");
+  });
+
+  it("converts assignee mentions before escaping the fallback", () => {
+    const card = buildTaskCard({ ...task, title: "A < B" }, [], undefined, [
+      "<@UHIROPPY>",
+      "@Tom & Jerry",
+      "<!subteam^SXXXXXXXX>",
+    ]);
+
+    assert.equal(
+      card.text,
+      "[service-a] A &lt; B. Assigned to @UHIROPPY @Tom &amp; Jerry @SXXXXXXXX",
+    );
+  });
+
+  it("escapes literal entities and preserves pipes and underscores in the fallback", () => {
+    const entity = buildTaskCard({ ...task, title: "Tom &amp; Jerry" }, []);
+    const merge = buildTaskCard({ ...task, title: "Merge | <deploy> & _verify_" }, []);
+
+    assert.equal(entity.text, "[service-a] Tom &amp;amp; Jerry");
+    assert.equal(merge.text, "[service-a] Merge | &lt;deploy&gt; &amp; _verify_");
+  });
+
   it("does not pretend an externally observed status is a configured select option", () => {
     const card = buildTaskCard({ ...task, status: "Awaiting Customer" }, [
       "Todo",
