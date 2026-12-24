@@ -261,7 +261,7 @@ AXL-41 は 18:31 に lab でマージされていたが、Hermes が気付いた
   - `~/axiom` の HEAD を `~/.config/axiom/state/watcher-deployed.sha`（このスクリプトが最後に再起動したときの SHA）と比べる。このファイルがない初回は HEAD をそのまま書き込むだけで、動作中の Watcher のコミットとは照合しない。手で Watcher を再起動しても、このファイルは更新されない。
   - 差分が `watcher/` に触れていて、両 Symphony インスタンスの `running` と `retrying` が空のときだけ Watcher を再起動し、`worklog/auto-deploy.log` に記録する（21:26〜23:09 に 9 回）。
   - `~/axiom` に入るのがレビュー済みで MR 経由の main だけであることは、このスクリプトは確かめない。それは Hermes の手順（`integrate-lab.mjs` による早送り）で守っている。
-- `experiments/10/integrate-lab.mjs`: マージ結果のツリーの再確認、ブランチの push、SHA を指定した MR のマージ、ツリーの確認を1回で行い、`~/axiom` を早送りする。当初は両インスタンスの `running`・`retrying` が空のときだけ早送りしていたが、それが AXL-51 の検証を止めたため（[下記](#axl-51-自律リトライの最初の実地と偽の不合格-f9)）、2026-12-24 からは `~/axiom` に追跡ファイルの未コミットの変更がなければ実行中のタスクがあっても必ず早送りする（変更があれば早送りせず終了コード 2）。Watcher の再起動だけは引き続き自動再起動タイマーが空きを待つ。Hermes 自身のレビュー済みブランチを入れる `experiments/10/merge-reviewed.mjs` も同じ規則に直した。
+- `experiments/10/integrate-lab.mjs`: マージの前にマージ結果のツリー（`git merge-tree`）を検証済みの lab コミットのツリーと照合し、違えば（許される差は下記の `docs/` だけの差と `--suite-verified-tree` のツリーだけ）MR を作らずに止まる。そのうえでブランチの push と SHA を指定した MR のマージを1回で行い、`~/axiom` を早送りする。マージ後の `tree match` の行は表示するだけで、不一致でも止まらない。当初は両インスタンスの `running`・`retrying` が空のときだけ早送りしていたが、それが AXL-51 の検証を止めたため（[下記](#axl-51-自律リトライの最初の実地と偽の不合格-f9)）、2026-12-24 からは `~/axiom` に追跡ファイルの未コミットの変更がなければ実行中のタスクがあっても必ず早送りする（変更があれば早送りせず終了コード 2）。Watcher の再起動だけは引き続き自動再起動タイマーが空きを待つ。Hermes 自身のレビュー済みブランチを入れる `experiments/10/merge-reviewed.mjs` も同じ規則に直した。
 - `experiments/10/fetch-lab-main.mjs`: lab project 2 の main を `~/axiom-dev` の `refs/remotes/lab2/main` に取得する（トークンはコマンドラインに出さず環境変数のヘッダーで渡す）。
 - `experiments/10/prefile-check.sh`: 起票前の確認（変更前の lab main から回帰の期待結果名を取り、参照実装・別実装・main を本物の検証器で検証）をまとめたもの。結果を表示するだけで、起票はしない。起票は、参照実装と別実装が合格し main が不合格のときだけ、Hermes が `prepare-self.mjs create` を手で実行する。
 
@@ -279,7 +279,7 @@ AXL-50（ステータスカードの最初の 1 枚で、見出しの「In Progr
 
 ## 自己改善チケットの続き: AXL-51〜59 と F9（2026-12-24）
 
-出典: journal（`task_events` id 844〜1018。時刻は journal の UTC に 9 時間を足した JST）、検証の証拠（`~/.config/axiom/evidence/AXL-5*-g1-a*.json`）、共有 GitLab main の履歴（`c36788c..3fa91ab`、MR !37〜!45）、Hermes の作業記録（`~/.config/axiom/worklog/07b-08-state.md` の 12-23 23:18〜12-24 09:31）、隔離環境の全検査のログ（同じディレクトリの `suite-axl5*.log`、`suite-f9.log`）、チケット仕様（`~/.config/axiom/experiments/10/ticket12`〜`ticket19/ticket.md`）、独立レビューの記録（Hermes のサブエージェントの記録）。MR !36（`c36788c`）は AXL-41〜49 と AXL-50 の記録の文書で、この節の前にすでに main に入っている。
+出典: journal（`task_events` id 844〜1023。時刻は journal の UTC に 9 時間を足した JST）、検証の証拠（`~/.config/axiom/evidence/AXL-5*-g1-a*.json`）、共有 GitLab main の履歴（`c36788c..3fa91ab`、MR !37〜!45）、Hermes の作業記録（`~/.config/axiom/worklog/07b-08-state.md` の 12-23 23:18〜12-24 09:31）、隔離環境の全検査のログ（同じディレクトリの `suite-axl5*.log`、`suite-f9.log`）、チケット仕様（`~/.config/axiom/experiments/10/ticket12`〜`ticket19/ticket.md`）、独立レビューの記録（Hermes のサブエージェントの記録）。MR !36（`c36788c`）は AXL-41〜49 と AXL-50 の記録の文書で、この節の前にすでに main に入っている。
 
 ### AXL-52: AXL-50 の起票し直し
 
@@ -320,8 +320,8 @@ AXL-52 の統合（MR !37、02:37:24）で、`integrate-lab.mjs` は `~/axiom-de
 - ポリシーに `runner.regressionNamesBase`（期待結果名を計測した lab main のコミット ID。`regressionNames` が必要）を加えた（`policy.mjs`、`axiom-self-policy.mjs --regression-names-base=<sha>`）。
 - 検証器（`run-node-policy.mjs`）: 候補の親がこの base と違うとき（並行したチケットのマージで main が動いたとき）、同じ保護回帰テストを親のツリー（候補とは別にステージ、同じ隔離環境）でもう一度実行し、その結果名を期待値にする。報告に `regressionBase` と `regressionExpectedNames`、`regressionBasePassed: true` が入る。足りない名前と余分な名前は従来どおり不合格。親の実行が終了コード 0 以外か失敗を含むときは「使用不能」（main の状態であって候補のせいではない）で、期待値には決して使わない。
 - マージゲート（`report-verdict.mjs`）: 再計測の場合は、報告の `regressionBase` がゲートのマージ先の base と一致し、`regressionBasePassed === true` のときだけ、計測された名前を期待値として受け入れる。ポリシーの base の上では、従来どおりポリシーの名前で決める。base を記録していないポリシーの動作は変わらない。
-- 独立のセキュリティレビュー 1 回目（`875af3b`）は不合格だった。(1) 失敗した base の実行の結果名も期待値になっていた。保護テストのファイルが base で落ちると、TAP にはファイル名の結果が 1 件だけ出る。そのファイルの import の経路で `process.exit(0)` する候補も同じ名前を ok として報告するので、呼び出し元を壊した候補が合格した（偽物の検証器と実際の rootless Podman で再現）。(2) 時間の予算が合っていなかった。検証ジョブの最悪の場合が約 910 秒で、Watcher が 900 秒で送る SIGTERM を超えていた。
-- `744e486` で両方を直した。base の実行は全件合格のときだけ期待値になる。すべてのタイムアウトを `scripts/verification/time-budget.mjs` に集め、テストで合計を固定した（受け入れ 120・候補テスト 90・整形 60・回帰 240 秒、再計測のときは回帰 140 秒 × 2、コンテナ削除 1 回 10 秒 → 検証器の最悪 600 秒、検証器のタイムアウト 620 秒。ジョブは GitLab の読み取り 30 + fetch 60 + 620 + ゲート 120 = 830 秒で、900 秒より 70 秒短い）。2 回目のレビューは合格。隔離環境の全検査（`suite-f9.log`: Watcher 485、scripts 110）の後、`merge-reviewed.mjs` で入れた。
+- 独立のセキュリティレビュー 1 回目（`875af3b`）は、次の 1 点をブロッキングとして不合格にした。失敗した base の実行の結果名も期待値になっていた。保護テストのファイルが base で落ちると、TAP にはファイル名の結果が 1 件だけ出る。そのファイルの import の経路で `process.exit(0)` する候補も同じ名前を ok として報告するので、呼び出し元を壊した候補が合格した（偽物の検証器と実際の rootless Podman で再現）。同じレビューは、時間の予算の誤りを非ブロッキングの指摘として挙げた（検証ジョブの最悪の場合が約 910 秒で、Watcher が 900 秒で送る SIGTERM を超える。検証器の中でも 680 秒の実行と最大 5 回 × 10 秒のコンテナ削除が 700 秒の上限を超え得る）。Hermes は両方を直すよう求めた。
+- `744e486` で両方を直した（コミットメッセージはブロッキングの指摘と時間の予算を分けて挙げている）。base の実行は全件合格のときだけ期待値になる。すべてのタイムアウトを `scripts/verification/time-budget.mjs` に集め、テストで合計を固定した（受け入れ 120・候補テスト 90・整形 60・回帰 240 秒、再計測のときは回帰 140 秒 × 2、コンテナ削除 1 回 10 秒 → 検証器の最悪 600 秒、検証器のタイムアウト 620 秒。ジョブは GitLab の読み取り 30 + fetch 60 + 620 + ゲート 120 = 830 秒で、900 秒より 70 秒短い）。2 回目のレビューは合格。隔離環境の全検査（`suite-f9.log`: Watcher 485、scripts 110）の後、`merge-reviewed.mjs` で入れた。
 - 起票の手順への組み込み: `prepare-self.mjs check` が起票前の確認の親（lab main）を `last-check-<ID>.base` に保存し、`prefile-check.sh` がそれを `<ticketDir>/regression-names.base` に写し、`prepare-self.mjs policy` が `--regression-names-base` に渡す。base を記録した最初のポリシーは AXL-55（`regressionNamesBase` = `c504260`）で、AXL-55〜59 のポリシーはすべて記録している。
 - 実地での確認はまだない: AXL-55〜59 は 1 件ずつ実行したので、どの候補の親もポリシーの base と同じだった。証拠の報告には `regressionBase` だけがあり、`regressionBasePassed` はない（再計測は 1 回も行われていない）。移動した main の上での再計測は、レビューで確かめた実装と単体テストまでで、本物のチケットではまだ通っていない。
 
@@ -331,7 +331,7 @@ AXL-50 の節のとおり、空費は起動枠の自動解放の上限で 3 回�
 
 ### Linear の課題数の上限と古い課題のアーカイブ（人の承認）
 
-03:08 に AXL-54 を起票しようとしたところ、Linear の `issueCreate` が `USAGE_LIMIT_EXCEEDED`（ワークスペースの無料プランの課題数の上限）で失敗した。プランの変更は費用がかかり、アーカイブは記録に触れるので、Hermes はループを止め（pulse も停止）、ユーザーに判断を求めた。何も削除していない。07:23 にユーザーが「古い課題はアーカイブ」と承認し、Hermes が `experiments/10/linear-archive.mjs`（`--archive` 付き）で完了・取り消し済みの課題 204 件（HIN の Done 202、HIN の Canceled 1、AXL-1 の Canceled 1）をアーカイブした。アーカイブは元に戻せ、一覧は `~/.config/axiom/worklog/linear-archived.jsonl` にある。その後 AXL-54 を起票した。
+03:08 に AXL-54 を起票しようとしたところ、Linear の `issueCreate` が `USAGE_LIMIT_EXCEEDED`（ワークスペースの無料プランの課題数の上限）で失敗した。プランの変更は費用がかかり、アーカイブは記録に触れるので、Hermes はループを止め（pulse も停止）、ユーザーに判断を求めた。何も削除していない。07:21 にユーザーが「古い課題はアーカイブ」と承認し（承認の時刻はアーカイブの最初の行 07:21:43 から。承認はその直前）、Hermes が `experiments/10/linear-archive.mjs`（`--archive` 付き）で完了・取り消し済みの課題 204 件（HIN の Done 202、HIN の Canceled 1、AXL-1 の Canceled 1）をアーカイブした。アーカイブは元に戻せ、一覧は `~/.config/axiom/worklog/linear-archived.jsonl` にある。その後 AXL-54 を起票した。
 
 この承認は、運用者の承認を記録する既存の書き方（OKD のダッシュボード削除の承認と同じ `kind: "approval"`、`tasks` なし）で `human-interventions.jsonl` に記録した。特定のタスクへの介入ではないので、どのタスクの自律判定にも影響しないが、人間の介入の件数には 1 件として入る（ループを進めるのに人の判断が要った事実を残すため）。
 
@@ -348,15 +348,15 @@ AXL-50 の節のとおり、空費は起動枠の自動解放の上限で 3 回�
 
 - 「開始」は `started`、「lab マージ」は `gitlab_merge_observed`（confirmed）の時刻。6 件とも `gitlab_verification` は 1 件（合格）だけで、受け入れ 8/8、候補テスト合格、回帰合格（期待結果名 170・170・170・170・171・173 件）、整形合格（証拠ファイル）。起票前の確認は 6 件とも参照実装 8/8、独立の別実装 8/8、変更前の main 0/8。起票後に人も Hermes も受け入れテストやチケットに手を入れていない。
 - 全検査は `suite-axl54.log`〜`suite-axl59.log`（6 項目すべて OK。scripts は AXL-54 の候補だけ 95、ほかは F9 の修正を含む 110）。独立レビューはどれも候補を実行しない静的レビューで合格。
-- 細かな記録: AXL-55 には Symphony の `retrying`（journal id 933、`Ended | Attempt: 1`）があるが、これは実装エージェントの実行の続きで、検証のリトライ（`gitlab_retry_reserved`）ではない。AXL-57 では実装の終了前に検証ジョブが 1 回、終了コード 3（古い候補）で終わり（id 969）、終了後の次のジョブ（id 972）で検証された。
+- 細かな記録: AXL-55 には Symphony の `retrying`（journal id 933〜934、`Ended | Attempt: 1`）があるが、これは実装エージェントの実行の続きで、検証のリトライ（`gitlab_retry_reserved`）ではない。AXL-57 では実装の終了前に検証ジョブが 1 回、終了コード 3（古い候補）で終わり（id 969）、終了後の次のジョブ（id 972）で検証された。
 - AXL-54 の統合: 共有 main には F9 の修正（`d1dbf4d`、Hermes のコード）が入っていたが、lab main（`132d664`）にはなかった。そのためマージ結果のツリーは検証済みの lab コミットのツリーと一致しない。Hermes はマージ結果そのもの（`git merge-tree --write-tree origin/main bea20ea` のツリー `48f9b60` を持つコミット `4e19da5`）を隔離環境の全検査にかけ（`suite-axl54-merge.log`: Watcher 512、scripts 110、6 項目 OK）、`integrate-lab.mjs` に加えた `--suite-verified-tree=<tree>` でそのツリーだけを受け入れて統合した（MR !40 → `c504260`、ツリー `48f9b60`）。その後、開いたままだった lab の MR !12（AXL-50）と !13（AXL-51）を `experiments/10/lab-mrs.mjs close` で閉じ、lab project 2 の main を `sync-lab-main.mjs` で共有 main `c504260` に同期した。AXL-55〜59 の統合では、マージ後の共有 main のツリーが lab コミットのツリーと完全に一致した。
 - AXL-52・53 の統合では、共有 main にだけある文書（MR !36）のためにツリーが一致しなかった。`integrate-lab.mjs` を変更し、共有 main が変更して候補が触れていない `docs/` のファイル（共有 main と同じ内容）の差だけを許すようにした（コードは完全一致のまま）。差分は `docs/` の 4 ファイルだけだった。
 
-### 指標（journal id ≤ 1018）
+### 指標（journal id ≤ 1023）
 
 `journal-metrics.mjs`（このブランチの `human-interventions.jsonl` を `--interventions` で指定）:
 
-- 2026-12-23 18:20 JST 以降（`--since 2026-12-23T18:20:00+09:00`、AXL-41〜59）: GitLab 管理タスク 19、confirmed マージ 17（0.895）、自律完了 17（0.895）。マージされていない 2 件は、保留した AXL-50 と F9 で終わった AXL-51。検証 19、検証の不合格があったタスク 0（AXL-51 は `falseVerdictTasks` として除外。1 回目の正しい不合格もタスク単位の集計なので外れる）、検証の不合格からの復旧 0、リトライ 1（AXL-51）、起動 22、起動枠の解放は自動 2（AXL-50）・手動 0、人間の介入 1（Linear のアーカイブの承認）、運用エージェントの操作 1（AXL-50 の保留）、リードタイム中央値 5.8 分・p90 7.6 分。
+- 2026-12-23 18:20 JST 以降（`--since 2026-12-23T18:20:00+09:00`、AXL-41〜60。AXL-60 は 09:44 に開始して実行中）: GitLab 管理タスク 20、confirmed マージ 17（0.85）、自律完了 17（0.85）。マージされていない 3 件は、保留した AXL-50、F9 で終わった AXL-51、実行中の AXL-60。検証 19、検証の不合格があったタスク 0（AXL-51 は `falseVerdictTasks` として除外。1 回目の正しい不合格（journal id 858）もタスク単位の集計なので外れる）、検証の不合格からの復旧 0、リトライ 1（AXL-51）、起動 23、起動枠の解放は自動 2（AXL-50）・手動 0、人間の介入 1（Linear のアーカイブの承認）、運用エージェントの操作 1（AXL-50 の保留）、リードタイム中央値 5.8 分・p90 7.6 分。
 - 自律完了の 17 件はどれも初回合格で、検証の不合格からの自律復旧の証拠ではない。AXL-51 の自律リトライは動いたが、F9 でマージに届かなかった。
 
 ### 残る限界
