@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { KnownBlock } from "@slack/web-api";
+
+import type { PullRequest } from "../domain/github.ts";
+import type { WatcherStore } from "../persistence/store.ts";
 import { publishTaskActivities } from "../watcher/task-activity.ts";
-import { publishWatcherEvent } from "./app.ts";
+import { handleAppMention, publishWatcherEvent } from "./app.ts";
 import { fakeClient, withStore } from "./app.test-support.ts";
 
 describe("Slack event publishing", () => {
@@ -501,6 +505,227 @@ describe("Slack event publishing", () => {
         calls.filter(({ method }) => method === "update").map(({ args }) => args.ts),
         ["1.000", "2.000", "1.000"],
       );
+    });
+  });
+});
+
+describe("Pull requests on event-driven task cards", () => {
+  const id = "service-a:ENG-62";
+  const url = "https://github.com/example/app/pull/42";
+  const pullRequest = { url, number: 42, title: "Fix login" };
+  const expected = "*PR#42*\n<https://github.com/example/app/pull/42|Fix login>";
+  const started = {
+    type: "started" as const,
+    service: "service-a",
+    issueIdentifier: "ENG-62",
+    issueTitle: "Fix login",
+    issueUrl: "https://linear.app/example/issue/ENG-62/fix-login",
+    state: "In Progress",
+  };
+  const updated = {
+    type: "updated" as const,
+    service: "service-a",
+    issueIdentifier: "ENG-62",
+    state: "In Review",
+  };
+
+  function setup(store: WatcherStore) {
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls, { U123: "Example User", U456: "Second User" });
+
+    function start(pr?: PullRequest, issueIdentifier = "ENG-62") {
+      return publishWatcherEvent(client, store, "C123", {
+        ...started,
+        issueIdentifier,
+        pullRequest: pr,
+      });
+    }
+
+    function update(issueIdentifier = "ENG-62") {
+      return publishWatcherEvent(client, store, "C123", { ...updated, issueIdentifier });
+    }
+
+    function parentCard(taskId = id, method: "update" | "postMessage" = "update") {
+      const task = store.getTask(taskId);
+      assert.ok(task?.parentChannelId && task.parentMessageTs);
+      const call = calls.findLast(
+        (call) =>
+          call.method === method &&
+          call.args.channel === task.parentChannelId &&
+          (method === "update" ? call.args.ts === task.parentMessageTs : !call.args.thread_ts),
+      );
+      assert.ok(call);
+      const { text, metadata } = call.args;
+      const blocks = call.args.blocks as KnownBlock[];
+      assert.ok(task.lastRenderedSummary);
+      assert.deepEqual(JSON.parse(task.lastRenderedSummary), { blocks, text, metadata });
+      const sections = blocks.flatMap((block) => {
+        if (block.type !== "section") return [];
+        const fields = block.fields?.map((field) => field.text) ?? [];
+        return block.text ? [block.text.text, ...fields] : fields;
+      });
+      const prs = sections.filter((field) => field.startsWith("*PR"));
+      return { sections, prs, blocks, text, metadata };
+    }
+
+    return { client, start, update, parentCard };
+  }
+
+  for (const scenario of [
+    { name: "keeps the saved PR exactly once", pr: pullRequest, expected },
+    {
+      name: "uses the saved number and trims the title",
+      pr: { url, number: 9, title: "  Fix login  " },
+      expected: "*PR#9*\n<https://github.com/example/app/pull/42|Fix login>",
+    },
+    {
+      name: "uses the default link label without a title",
+      pr: { url: "https://github.com/example/app/pull/7", number: 7 },
+      expected: "*PR#7*\n<https://github.com/example/app/pull/7|View pull request>",
+    },
+    {
+      name: "escapes the saved PR title",
+      pr: { ...pullRequest, title: "Fix | <@U999> & >" },
+      expected: "*PR#42*\n<https://github.com/example/app/pull/42|Fix ｜ &lt;@U999&gt; &amp; &gt;>",
+    },
+    {
+      name: "handles an unnumbered PR with a blank title",
+      pr: { url: "https://example.com/review", title: "  " },
+      expected: "*PR*\n<https://example.com/review|View pull request>",
+    },
+  ]) {
+    it(scenario.name, async () => {
+      await withStore(async (store) => {
+        const { start, update, parentCard } = setup(store);
+        await start(scenario.pr);
+        await update();
+        assert.deepEqual(parentCard().prs, [scenario.expected]);
+      });
+    });
+  }
+
+  it("includes a previously saved PR in the first parent post", async () => {
+    await withStore(async (store) => {
+      store.upsertTaskFromEvent({ ...started, pullRequest });
+      const { update, parentCard } = setup(store);
+      await update();
+      assert.deepEqual(parentCard(id, "postMessage").prs, [expected]);
+    });
+  });
+
+  it("keeps the heading, status, event and assignee alongside the PR", async () => {
+    await withStore(async (store) => {
+      const { start, update, parentCard } = setup(store);
+      await start(pullRequest);
+      store.assignTask(id, "U123");
+      await update();
+
+      const { sections, prs, blocks, text, metadata } = parentCard();
+      assert.deepEqual(prs, [expected]);
+      const heading = "*<https://linear.app/example/issue/ENG-62/fix-login|[service-a] Fix login>*";
+      assert.ok(sections.includes(heading));
+      assert.ok(sections.includes("*Event*\nUpdated"));
+      assert.ok(sections.includes("*Assignees*\n@Example User"));
+      const actions = blocks.find((block) => block.type === "actions");
+      const select = actions?.elements.find((element) => element.type === "static_select");
+      assert.equal(select?.initial_option?.value, "In Review");
+      assert.equal(text, "[service-a] Fix login. Assigned to @Example User");
+      assert.deepEqual(metadata, { event_type: "watcher_task", event_payload: { task_id: id } });
+    });
+  });
+
+  it("reads the number from the URL of a PR saved after posting", async () => {
+    await withStore(async (store) => {
+      const { start, update, parentCard } = setup(store);
+      await start();
+      store.setTaskPullRequest(id, {
+        url: "https://github.com/example/app/pull/13",
+        title: "Retry the deploy",
+      });
+      await update();
+      assert.deepEqual(parentCard().prs, [
+        "*PR#13*\n<https://github.com/example/app/pull/13|Retry the deploy>",
+      ]);
+    });
+  });
+
+  it("uses only the incoming PR when it replaces a saved PR", async () => {
+    await withStore(async (store) => {
+      const { client, start, update, parentCard } = setup(store);
+      await start(pullRequest);
+      await update();
+      assert.deepEqual(parentCard().prs, [expected]);
+
+      await publishWatcherEvent(client, store, "C123", {
+        ...updated,
+        pullRequest: {
+          url: "https://github.com/example/app/pull/43",
+          number: 43,
+          title: "Second try",
+        },
+      });
+      assert.deepEqual(parentCard().prs, [
+        "*PR#43*\n<https://github.com/example/app/pull/43|Second try>",
+      ]);
+      await publishWatcherEvent(client, store, "C123", {
+        ...updated,
+        pullRequest: { url: "https://github.com/example/app/pull/45" },
+      });
+      assert.deepEqual(parentCard().prs, [
+        "*PR#45*\n<https://github.com/example/app/pull/45|View pull request>",
+      ]);
+    });
+  });
+
+  it("omits missing and cleared PRs without affecting another task", async () => {
+    await withStore(async (store) => {
+      const { start, update, parentCard } = setup(store);
+      await start(pullRequest);
+      await start(undefined, "ENG-63");
+      await start(
+        { url: "https://github.com/example/app/pull/44", number: 44, title: "Removed" },
+        "ENG-64",
+      );
+      store.setTaskPullRequest("service-a:ENG-64", undefined);
+
+      await update();
+      await update("ENG-63");
+      await update("ENG-64");
+      assert.deepEqual(parentCard().prs, [expected]);
+      for (const taskId of ["service-a:ENG-63", "service-a:ENG-64"]) {
+        const { sections, prs } = parentCard(taskId);
+        assert.ok(sections.includes("*Event*\nUpdated"));
+        assert.deepEqual(prs, []);
+      }
+    });
+  });
+
+  it("keeps the PR through subsequent assign and unassign commands", async () => {
+    await withStore(async (store) => {
+      const { client, start, update, parentCard } = setup(store);
+      await start(pullRequest);
+      await update();
+      const thread = store.getTask(id)?.parentMessageTs;
+      for (const command of ["assign", "unassign"]) {
+        await handleAppMention(
+          {
+            event: {
+              channel: "C123",
+              ts: command === "assign" ? "30.000" : "31.000",
+              thread_ts: thread,
+              user: "U123",
+              text: `<@UBOT> ${command} <@U456>`,
+            },
+            client,
+            logger: { error: (error: unknown) => assert.fail(String(error)) },
+          },
+          store,
+          "UBOT",
+        );
+        const { sections, prs } = parentCard();
+        assert.deepEqual(prs, [expected]);
+        assert.equal(sections.includes("*Assignees*\n@Second User"), command === "assign");
+      }
     });
   });
 });

@@ -75,10 +75,14 @@ export async function publishWatcherEvent(
     const assignees = store.getTaskAssignees(taskId);
     const notificationAssignees = event.type === "blocked" ? assignees : undefined;
     const assigneeLabels = await resolveSlackAssigneeLabels(client, assignees);
+    const cardEvent =
+      !event.pullRequest && typeof task.pullRequest?.url === "string" && task.pullRequest.url
+        ? { ...event, pullRequest: task.pullRequest }
+        : event;
     const card = buildTaskCard(
       task,
       store.getSelectableStatuses(task.serviceName),
-      event,
+      cardEvent,
       assigneeLabels,
     );
     const summary = JSON.stringify(card);
