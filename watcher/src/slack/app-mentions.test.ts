@@ -89,6 +89,153 @@ describe("Slack status duration", () => {
   });
 });
 
+describe("Slack status ordering", () => {
+  const now = new Date("2026-08-12T11:00:00Z");
+  const startedAt = new Date(2026, 7, 12, 9, 0);
+  const heading = "*Running services (Started at 08/12 09:00)*";
+
+  function task(issueIdentifier: string, serviceName = "service-a", status = "Todo"): Task {
+    return {
+      id: `${serviceName}:${issueIdentifier}`,
+      serviceName,
+      issueIdentifier,
+      title: "Work",
+      status,
+      updatedAt: now.toISOString(),
+    };
+  }
+
+  function assertTodo(tasks: Task[], expected: string) {
+    const links = new Map<string, string>();
+    const todo = buildStatusSummary(tasks, links).split("\n\n")[0];
+    assert.ok(todo.length <= 3_000);
+    assert.equal(todo, expected);
+    assert.equal(buildStatusSummaryBlocks(tasks, links)[0].text?.text, expected);
+  }
+
+  it("orders issue numbers across digit boundaries in text and blocks", () => {
+    const numbers = [1002, 100, 10, 998, 9, 1000];
+    assertTodo(
+      numbers.map((number) => task(`ENG-${number}`)),
+      [
+        "*Todo (6)*",
+        ...[9, 10, 100, 998, 1000, 1002].map((number) => `• [service-a] ENG-${number}: Work`),
+      ].join("\n"),
+    );
+  });
+
+  it("groups by service and then issue key before comparing numbers", () => {
+    assertTodo(
+      [task("ENG-2", "service-b"), task("OPS-12"), task("ENG-10"), task("OPS-3"), task("ENG-9")],
+      [
+        "*Todo (5)*",
+        "• [service-a] ENG-9: Work",
+        "• [service-a] ENG-10: Work",
+        "• [service-a] OPS-3: Work",
+        "• [service-a] OPS-12: Work",
+        "• [service-b] ENG-2: Work",
+      ].join("\n"),
+    );
+  });
+
+  it("compares large numbers after the last hyphen and retains non-issue tasks", () => {
+    const ids = ["A-B-9007199254740993", "watcher:sync", "A-B-9007199254740992"];
+    const tasks = ids.map((id) => task(id));
+    const links = new Map<string, string>();
+    const todo = buildStatusSummary(tasks, links).split("\n\n")[0];
+    assert.equal(buildStatusSummaryBlocks(tasks, links)[0].text?.text, todo);
+    assert.ok(todo.includes("• [service-a] watcher:sync: Work"));
+    assert.deepEqual(
+      todo.split("\n").filter((line) => line.includes("A-B-")),
+      ["• [service-a] A-B-9007199254740992: Work", "• [service-a] A-B-9007199254740993: Work"],
+    );
+  });
+
+  it("keeps the lowest issue numbers when a section exceeds 3,000 characters", () => {
+    const title = "x".repeat(650);
+    const tasks = Array.from({ length: 12 }, (_, i) => ({ ...task(`ENG-${12 - i}`), title }));
+    const expected = [
+      "*Todo (12)*",
+      ...[1, 2, 3, 4].map((number) => `• [service-a] ENG-${number}: ${title}`),
+      "• … 8 more",
+    ].join("\n");
+    assertTodo(tasks, expected);
+  });
+
+  it("keeps each duration and link row with its issue after sorting", () => {
+    const tasks = [10, 9].map((number) => ({
+      ...task(`ENG-${number}`, "service-a", "In Progress"),
+      statusChangedAt: number === 9 ? "2026-08-12T10:55:00Z" : "2026-08-12T09:00:00Z",
+      linkUrl: `linear${number}`,
+      pullRequest: { url: `pr${number}`, number },
+    }));
+    const links = new Map([
+      ["service-a:ENG-9", "slack9"],
+      ["service-a:ENG-10", "slack10"],
+    ]);
+    const context = { serviceNames: ["service-a"], startedAt };
+    const sections = [
+      `${heading}\n• service-a`,
+      "*Todo (0)*\n• None",
+      [
+        "*In Progress (2)*",
+        "• [service-a] ENG-9: Work（この状態で 5 分）",
+        "  <slack9|Slack> | <linear9|Linear> | <pr9|PR#9>",
+        "• [service-a] ENG-10: Work（この状態で 2 時間）",
+        "  <slack10|Slack> | <linear10|Linear> | <pr10|PR#10>",
+      ].join("\n"),
+      "*In Review (0)*\n• None",
+    ];
+    assert.equal(buildStatusSummary(tasks, links, context, now), sections.join("\n\n"));
+    assert.deepEqual(
+      buildStatusSummaryBlocks(tasks, links, context, now).map((block) => block.text?.text),
+      sections,
+    );
+  });
+
+  for (const command of ["status", "status service-b"]) {
+    it(`posts numerically ordered In Review rows for ${command}`, async () => {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const tasks = [101, 99, 100].map((n) => task(`AXL-${n}`, "service-a", "In Review"));
+      tasks.push(...[100, 9, 58].map((n) => task(`AXL-${n}`, "service-b", "In Review")));
+      await handleAppMention(
+        {
+          event: { channel: "C999", ts: "20.000", text: `<@UBOT> ${command}` },
+          client: fakeClient(calls),
+          logger: { error: (error) => assert.fail(String(error)) },
+        },
+        { getTasksForLinearSync: () => tasks } as never,
+        undefined,
+        undefined,
+        { serviceNames: ["service-a", "service-b"], startedAt },
+      );
+      const all = command === "status";
+      const sections = [
+        all ? `${heading}\n• service-a\n• service-b` : `${heading}\n• service-b`,
+        "*Todo (0)*\n• None",
+        "*In Progress (0)*\n• None",
+        [
+          all ? "*In Review (6)*" : "*In Review (3)*",
+          ...(all ? [99, 100, 101].map((n) => `• [service-a] AXL-${n}: Work`) : []),
+          ...[9, 58, 100].map((n) => `• [service-b] AXL-${n}: Work`),
+        ].join("\n"),
+      ];
+      assert.deepEqual(calls, [
+        {
+          method: "postMessage",
+          args: {
+            channel: "C999",
+            text: sections.join("\n\n"),
+            blocks: sections.map((text) => ({ type: "section", text: { type: "mrkdwn", text } })),
+            unfurl_links: false,
+            unfurl_media: false,
+          },
+        },
+      ]);
+    });
+  }
+});
+
 describe("Slack mention commands", () => {
   it("replies to an exact help mention with the available commands", async () => {
     await withStore(async (store) => {
