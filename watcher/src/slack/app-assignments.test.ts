@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { UsersListResponse } from "@slack/web-api";
+
 import { handleAppMention, publishWatcherEvent } from "./app.ts";
 import { fakeClient, withStore } from "./app.test-support.ts";
+import { resolveSlackAssignee } from "./users.ts";
 import { buildTaskCard } from "./views.ts";
 
 describe("Slack assignment commands", () => {
@@ -480,5 +483,135 @@ describe("Slack assignment commands", () => {
         },
       ]);
     });
+  });
+});
+
+describe("Slack assignment by multiword name", () => {
+  const kenjiro = { id: "UKENJIRO", name: "kenjiro", profile: { display_name: "Kenjiro Hino" } };
+
+  function checkCommands(
+    members: UsersListResponse["members"],
+    commands: Array<[ts: string, command: string, assignees: string[], error?: string]>,
+    initial: string[] = [],
+  ) {
+    return withStore(async (store) => {
+      const task = store.upsertTaskFromEvent({
+        type: "started",
+        service: "service-a",
+        issueIdentifier: "ENG-62",
+        state: "In Progress",
+      });
+      store.setParentMessage(task.id, "C123", "10.000", "{}");
+      for (const id of initial) store.assignTask(task.id, id);
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const client = fakeClient(calls, { UKENJIRO: "Kenjiro Hino" });
+      client.users.list = async () => ({ ok: true, members });
+      const logger = { error: (error: unknown) => assert.fail(String(error)) };
+
+      const messages = (method: string) =>
+        calls.filter((call) => call.method === method).map((call) => call.args);
+      for (const [ts, command, expected, error] of commands) {
+        calls.length = 0;
+        const event = {
+          channel: "C123",
+          thread_ts: "10.000",
+          ts,
+          user: "UREQUESTER",
+          text: `<@UBOT> ${command}`,
+        };
+        await handleAppMention({ event, client, logger }, store, "UBOT");
+        assert.deepEqual(store.getTaskAssignees(task.id), expected, command);
+        assert.deepEqual(
+          messages("postMessage"),
+          error ? [{ channel: "C123", thread_ts: "10.000", text: error }] : [],
+        );
+        assert.deepEqual(
+          messages("addReaction"),
+          error ? [] : [{ channel: "C123", name: "white_check_mark", timestamp: ts }],
+        );
+        assert.equal(messages("update").length, error ? 0 : 1);
+      }
+    });
+  }
+
+  it("assigns the full display name and rejects an extra mention", async () => {
+    await checkCommands(
+      [kenjiro, { id: "UOTHER", name: "kenjiro.hino", profile: { display_name: "Kenjiro" } }],
+      [
+        ["20.000", "assign Kenjiro Hino", ["<@UKENJIRO>"]],
+        [
+          "27.000",
+          "assign Kenjiro Hino <@U456>",
+          ["<@UKENJIRO>"],
+          "[error] Usage: <@UBOT> `assign @user-or-group|username|me`",
+        ],
+        [
+          "28.000",
+          "unassign Kenjiro <link> Hino",
+          ["<@UKENJIRO>"],
+          "[error] Usage: <@UBOT> `unassign @user-or-group|username|me`",
+        ],
+      ],
+    );
+  });
+
+  it("unassigns only the matching real name regardless of case", async () => {
+    await checkCommands(
+      [{ id: "UKENJIRO", name: "kenjiro", real_name: "Kenjiro Hino", profile: {} }],
+      [["21.000", "unassign kenjiro HINO", ["<@U456>"]]],
+      ["UKENJIRO", "U456"],
+    );
+  });
+
+  it("matches profile names with @, full-width spaces, or me as part of a name", async () => {
+    await checkCommands(
+      [
+        { id: "UKENJIRO", profile: { real_name: "Kenjiro Hino" } },
+        { id: "UHINO", profile: { display_name: "日野\u3000健次郎" } },
+        { id: "UTOO", name: "me too" },
+      ],
+      [
+        ["22.000", "assign @Kenjiro Hino", ["<@UKENJIRO>"]],
+        ["23.000", "unassign Kenjiro Hino", []],
+        ["24.000", "assign 日野 健次郎", ["<@UHINO>"]],
+        ["25.000", "unassign 日野 健次郎", []],
+        ["26.000", "assign me too", ["<@UTOO>"]],
+      ],
+    );
+  });
+
+  it("normalizes whitespace only for lookup and skips blank names", async () => {
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls, { UKENJIRO: "  Kenjiro\u00a0 Hino ", UBLANK: " " });
+    assert.deepEqual(await resolveSlackAssignee(client, "@\u3000 "), { kind: "invalid" });
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await resolveSlackAssignee(client, "kenjiro   hino"), {
+      kind: "resolved",
+      id: "UKENJIRO",
+    });
+    assert.deepEqual(await resolveSlackAssignee(client, "@Nobody  Here"), {
+      kind: "not-found",
+      name: "Nobody  Here",
+    });
+  });
+
+  it("reports missing and ambiguous names in the task thread", async () => {
+    await checkCommands(
+      [kenjiro, { id: "USECOND", real_name: "kenjiro\t hino" }],
+      [
+        [
+          "24.000",
+          "assign Nobody Here",
+          [],
+          "[error] No active Slack user is named `Nobody Here`. Mention the user with @ instead.",
+        ],
+        [
+          "25.000",
+          "assign Kenjiro Hino",
+          [],
+          "[error] More than one active Slack user is named `Kenjiro Hino`. Mention the user with @ instead.",
+        ],
+      ],
+    );
   });
 });

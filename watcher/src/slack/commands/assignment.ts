@@ -16,7 +16,9 @@ async function resolveCommandAssignee(
   command: "assign" | "unassign",
 ): Promise<string | undefined> {
   const result =
-    args.length === 1 ? await resolveSlackAssignee(client, args[0], event.user) : undefined;
+    args.length === 0 || (args.length > 1 && args.some((arg) => arg.startsWith("<")))
+      ? undefined
+      : await resolveSlackAssignee(client, args.join(" "), event.user);
   if (result?.kind === "resolved") return result.id;
 
   let reason: string;
