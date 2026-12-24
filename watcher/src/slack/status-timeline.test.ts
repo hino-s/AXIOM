@@ -29,6 +29,128 @@ function timelineText(...events: [StatusCardEvent, ...StatusCardEvent[]]) {
   return timeline.text.text;
 }
 
+function localTime(year: number, month: number, day: number, hour: number, minute: number) {
+  return new Date(year, month - 1, day, hour, minute).toISOString();
+}
+
+function expectedBlocks(heading: string, label: string, updatedAt: string, rows: string[]) {
+  return [
+    { type: "section", text: { type: "mrkdwn", text: heading } },
+    {
+      type: "section",
+      fields: [
+        { type: "mrkdwn", text: `*Event*\n${label}` },
+        { type: "mrkdwn", text: `*Updated at*\n\`${updatedAt}\`` },
+      ],
+    },
+    { type: "divider" },
+    { type: "section", text: { type: "mrkdwn", text: ["*Timeline*", ...rows].join("\n") } },
+  ];
+}
+
+it("dates yesterday's transition and keeps Updated at time-only", () => {
+  const blocks = buildStatusCard({
+    events: [
+      transition("Todo", "In Progress", localTime(2026, 8, 16, 9, 30)),
+      transition("Backlog", "Todo", localTime(2026, 8, 15, 18, 0)),
+    ],
+    facts: {},
+  });
+  assert.deepEqual(
+    blocks,
+    expectedBlocks("*Todo → In Progress*", "Updated", "09:30", [
+      "09:30\u2003Todo → In Progress（Todo で 15 時間）",
+      "08/15 18:00\u2003Backlog → Todo",
+    ]),
+  );
+});
+
+it("omits dates throughout the latest local day and pads the previous month and day", () => {
+  assert.equal(
+    timelineText(
+      transition("In Progress", "In Review", localTime(2026, 3, 6, 11, 0)),
+      transition("Todo", "In Progress", localTime(2026, 3, 6, 9, 30)),
+      transition("Backlog", "Todo", localTime(2026, 3, 5, 23, 59)),
+    ),
+    "*Timeline*\n11:00\u2003In Progress → In Review（In Progress で 1 時間）" +
+      "\n09:30\u2003Todo → In Progress（Todo で 9 時間）\n03/05 23:59\u2003Backlog → Todo",
+  );
+});
+
+it("includes the year across local New Year even when only minutes elapsed", () => {
+  assert.equal(
+    timelineText(
+      transition("Todo", "In Progress", localTime(2027, 1, 1, 0, 10)),
+      transition("Backlog", "Todo", localTime(2026, 12, 31, 23, 50)),
+    ),
+    "*Timeline*\n00:10\u2003Todo → In Progress（Todo で 20 分）\n2026/12/31 23:50\u2003Backlog → Todo",
+  );
+});
+
+it("dates the first visible transition relative to the latest unchanged event", () => {
+  const blocks = buildStatusCard({
+    events: [
+      {
+        ...transition("Todo", "Todo", localTime(2026, 8, 17, 8, 0)),
+        source: { type: "automatic", label: "Running" },
+      },
+      transition("Backlog", "Todo", localTime(2026, 8, 16, 10, 0)),
+    ],
+    facts: {},
+  });
+  assert.deepEqual(
+    blocks,
+    expectedBlocks("*Todo*", "Running", "08:00", ["08/16 10:00\u2003Backlog → Todo"]),
+  );
+});
+
+it("dates the recording start only when it falls on another local day", () => {
+  const start = transition("Todo", "Todo", localTime(2026, 8, 16, 7, 0));
+  assert.equal(
+    timelineText(transition("In Progress", "In Progress", localTime(2026, 8, 16, 8, 0)), start),
+    "*Timeline*\n07:00\u2003Todo（記録開始）",
+  );
+  assert.equal(
+    timelineText(transition("In Progress", "In Progress", localTime(2026, 8, 17, 8, 0)), start),
+    "*Timeline*\n08/16 07:00\u2003Todo（記録開始）",
+  );
+});
+
+it("omits dates only where the row or reference time is invalid", () => {
+  const latest = transition("Todo", "Done", localTime(2026, 8, 16, 12, 0));
+  const earlier = localTime(2026, 8, 15, 9, 0);
+  const oldest = transition("New", "Backlog", earlier);
+  assert.equal(
+    timelineText(latest, oldest),
+    "*Timeline*\n12:00\u2003Todo → Done\n08/15 09:00\u2003New → Backlog",
+  );
+  assert.equal(
+    timelineText(latest, transition("Backlog", "Todo", "invalid"), oldest),
+    "*Timeline*\n12:00\u2003Todo → Done\nNaN:NaN\u2003Backlog → Todo\n08/15 09:00\u2003New → Backlog",
+  );
+  assert.equal(
+    timelineText(transition("Todo", "Done", "invalid"), transition("Backlog", "Todo", earlier)),
+    "*Timeline*\nNaN:NaN\u2003Todo → Done\n09:00\u2003Backlog → Todo",
+  );
+});
+
+it("counts the date prefix toward the 2,900 character limit", () => {
+  const latest = localTime(2026, 8, 16, 12, 0);
+  const older = transition("Backlog", "Todo", localTime(2026, 8, 15, 11, 0));
+  const prefix = "12:00\u2003Todo → ";
+  const suffix = "（Todo で 1 日）";
+  const lastRow = "08/15 11:00\u2003Backlog → Todo";
+  const status = "x".repeat(2_900 - `${prefix}${suffix}\n${lastRow}\n`.length);
+  assert.equal(
+    timelineText(transition("Todo", status, latest), older),
+    `*Timeline*\n${prefix}${status}${suffix}\n${lastRow}`,
+  );
+  assert.equal(
+    timelineText(transition("Todo", status + "x", latest), older),
+    `*Timeline*\n${prefix}${status}x${suffix}\n…`,
+  );
+});
+
 it("escapes an unchanged status once in the heading and the recording start", () => {
   const blocks = buildStatusCard({
     events: [transition("A&B <x>", "A&B <x>", "2026-08-15T09:05")],
@@ -434,6 +556,58 @@ async function reloadBlocks(
     else process.env.WATCHER_DASHBOARD_URL = previous;
   }
 }
+
+it("reloads a connection card with a date on every transition from the previous day", async () => {
+  const recovered = {
+    ...storedTimelineEvent(),
+    slackThreadTs: "20.000",
+    fromStatus: "unavailable",
+    toStatus: "available",
+    statusEventLabel: "Recovered",
+    body: "Symphony connection restored",
+    createdAt: localTime(2026, 12, 24, 22, 54),
+  };
+  const retrying = {
+    ...recovered,
+    id: 41,
+    fromStatus: "available",
+    toStatus: "unavailable",
+    statusEventLabel: "Retrying",
+    body: "Retrying Symphony connection",
+    createdAt: localTime(2026, 12, 24, 22, 53),
+  };
+  const store = {
+    getTask: () => ({ id: recovered.taskId, parentChannelId: "C123" }),
+    getLatestDeliveredEventsByType: () => [recovered],
+    getLatestDeliveredStatusChanges: () => [
+      recovered,
+      retrying,
+      { ...recovered, id: 40, createdAt: localTime(2026, 12, 23, 15, 21) },
+      { ...retrying, id: 39, createdAt: localTime(2026, 12, 23, 15, 20) },
+    ],
+    getGitLabTaskEvents: () => [],
+    getLatestEvent: () => undefined,
+  } as unknown as WatcherStore;
+  const updates: unknown[] = [];
+  const client = {
+    chat: { update: async (message: unknown) => updates.push(message) },
+  } as unknown as SlackClient;
+
+  assert.equal(await reloadStatusTimeline(client, store, recovered.taskId), true);
+  assert.deepEqual(updates, [
+    {
+      channel: "C123",
+      ts: "20.000",
+      text: "Symphony connection restored",
+      blocks: expectedBlocks("*unavailable → available*", "Recovered", "22:54", [
+        "22:54\u2003unavailable → available（unavailable で 1 分）",
+        "22:53\u2003available → unavailable（available で 1 日）",
+        "12/23 15:21\u2003unavailable → available（unavailable で 1 分）",
+        "12/23 15:20\u2003available → unavailable",
+      ]),
+    },
+  ]);
+});
 
 it("reloads the recording start without changing the stored fallback text", async () => {
   const anchor = {
