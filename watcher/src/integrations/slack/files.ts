@@ -1,6 +1,9 @@
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_MS = 1_000;
+const MAX_RETRY_AFTER_MS = 10_000;
+const IMF_FIXDATE =
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$/;
 const MAX_SLACK_FILE_BYTES = 25 * 1024 * 1024;
 
 interface SlackFileDownloadOptions {
@@ -115,11 +118,22 @@ function isTransientFetchError(error: unknown): boolean {
 }
 
 function retryDelay(response: Response, fallbackMs: number): number {
-  const retryAfterHeader = response.headers.get("retry-after");
-  if (retryAfterHeader === null) return fallbackMs;
+  const retryAfter = response.headers.get("retry-after")?.trim();
+  if (!retryAfter) return fallbackMs;
 
-  const retryAfter = Number(retryAfterHeader);
-  return Number.isFinite(retryAfter) ? retryAfter * 1_000 : fallbackMs;
+  let delayMs: number;
+  if (/^[0-9]+$/.test(retryAfter)) {
+    delayMs = Number(retryAfter) * 1_000;
+  } else if (IMF_FIXDATE.test(retryAfter)) {
+    const retryAt = Date.parse(retryAfter);
+    if (Number.isNaN(retryAt)) return fallbackMs;
+    delayMs = Math.max(0, retryAt - Date.now());
+  } else {
+    return fallbackMs;
+  }
+
+  if (delayMs > MAX_RETRY_AFTER_MS) throw new SlackFileHttpError(response.status);
+  return delayMs;
 }
 
 export class SlackFileHtmlError extends Error {
