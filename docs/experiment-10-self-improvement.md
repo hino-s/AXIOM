@@ -660,7 +660,7 @@ AXL-73（`ticket33`: 「Next task」の返信でリンクのプレビュー（un
 ### AXL-77: `status <ISSUE-ID>` での課題の照会（機能の追加、初回合格）
 
 - 内容: Slack でボットに `status AXL-51` のように課題番号を 1 つ渡すと、追跡しているサービスの中からその課題を探し、今の状態、その状態になってからの経過時間、タスクのスレッド・Linear・PR へのリンクを返す。今の `status` は Todo・In Progress・In Review の 3 つの状態のタスクしか出さず、課題番号を渡すと使い方の案内が返るだけだった（`ticket37`）。変更したのは `watcher/src/slack/commands/status.ts`（+81/−31）と `app-mentions.test.ts`（+273/−0）の 2 ファイル（`git diff --numstat f0062b8 ad23a58`）。
-- 欠陥の修正ではなく機能の追加にした理由: 変更可能な範囲のコードに、実地で起きている欠陥が見つからなかったため。AXL-76 の設計で、ライブの出力（journal id ≤ 1348）を調べた結果、選んだもの（AXL-76）のほかに残るカードや一覧の問題は、保護されたテストが今の動きを固定しているか、運用の設定か、変更可能な範囲の外だった（`backlog-notes.md` の AXL-76 の節の最後の判定）。AXL-77 の設計はこれを受けて機能を選んだ（同じファイルの AXL-77 の節に `Chosen: AXL-77 (feature)`）。チケットには、journal id ≤ 1366 の時点で 65 件のタスクのうち Todo・In Progress・In Review のものは 0 件で、今の `status` では 3 つの欄がすべて `• None` になることを、使う人にとっての価値として書いた。
+- 欠陥の修正ではなく機能の追加にした理由（範囲を限った判断）: AXL-76 の設計で Hermes の設計の担当が調べたのは、ライブの状態カードと `status` の一覧の出力（journal id ≤ 1348）だけである。その範囲で、選んだもの（AXL-76）のほかに残った項目は、保護されたテストが今の動きを固定しているもの、運用の設定、変更可能な範囲の外のもの、頻度が低いもの、価値が低いもの、実際には価値がないものに分けられ、チケットにはしなかった（`backlog-notes.md` の AXL-76 の節）。このうち価値が低い・実際には価値がないとしたものには、変更可能な表示のコードで実地に見える項目もある。Codex の利用上限での一時停止がスレッドの状態カードに出ないこと（価値が低い。親のタスクカードに Retrying とエラーが出る）、利用上限のエラーの文面の時刻が UTC の ISO 形式であること（Symphony の自由な文面で、Watcher での書き換えは推測になるので価値が低い）、MR 欄に MR へのリンクがないこと（要件にある lab GitLab の URL は Slack の利用者から届かないので、実際には価値がない）である。したがって「変更可能なコードに実地の欠陥がない」とは言えず、言えるのは「その範囲で、ほかに優先してチケットにする欠陥を選ばなかった」ことだけである。調べていない部分（カードと一覧以外の出力、ライブで起きていない入力）に欠陥がないことは確かめていない。AXL-77 の設計はこれを受けて機能を選んだ（同じファイルの AXL-77 の節に `Chosen: AXL-77 (feature)`）。チケットには、journal id ≤ 1366 の時点で 65 件のタスクのうち Todo・In Progress・In Review のものは 0 件で、今の `status` では 3 つの欄がすべて `• None` になることを、使う人にとっての価値として書いた。
 - 起票前の確認: 参照実装 8/8、独立の別実装 8/8、変更前の main 0/8、期待結果名 199 件、base `f0062b8`（作業記録の 01:51）。起票後に人も Hermes も受け入れテストやチケットに手を入れていない。
 
 | journal id | 時刻（JST） | 出来事                                                                                                                                                          |
@@ -678,12 +678,12 @@ AXL-73（`ticket33`: 「Next task」の返信でリンクのプレビュー（un
 
 - AXL-77 のポリシーは `watcher/src/slack/app-mentions.test.ts` を変更可能にした（AXL-68〜76 では回帰テスト。それ以前は AXL-44・46・58・67 で変更可能だった）。差分は +273/−0 で、削除の行はない。追加だけであることは、これまでと同じく Hermes の統合前の静的レビューだけが確かめる。
 - 期待結果名は AXL-76 の 156 件から 199 件になった。外れたのは `app-mentions.test.ts` の 4 件（`Slack help replies`、`Slack mention commands`、`Slack status duration`、`Slack status ordering`）、回帰に戻ったのは `status-timeline.test.ts` の 47 件である（ポリシーの `runner.regressionNames` を多重集合として比べ、名前が `f0062b8` のそれぞれのファイルにあることを確かめた）。AXL-77 では `app-mentions.test.ts` の 4 件が回帰で守られていない。
-- 既知の限界: `help` の文言と `status` の使い方の案内は、新しい `status <ISSUE-ID>` の形に触れていない。`app-mentions.test.ts` の保護されたテスト（help の行を完全に比べるテストと、`status` の使い方の案内の表）がその文言を固定しており、`views/help.ts` は 2 つ目のソースファイルになるので、チケットでは「`help` の文言は変えない」とした（`ticket37`、`backlog-notes.md` の AXL-77 の節）。使う人がこの形を知る手段は今のところない。必要なら Hermes の後続作業になる。
+- 既知の限界: `help` の文言と `status` の使い方の案内は、新しい `status <ISSUE-ID>` の形に触れていない。AXL-77 では `app-mentions.test.ts` は変更可能なパスに入っていたので、保護された回帰テストが止めたのではない。理由は 2 つある。(1) `help` の文言は `watcher/src/slack/views/help.ts` にあり、これは AXL-77 のポリシーの変更可能なパスの外である。パスの外の変更は検証器とゲートが拒否する。(2) `status` の使い方の案内の文言は変更可能な `commands/status.ts` にあるが、`ticket37` は使い方の案内を変えないこと、`app-mentions.test.ts` の既存のテストの中身と期待値（help の行と使い方の案内を完全に比べるテストを含む）を変えないことを決まりとしていた。この決まりは検証器もゲートも確かめず、Hermes の統合前の静的レビューだけが確かめる。`app-mentions.test.ts` は、ほかのポリシー（AXL-68〜76）では回帰テストとして保護されている。使う人がこの形を知る手段は今のところない。変えるなら、`views/help.ts` を変更可能なパスに入れるチケットか、Hermes の後続作業になる。
 
 ### lab main の同期とループの停止
 
 - Hermes が `sync-lab-main.mjs` で lab project 2 の main を `ebbb9e2` に早送りした（lab GitLab の push の記録で 02:01:41、MR のない main への push）。作業記録の 02:01 の行に、同じ行で `lab main now ebbb9e242340c1ee1b69ad5ff6a33a1134a9508a` と書いてある。前の節と同じ理由で、`human-interventions.jsonl` には行を立てていない。
-- 01:46 に、ユーザーが「AXL-77 が終わったら一旦止めて」と指示した（作業記録の 01:46）。Hermes はこれに従い、AXL-77 の統合の後、AXL-78 の設計も起票もしていない（作業記録の 02:01 の行に「Cycle STOPPED per user; no AXL-78」）。journal id ≤ 1384 の行はすべて AXL-77 までのもので、02:02 の両インスタンスの状態 API は `running`・`retrying` が空で、一時停止もない。**自己改善のループは、ユーザーの指示で AXL-77 の後に止まっている。** 止めたのはユーザーの判断で、AXIOM の不具合によるものではない。
+- 01:46 に、ユーザーが「AXL-77 が終わったら一旦止めて」と指示した（作業記録の 01:46）。Hermes はこれに従い、AXL-77 の統合の後、AXL-78 の設計も起票もしていない（作業記録の 02:01 の行に「Cycle STOPPED per user; no AXL-78」）。journal id ≤ 1384 の行はすべて AXL-77 までのもので、新しいタスクの行はない。実行中のものがないことは、`axiom-auto-deploy.timer` が 02:02:22 に Watcher を再起動したこと（このスクリプトは両インスタンスの `running`・`retrying` が空のときだけ再起動する、`auto-deploy.log`）と、Hermes が 02:08 に読んだ両インスタンスの状態 API（`running`・`retrying` が空、一時停止なし）とに合う。**自己改善のループは、ユーザーの指示で AXL-77 の後に止まっている。** 止めたのはユーザーの判断で、AXIOM の不具合によるものではない。
 
 ### 指標（journal id ≤ 1384）
 
