@@ -72,7 +72,7 @@ export function buildTaskCard(
       ? `${displayTitle}. Assigned to ${displayedAssignees.join(" ")}`
       : displayTitle;
   return {
-    text: fallbackText,
+    text: escapeSlack(fallbackText),
     metadata: {
       event_type: "watcher_task",
       event_payload: { task_id: task.id },
