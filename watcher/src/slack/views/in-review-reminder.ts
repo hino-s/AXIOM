@@ -12,20 +12,38 @@ export function buildInReviewReminder(
   status: string,
   afterDays: number,
 ): string {
-  const entriesByAssignee = new Map<string, InReviewReminderEntry[]>();
-  for (const entry of entries) {
-    const assignees = entry.assignees.length > 0 ? entry.assignees : ["Unassigned"];
-    for (const assignee of assignees) {
-      const assignedEntries = entriesByAssignee.get(assignee) ?? [];
-      assignedEntries.push(entry);
-      entriesByAssignee.set(assignee, assignedEntries);
+  const linesByAssignee = new Map<string, string[]>();
+  const unassigned: string[] = [];
+  const sorted = entries.toSorted((left, right) =>
+    compareIssueIdentifiers(left.issueIdentifier, right.issueIdentifier),
+  );
+  for (const entry of sorted) {
+    const line = `  ◦ ${taskLink(entry)}`;
+    if (entry.assignees.length === 0) unassigned.push(line);
+    for (const assignee of entry.assignees) {
+      const group = linesByAssignee.get(assignee) ?? [];
+      group.push(line);
+      linesByAssignee.set(assignee, group);
     }
   }
-  const lines = [...entriesByAssignee].flatMap(([assignee, assignedEntries]) => [
-    `• ${assignee}`,
-    ...assignedEntries.map((entry) => `  ◦ ${taskLink(entry)}`),
-  ]);
+  const lines = [...linesByAssignee].flatMap(([assignee, group]) => [`• ${assignee}`, ...group]);
+  if (unassigned.length > 0) lines.push("• Unassigned", ...unassigned);
   return [`*Tasks in ${escapeSlack(status)} for ${afterDays}+ days*`, ...lines].join("\n");
+}
+
+function compareIssueIdentifiers(left: string, right: string): number {
+  if (left === right) return 0;
+  const pattern = /^(.+)-(\d+)$/s;
+  const leftMatch = pattern.exec(left);
+  const rightMatch = pattern.exec(right);
+  if (!leftMatch && !rightMatch) return left < right ? -1 : 1;
+  if (!leftMatch) return 1;
+  if (!rightMatch) return -1;
+
+  const [, leftKey, leftNumber] = leftMatch;
+  const [, rightKey, rightNumber] = rightMatch;
+  if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+  return Number(BigInt(leftNumber) - BigInt(rightNumber));
 }
 
 function taskLink({ issueIdentifier, title, threadLink }: InReviewReminderEntry): string {
