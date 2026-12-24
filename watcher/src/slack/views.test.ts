@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { TASK_STATUS_ACTION_ID, taskIdFromBlockId } from "./interactions.ts";
+import { buildStatusCard } from "./status-timeline.ts";
 import {
   buildStatusChangedMessage,
   buildStatusSummary,
@@ -11,6 +12,7 @@ import {
   buildThreadMessageBlocks,
   dashboardProofUrl,
   formatMergeRequestField,
+  formatParentPullRequestField,
   replaceTaskCardAssignees,
   STATUS_SUMMARY_STATUSES,
   type MergeRequestFact,
@@ -432,6 +434,99 @@ describe("Slack rendering", () => {
       card.text,
       "[service-a] A &lt; B. Assigned to @UHIROPPY @Tom &amp; Jerry @SXXXXXXXX",
     );
+  });
+
+  describe("Slack link labels", () => {
+    const issueUrl = "https://linear.app/acme/issue/ENG-65/example";
+    const prUrl = "https://github.com/acme/example/pull/42";
+    const issue = {
+      ...task,
+      id: "service-a:ENG-65",
+      issueIdentifier: "ENG-65",
+      title: "Merge | <deploy> & _verify_",
+    };
+
+    function heading(card: TaskCard) {
+      assert.equal(card.blocks[0].type, "section");
+      return (card.blocks[0] as SectionBlock).text?.text;
+    }
+
+    function prFields(blocks: TaskCard["blocks"] | ReturnType<typeof buildStatusCard>) {
+      return blocks
+        .filter((block): block is SectionBlock => block.type === "section")
+        .flatMap((block) => [block.text, ...(block.fields ?? [])])
+        .map((field) => field?.text)
+        .filter((text) => text?.startsWith("*PR"));
+    }
+
+    it("replaces pipes in a linked heading and preserves them in notification text", () => {
+      const linked = { ...issue, linkUrl: issueUrl };
+      const expected = `*<${issueUrl}|[service-a] Merge ｜ &lt;deploy&gt; &amp; _verify_>*`;
+      const card = buildTaskCard(linked, []);
+      assert.equal(heading(card), expected);
+      assert.equal(card.text, "[service-a] Merge | &lt;deploy&gt; &amp; _verify_");
+
+      const assigned = buildTaskCard(linked, [], undefined, ["@Tom | Jerry"]);
+      assert.equal(heading(assigned), expected);
+      assert.equal(
+        assigned.text,
+        "[service-a] Merge | &lt;deploy&gt; &amp; _verify_. Assigned to @Tom | Jerry",
+      );
+    });
+
+    it("escapes every pipe in the prefix, service and title for an event link", () => {
+      const card = buildTaskCard(
+        { ...issue, serviceName: "ops|a", title: "A|B|C" },
+        [],
+        { type: "started", service: "ops|a", issueIdentifier: issue.issueIdentifier, issueUrl },
+        [],
+        { titlePrefix: "Replay|1" },
+      );
+      assert.equal(heading(card), `*<${issueUrl}|Replay｜1 [ops｜a] A｜B｜C>*`);
+    });
+
+    it("keeps pipes in an unlinked heading while escaping Slack markup", () => {
+      const card = buildTaskCard({ ...issue, title: "A | B & <C>" }, []);
+      assert.equal(heading(card), "*[service-a] A | B &amp; &lt;C&gt;*");
+    });
+
+    it("escapes the PR title once on the task card", () => {
+      const card = buildTaskCard(issue, [], {
+        type: "updated",
+        service: issue.serviceName,
+        issueIdentifier: issue.issueIdentifier,
+        pullRequest: { url: prUrl, number: 42, title: "Fix | <@U999> & >" },
+      });
+      const expected = `*PR#42*\n<${prUrl}|Fix ｜ &lt;@U999&gt; &amp; &gt;>`;
+      assert.deepEqual(prFields(card.blocks), [expected]);
+    });
+
+    it("escapes repeated pipes in the status card PR title", () => {
+      const blocks = buildStatusCard({
+        events: [
+          {
+            fromStatus: "Todo",
+            toStatus: "In Progress",
+            occurredAt: issue.updatedAt,
+            source: { type: "automatic", label: "Started" },
+          },
+        ],
+        facts: { pullRequest: { url: prUrl, number: 42, title: "a|b|c & <d>" } },
+      });
+      assert.deepEqual(prFields(blocks), [`*PR#42*\n<${prUrl}|a｜b｜c &amp; &lt;d&gt;>`]);
+    });
+
+    it("trims PR titles and preserves the number and title fallbacks", () => {
+      assert.equal(
+        formatParentPullRequestField({ url: prUrl, title: "  Fix | deploy  " }),
+        `*PR#42*\n<${prUrl}|Fix ｜ deploy>`,
+      );
+      const url = "https://github.com/acme/example";
+      assert.equal(
+        formatParentPullRequestField({ url, title: "  " }),
+        `*PR*\n<${url}|View pull request>`,
+      );
+    });
   });
 
   describe("task card assignees", () => {

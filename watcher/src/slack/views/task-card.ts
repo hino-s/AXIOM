@@ -1,7 +1,7 @@
 import type { Task } from "../../domain/task.ts";
 import type { WatcherEvent } from "../../domain/watcher-event.ts";
 import { TASK_STATUS_ACTION_ID, taskBlockId } from "../interactions.ts";
-import { capitalize, escapeSlack, isPresent } from "../view-formatting.ts";
+import { capitalize, escapeSlack, escapeSlackLinkLabel, isPresent } from "../view-formatting.ts";
 import {
   buildFieldSections,
   buildTextSection,
@@ -45,7 +45,7 @@ export function buildTaskCard(
     .filter(isPresent)
     .join(" ");
   const linkedTitle = issueUrl
-    ? `<${issueUrl}|${escapeSlack(displayTitle)}>`
+    ? `<${issueUrl}|${escapeSlackLinkLabel(displayTitle)}>`
     : escapeSlack(displayTitle);
   const selectOptions = configuredStatuses.map((name) => ({
     text: { type: "plain_text", text: name },
