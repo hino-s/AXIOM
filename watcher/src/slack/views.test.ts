@@ -11,8 +11,11 @@ import {
   buildThreadMessageBlocks,
   dashboardProofUrl,
   formatMergeRequestField,
+  replaceTaskCardAssignees,
   STATUS_SUMMARY_STATUSES,
   type MergeRequestFact,
+  type SectionBlock,
+  type TaskCard,
   type VerificationFact,
 } from "./views.ts";
 
@@ -429,6 +432,90 @@ describe("Slack rendering", () => {
       card.text,
       "[service-a] A &lt; B. Assigned to @UHIROPPY @Tom &amp; Jerry @SXXXXXXXX",
     );
+  });
+
+  describe("task card assignees", () => {
+    const started = {
+      type: "started",
+      service: task.serviceName,
+      issueIdentifier: task.issueIdentifier,
+      state: task.status,
+    } as const;
+    const label = "*Assignees*\n";
+
+    function assigneesField(card: TaskCard): string {
+      const fields = card.blocks
+        .filter((block): block is SectionBlock => block.type === "section")
+        .flatMap((block) => [block.text, ...(block.fields ?? [])])
+        .filter((field) => field?.text.startsWith(label));
+      assert.equal(fields.length, 1);
+      assert.ok(fields[0]);
+      return fields[0].text;
+    }
+
+    it("escapes display names in order and escapes the fallback only once", () => {
+      const card = buildTaskCard(task, [], undefined, ["@Tom & Jerry", "@R&D <ops>"]);
+      assert.equal(assigneesField(card), "*Assignees*\n@Tom &amp; Jerry @R&amp;D &lt;ops&gt;");
+
+      const single = buildTaskCard(task, [], undefined, ["@Tom & Jerry"]);
+      assert.equal(assigneesField(single), "*Assignees*\n@Tom &amp; Jerry");
+      assert.equal(
+        single.text,
+        "[service-a] Build the Slack control plane. Assigned to @Tom &amp; Jerry",
+      );
+
+      const literal = buildTaskCard(task, [], undefined, ["@Tom &amp; Jerry"]);
+      assert.equal(assigneesField(literal), "*Assignees*\n@Tom &amp;amp; Jerry");
+    });
+
+    it("converts user and group mentions before escaping the field beside the event", () => {
+      const names = ["<@UHIROPPY>", "<!subteam^SXXXXXXXX>", "@A<B"];
+      const card = buildTaskCard(task, [], started, names);
+      assert.equal(assigneesField(card), "*Assignees*\n@UHIROPPY @SXXXXXXXX @A&lt;B");
+
+      const plain = buildTaskCard(task, [], undefined, ["<@UCREATOR>", "@hiroppy"]);
+      assert.equal(assigneesField(plain), "*Assignees*\n@UCREATOR @hiroppy");
+    });
+
+    it("renders broadcast and labeled user mentions as literal text", () => {
+      const card = buildTaskCard(task, [], undefined, ["<!channel>", "<@UHIROPPY|hiroppy>"]);
+      assert.equal(assigneesField(card), "*Assignees*\n&lt;!channel&gt; &lt;@UHIROPPY|hiroppy&gt;");
+      assert.doesNotMatch(JSON.stringify(card.blocks), /<!channel>|<@UHIROPPY/);
+    });
+
+    it("fits the longest prefix of whole escaped names into 2,000 characters", () => {
+      const ids = Array.from({ length: 200 }, (_, index) => String(index).padStart(4, "0"));
+      const names = ids.map((id) => `@<&>${id}`);
+      const escaped = ids.map((id) => `@&lt;&amp;&gt;${id}`);
+      const card = buildTaskCard(task, [], started, names);
+      const field = assigneesField(card);
+      const shown = field.slice(label.length).split(" ");
+
+      assert.ok(field.length <= 2_000);
+      assert.deepEqual(shown, escaped.slice(0, shown.length));
+      assert.ok(shown.length < names.length);
+      assert.ok(field.length + 1 + escaped[shown.length].length > 2_000);
+      const original = buildTaskCard(task, [], started, ["@old"]);
+      assert.equal(assigneesField(replaceTaskCardAssignees(original, names)), field);
+    });
+
+    it("counts the separator and stops at the first name that would overflow", () => {
+      const padding = "x".repeat(2_000 - label.length - " &amp;".length);
+      const exact = buildTaskCard(task, [], undefined, [padding, "&"]);
+      assert.equal(assigneesField(exact), `${label}${padding} &amp;`);
+      const over = replaceTaskCardAssignees(exact, [padding, "&x", "a"]);
+      assert.equal(assigneesField(over), label + padding);
+    });
+
+    it("inserts, replaces and removes escaped names without changing the rest of the card", () => {
+      const card = buildTaskCard(task, ["In Progress"], started);
+      const inserted = replaceTaskCardAssignees(card, ["@Tom & Jerry"]);
+      assert.equal(assigneesField(inserted), "*Assignees*\n@Tom &amp; Jerry");
+      const updated = replaceTaskCardAssignees(inserted, ["<@UHIROPPY>", "@R&D <ops>"]);
+      assert.equal(assigneesField(updated), "*Assignees*\n@UHIROPPY @R&amp;D &lt;ops&gt;");
+      assert.equal(updated.text, card.text);
+      assert.deepEqual(replaceTaskCardAssignees(updated, []), card);
+    });
   });
 
   it("escapes literal entities and preserves pipes and underscores in the fallback", () => {
