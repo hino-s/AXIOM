@@ -245,6 +245,70 @@ describe("Slack assignment commands", () => {
     });
   });
 
+  for (const [name, existingLength, target, added] of [
+    ["accepts a user at 1988 characters", 1_980, "<@U123>", "<@U123>"],
+    ["accepts a group at 1988 characters", 1_972, "<!subteam^S123|@team>", "<!subteam^S123>"],
+    ["rejects a user at 1989 characters", 1_981, "<@U123>", null],
+  ] as const) {
+    it(name, async () => {
+      await withStore(async (store) => {
+        const task = store.upsertTaskFromEvent({
+          type: "started",
+          service: "service-a",
+          issueIdentifier: "ENG-66",
+          state: "In Progress",
+        });
+        store.setParentMessage(task.id, "C123", "10.000", "{}");
+        const existingId = `U${"X".repeat(existingLength - 4)}`;
+        store.assignTask(task.id, existingId);
+        const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+
+        await handleAppMention(
+          {
+            event: {
+              channel: "C123",
+              thread_ts: "10.000",
+              ts: "20.000",
+              user: "UREQUESTER",
+              text: `<@UBOT> assign ${target}`,
+            },
+            client: fakeClient(calls),
+            logger: { error: (error: unknown) => assert.fail(String(error)) },
+          },
+          store,
+          "UBOT",
+        );
+
+        const assignees = store.getTaskAssignees(task.id);
+        if (added === null) {
+          assert.deepEqual(assignees, [`<@${existingId}>`]);
+          assert.deepEqual(calls, [
+            {
+              method: "postMessage",
+              args: {
+                channel: "C123",
+                thread_ts: "10.000",
+                text: "[error] Cannot assign <@U123>: task assignees reached Slack's text limit.",
+              },
+            },
+          ]);
+          return;
+        }
+
+        assert.deepEqual(assignees.toSorted(), [`<@${existingId}>`, added].toSorted());
+        const methods = calls.map(({ method }) => method);
+        assert.deepEqual(methods, ["update", "addReaction"]);
+        assert.equal(calls[0].args.channel, "C123");
+        assert.equal(calls[0].args.ts, "10.000");
+        assert.deepEqual(calls[1].args, {
+          channel: "C123",
+          name: "white_check_mark",
+          timestamp: "20.000",
+        });
+      });
+    });
+  }
+
   it("rejects an assignment that would exceed Slack's mention field limit", async () => {
     await withStore(async (store) => {
       const task = store.upsertTaskFromEvent({

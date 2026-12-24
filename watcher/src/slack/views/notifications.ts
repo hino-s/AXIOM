@@ -56,7 +56,7 @@ export function buildRelatedIssuesMessageBlocks(issues: RelatedIssue[]): Section
 
 function formatRelatedIssue(issue: RelatedIssue): string {
   const label = [issue.identifier, issue.title].filter(isPresent).join(": ");
-  return issue.url ? `<${issue.url}|${escapeSlack(label)}>` : escapeSlack(label);
+  return issue.url ? `<${issue.url}|${escapeSlackLinkLabel(label)}>` : escapeSlack(label);
 }
 
 function buildNotificationBlocks(headline: string, fields: string[]): SectionBlock[] {
