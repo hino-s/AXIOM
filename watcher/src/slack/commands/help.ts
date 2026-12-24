@@ -13,6 +13,7 @@ export async function handleHelpCommand({
 
   await client.chat.postMessage({
     channel: event.channel,
+    ...(event.threadTs !== undefined ? { thread_ts: event.threadTs } : {}),
     text: buildHelpMessage(botName),
     blocks: buildHelpMessageBlocks(botName),
   });
