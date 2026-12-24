@@ -3,7 +3,7 @@ import { isGitLabSha } from "../../domain/gitlab-reconciliation.ts";
 import type { Task } from "../../domain/task.ts";
 import type { WatcherEvent } from "../../domain/watcher-event.ts";
 import { EVENT_LABELS } from "./help.ts";
-import { escapeSlack, isPresent, truncate } from "../view-formatting.ts";
+import { escapeSlack, escapeSlackLinkLabel, isPresent, truncate } from "../view-formatting.ts";
 
 const MAX_THREAD_BODY_LENGTH = 2_500;
 const MAX_ERROR_LENGTH = 180;
@@ -78,7 +78,7 @@ export function truncateThreadBody(body: string): string {
 
 export function formatParentPullRequestField(pullRequest: PullRequest): string {
   const title = pullRequest.title?.trim() || "View pull request";
-  return `*${pullRequestLabel(pullRequest)}*\n<${pullRequest.url}|${escapeSlack(title)}>`;
+  return `*${pullRequestLabel(pullRequest)}*\n<${pullRequest.url}|${escapeSlackLinkLabel(title)}>`;
 }
 
 export function dashboardProofUrl(
