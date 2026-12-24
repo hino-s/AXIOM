@@ -236,6 +236,8 @@ async function postRelatedIssues(
       thread_ts: closedMessageTs,
       text: buildRelatedIssuesMessage(relatedIssues),
       blocks: buildRelatedIssuesMessageBlocks(relatedIssues),
+      unfurl_links: false,
+      unfurl_media: false,
     });
   } catch (error) {
     console.error("Failed to post related issues:", error);

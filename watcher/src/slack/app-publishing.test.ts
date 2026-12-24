@@ -4,10 +4,12 @@ import { describe, it } from "node:test";
 import type { KnownBlock } from "@slack/web-api";
 
 import type { PullRequest } from "../domain/github.ts";
+import type { WatcherEvent } from "../domain/watcher-event.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import { publishTaskActivities } from "../watcher/task-activity.ts";
 import { handleAppMention, publishWatcherEvent } from "./app.ts";
 import { fakeClient, withStore } from "./app.test-support.ts";
+import type { SlackClient } from "./client-types.ts";
 
 describe("Slack event publishing", () => {
   it("updates one parent while suppressing routine lifecycle thread noise", async () => {
@@ -505,6 +507,231 @@ describe("Slack event publishing", () => {
         calls.filter(({ method }) => method === "update").map(({ args }) => args.ts),
         ["1.000", "2.000", "1.000"],
       );
+    });
+  });
+});
+
+describe("Next task replies", () => {
+  const deploy = {
+    identifier: "ENG-63",
+    title: "Deploy the merged change",
+    url: "https://linear.app/example/issue/ENG-63/deploy",
+  };
+  const verify = {
+    identifier: "ENG-64",
+    title: "Verify production",
+    url: "https://linear.app/example/issue/ENG-64/verify",
+  };
+  const deployLink =
+    "<https://linear.app/example/issue/ENG-63/deploy|ENG-63: Deploy the merged change>";
+  const verifyLink = "<https://linear.app/example/issue/ENG-64/verify|ENG-64: Verify production>";
+  const task = { service: "service-a", issueIdentifier: "ENG-62", issueTitle: "Merge the change" };
+  const started = {
+    ...task,
+    type: "started" as const,
+    resolvedState: "In Progress",
+    resolvedStateType: "started",
+  };
+  const completed = {
+    ...task,
+    type: "updated" as const,
+    resolvedState: "Done",
+    resolvedStateType: "completed",
+  };
+
+  function setup(store: WatcherStore) {
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client: SlackClient = fakeClient(calls);
+    const publish = (event: WatcherEvent) => publishWatcherEvent(client, store, "C123", event);
+
+    function posts(prefix: string) {
+      return calls
+        .filter(({ method }) => method === "postMessage")
+        .map(({ args }, index) => ({ args, ts: `${index + 1}.000` }))
+        .filter(({ args }) => String(args.text).startsWith(prefix));
+    }
+
+    function nextTask() {
+      const replies = posts("Next task");
+      assert.equal(replies.length, 1);
+      const { args } = replies[0];
+      assert.equal(args.unfurl_links, false);
+      assert.equal(args.unfurl_media, false);
+      return args;
+    }
+
+    return { client, publish, posts, nextTask };
+  }
+
+  it("keeps both linked issues in one reply under the Task closed message", async () => {
+    await withStore(async (store) => {
+      const { publish, posts, nextTask } = setup(store);
+      await publish(started);
+      await publish({ ...completed, relatedIssues: [deploy, verify] });
+
+      const closed = posts("Task closed");
+      assert.equal(closed.length, 1);
+      assert.equal(Object.hasOwn(closed[0].args, "thread_ts"), false);
+      assert.equal(closed[0].args.unfurl_links, false);
+      assert.equal(closed[0].args.unfurl_media, false);
+      const reply = nextTask();
+      assert.equal(reply.thread_ts, closed[0].ts);
+      assert.equal(reply.text, `Next task | ${deployLink} | ${verifyLink}`);
+    });
+  });
+
+  it("sends exactly the threaded Slack payload for a single link", async () => {
+    await withStore(async (store) => {
+      const { publish, posts } = setup(store);
+      await publish(started);
+      await publish({ ...completed, relatedIssues: [deploy] });
+
+      const closed = posts("Task closed");
+      assert.equal(closed.length, 1);
+      const replies = posts("Next task");
+      assert.equal(replies.length, 1);
+      assert.deepEqual(replies[0].args, {
+        channel: "C123",
+        thread_ts: closed[0].ts,
+        text: `Next task | ${deployLink}`,
+        blocks: [
+          { type: "section", text: { type: "mrkdwn", text: "*Next task*" } },
+          { type: "section", text: { type: "mrkdwn", text: deployLink } },
+        ],
+        unfurl_links: false,
+        unfurl_media: false,
+      });
+    });
+  });
+
+  const unlinked = { identifier: "ENG-69", title: "C | D & <E>", url: null };
+  for (const scenario of [
+    {
+      name: "mixed links and plain text",
+      event: { ...completed, relatedIssues: [{ ...deploy, title: "A | B" }, unlinked] },
+      text: "Next task | <https://linear.app/example/issue/ENG-63/deploy|ENG-63: A ｜ B> | ENG-69: C | D &amp; &lt;E&gt;",
+    },
+    {
+      name: "plain text only",
+      event: { ...completed, relatedIssues: [unlinked] },
+      text: "Next task | ENG-69: C | D &amp; &lt;E&gt;",
+    },
+    ...["Canceled", "Duplicate"].map((resolvedState) => ({
+      name: resolvedState,
+      event: {
+        ...completed,
+        resolvedState,
+        resolvedStateType: resolvedState.toLowerCase(),
+        relatedIssues: [verify],
+      },
+      text: `Next task | ${verifyLink}`,
+    })),
+  ]) {
+    it(`disables previews for ${scenario.name}`, async () => {
+      await withStore(async (store) => {
+        const { publish, nextTask } = setup(store);
+        await publish(started);
+        await publish(scenario.event);
+        assert.equal(nextTask().text, scenario.text);
+      });
+    });
+  }
+
+  for (const count of [48, 50]) {
+    it(`shows up to 48 links without previews for ${count} issues`, async () => {
+      await withStore(async (store) => {
+        const { publish, nextTask } = setup(store);
+        const relatedIssues = Array.from({ length: count }, (_, index) => ({
+          identifier: `ENG-${100 + index}`,
+          title: "Follow up",
+          url: `https://linear.app/example/issue/ENG-${100 + index}/follow-up`,
+        }));
+        await publish(started);
+        await publish({ ...completed, relatedIssues });
+
+        const blocks = nextTask().blocks as Array<{ text: { text: string } }>;
+        assert.equal(blocks.length, count === 48 ? 49 : 50);
+        assert.equal(blocks[0].text.text, "*Next task*");
+        assert.match(blocks[48].text.text, /ENG-147/);
+        if (count === 50) assert.equal(blocks[49].text.text, "_and 2 more…_");
+      });
+    });
+  }
+
+  it("skips closure notifications when the first event is already terminal", async () => {
+    await withStore(async (store) => {
+      const { publish, posts } = setup(store);
+      await publish({ ...completed, relatedIssues: [deploy] });
+      assert.equal(posts("Task closed").length, 0);
+      assert.equal(posts("Next task").length, 0);
+    });
+  });
+
+  it("skips repeated closures and closures without related issues", async () => {
+    await withStore(async (store) => {
+      const { publish, posts, nextTask } = setup(store);
+      await publish(started);
+      await publish({ ...completed, relatedIssues: [deploy] });
+      await publish({ ...completed, relatedIssues: [deploy, verify] });
+      await publish({ ...started, issueIdentifier: "ENG-70" });
+      await publish({ ...completed, issueIdentifier: "ENG-70" });
+      await publish({ ...started, issueIdentifier: "ENG-71" });
+      await publish({ ...completed, issueIdentifier: "ENG-71", relatedIssues: [] });
+
+      assert.equal(posts("Task closed").length, 3);
+      assert.equal(nextTask().text, `Next task | ${deployLink}`);
+    });
+  });
+
+  it("logs a failed reply once and keeps the task closed without retrying", async (context) => {
+    await withStore(async (store) => {
+      const { client, publish, posts } = setup(store);
+      const errors = context.mock.method(console, "error", () => {});
+      const failure = new Error("Slack rejected the reply");
+      const postMessage = client.chat.postMessage;
+      const attempts: Array<Parameters<typeof postMessage>[0]> = [];
+      client.chat.postMessage = async (args) => {
+        if (String(args.text).startsWith("Next task")) {
+          attempts.push(args);
+          throw failure;
+        }
+        return postMessage(args);
+      };
+
+      const event = { ...completed, relatedIssues: [deploy, verify] };
+      await publish(started);
+      await publish(event);
+      assert.equal(store.getTask("service-a:ENG-62")?.linearStateType, "completed");
+      await publish(event);
+
+      assert.equal(posts("Task closed").length, 1);
+      assert.equal(attempts.length, 1);
+      assert.equal(attempts[0].text, `Next task | ${deployLink} | ${verifyLink}`);
+      assert.equal(attempts[0].unfurl_links, false);
+      assert.equal(attempts[0].unfurl_media, false);
+      assert.equal(errors.mock.callCount(), 1);
+      const [message, error] = errors.mock.calls[0].arguments;
+      assert.match(String(message), /Failed to post related issues/);
+      assert.equal(error, failure);
+    });
+  });
+
+  it("logs a missing closure timestamp and skips the reply", async (context) => {
+    await withStore(async (store) => {
+      const { client, publish, posts } = setup(store);
+      const errors = context.mock.method(console, "error", () => {});
+      const postMessage = client.chat.postMessage;
+      client.chat.postMessage = async (args) => {
+        const response = await postMessage(args);
+        return String(args.text).startsWith("Task closed") ? { ok: true } : response;
+      };
+      await publish(started);
+      await publish({ ...completed, relatedIssues: [deploy] });
+
+      assert.equal(posts("Task closed").length, 1);
+      assert.equal(posts("Next task").length, 0);
+      assert.equal(errors.mock.callCount(), 1);
+      assert.match(String(errors.mock.calls[0].arguments[0]), /did not return a timestamp/);
     });
   });
 });
