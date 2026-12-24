@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { Task } from "../domain/task.ts";
+import type { WatcherStore } from "../persistence/store.ts";
 import { handleAppMention } from "./app.ts";
 import { fakeClient, withStore } from "./app.test-support.ts";
 import { handleSlackCommand } from "./commands/slack-command.ts";
@@ -234,6 +235,100 @@ describe("Slack status ordering", () => {
       ]);
     });
   }
+});
+
+describe("Slack help replies", () => {
+  const event = { channel: "C999", ts: "20.000", user: "UREQUESTER", text: "<@UBOT> help" };
+  const reply = { ...event, thread_ts: "10.000" };
+  const logger = { error: (error: unknown) => assert.fail(String(error)) };
+
+  async function requestHelp(store: WatcherStore, mention: typeof event & { thread_ts?: string }) {
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls, { UBOT: "Project Bot" });
+    await handleAppMention({ event: mention, client, logger }, store, "UBOT");
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], { method: "usersInfo", args: { user: "UBOT" } });
+    assert.equal(calls[1].method, "postMessage");
+    assert.equal(calls[1].args.channel, mention.channel);
+    assert.match(String(calls[1].args.text), /^\*Available commands\*\n/);
+    return calls[1].args;
+  }
+
+  it("posts the same help once in the originating thread or at the channel root", async () => {
+    await withStore(async (store) => {
+      const threaded = await requestHelp(store, reply);
+      assert.equal(threaded.thread_ts, "10.000");
+      assert.match(String(threaded.text), /• `@Project Bot help`\n  Show this help message\./);
+      const root = await requestHelp(store, event);
+      assert.equal(Object.hasOwn(root, "thread_ts"), false);
+      assert.equal(threaded.text, root.text);
+      assert.deepEqual(threaded.blocks, root.blocks);
+    });
+  });
+
+  for (const text of ["<@UBOT>help", "<@UCOLLEAGUE> hello <@UBOT> HELP"]) {
+    it(`replies once in the same thread for ${text}`, async () => {
+      await withStore(async (store) => {
+        const message = await requestHelp(store, { ...reply, text });
+        assert.equal(message.thread_ts, "10.000");
+      });
+    });
+  }
+
+  it("keeps help in a tracked task thread", async () => {
+    await withStore(async (store) => {
+      const task = store.upsertTaskFromEvent({
+        type: "started",
+        service: "service-a",
+        issueIdentifier: "ENG-66",
+        resolvedState: "In Progress",
+      });
+      store.setParentMessage(task.id, "C123", "10.000", "{}");
+
+      const message = await requestHelp(store, { ...reply, channel: "C123" });
+      assert.equal(message.thread_ts, "10.000");
+    });
+  });
+
+  it("keeps both the failed help post and its error in the same thread", async () => {
+    await withStore(async (store) => {
+      const messages: Array<Record<string, unknown>> = [];
+      const client = {
+        users: {
+          info: async () => ({ ok: true, user: { profile: { display_name: "Project Bot" } } }),
+        },
+        chat: {
+          postMessage: async (message: Record<string, unknown>) => {
+            messages.push(message);
+            if (messages.length === 1) throw new Error("help unavailable");
+            return { ok: true };
+          },
+        },
+      } as never;
+      await handleAppMention({ event: reply, client, logger: { error: () => {} } }, store, "UBOT");
+
+      assert.equal(messages.length, 2);
+      assert.match(String(messages[0].text), /^\*Available commands\*\n/);
+      assert.equal(messages[0].thread_ts, "10.000");
+      assert.equal(messages[1].text, "[error] Failed to show the available commands.");
+      assert.equal(messages[1].thread_ts, "10.000");
+    });
+  });
+
+  it("ignores unsupported help arguments in a thread without calling Slack", async () => {
+    await withStore(async (store) => {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const client = fakeClient(calls, { UBOT: "Project Bot" });
+      await handleAppMention({ event: reply, client, logger }, store, "UBOT");
+      assert.equal(calls[1].args.thread_ts, "10.000");
+
+      calls.length = 0;
+      const invalid = { ...reply, text: "<@UBOT> help please" };
+      await handleAppMention({ event: invalid, client, logger }, store, "UBOT");
+      assert.deepEqual(calls, []);
+    });
+  });
 });
 
 describe("Slack mention commands", () => {
