@@ -8,6 +8,7 @@ defmodule SymphonyElixir.Orchestrator do
   import Bitwise, only: [<<<: 2]
 
   alias SymphonyElixir.{AgentRunner, Config, StatusDashboard, Tracker, Workspace}
+  alias SymphonyElixir.Codex.AccountQuota
   alias SymphonyElixir.Tracker.Issue
 
   @continuation_retry_delay_ms 1_000
@@ -42,7 +43,10 @@ defmodule SymphonyElixir.Orchestrator do
       # Monitor ref => issue id of running hand-off after_run hooks (see terminate_running_issue/3).
       hand_off_hooks: %{},
       codex_totals: nil,
-      codex_rate_limits: nil
+      codex_rate_limits: nil,
+      # Set while the Codex account quota is exhausted (see pause_for_codex_quota/4): nothing is
+      # dispatched until resume_at_ms.
+      codex_quota_pause: nil
     ]
   end
 
@@ -140,7 +144,11 @@ defmodule SymphonyElixir.Orchestrator do
         state = record_session_completion_totals(state, running_entry)
         session_id = running_entry_session_id(running_entry)
 
-        state = handle_agent_down(reason, state, issue_id, running_entry, session_id)
+        state =
+          case Map.get(running_entry, :codex_account_quota) do
+            %{code: _, message: _} = quota -> pause_for_codex_quota(state, issue_id, running_entry, quota)
+            _ -> handle_agent_down(reason, state, issue_id, running_entry, session_id)
+          end
 
         Logger.info("Agent task finished for issue_id=#{issue_id} session_id=#{session_id} reason=#{inspect(reason)}")
 
@@ -255,9 +263,102 @@ defmodule SymphonyElixir.Orchestrator do
     })
   end
 
+  # The Codex account quota is exhausted: every turn of every issue fails within a second until the
+  # reset, so retrying sooner only burns launches (and with them the automatic launch-slot recovery
+  # budget of the external before_run hook). Retry this issue at the reset and dispatch nothing
+  # meanwhile; the pause ends by itself (codex_quota_paused?/1). The quota error comes from the
+  # Codex App Server protocol, not from the agent (Codex.AccountQuota).
+  defp pause_for_codex_quota(%State{} = state, issue_id, running_entry, quota) do
+    now = DateTime.utc_now()
+    now_ms = System.monotonic_time(:millisecond)
+    {resume_at, source} = AccountQuota.resume_at(quota, now)
+    resume_at_ms = now_ms + max(DateTime.diff(resume_at, now, :millisecond), 0)
+
+    pause =
+      case active_codex_quota_pause(state, now_ms) do
+        # Another issue hit the quota while paused: keep the episode (one alert), never shorten it.
+        %{resume_at_ms: current_ms} = current when current_ms >= resume_at_ms ->
+          current
+
+        %{} = current ->
+          %{current | resume_at: resume_at, resume_at_ms: resume_at_ms, resume_source: source}
+
+        nil ->
+          %{
+            code: quota.code,
+            message: quota.message,
+            issue_id: issue_id,
+            identifier: running_entry.identifier,
+            paused_at: DateTime.truncate(now, :second),
+            resume_at: resume_at,
+            resume_at_ms: resume_at_ms,
+            resume_source: source
+          }
+      end
+
+    Logger.warning(
+      "Codex account quota exhausted (#{quota.code}) for issue_id=#{issue_id} issue_identifier=#{running_entry.identifier}; " <>
+        "pausing all dispatch until #{DateTime.to_iso8601(pause.resume_at)} (#{pause.resume_source})"
+    )
+
+    attempt = max(normalize_retry_attempt(Map.get(running_entry, :retry_attempt)), 1)
+
+    %{state | codex_quota_pause: pause}
+    |> schedule_issue_retry(issue_id, attempt, %{
+      identifier: running_entry.identifier,
+      issue_url: running_entry.issue.url,
+      error: codex_quota_retry_error(pause),
+      delay_ms: max(pause.resume_at_ms - now_ms, 0),
+      worker_host: Map.get(running_entry, :worker_host),
+      workspace_path: Map.get(running_entry, :workspace_path)
+    })
+  end
+
+  defp codex_quota_retry_error(pause) do
+    "codex account quota exhausted (#{pause.code}); dispatch paused until #{DateTime.to_iso8601(pause.resume_at)}"
+  end
+
+  defp active_codex_quota_pause(%State{codex_quota_pause: %{resume_at_ms: resume_at_ms} = pause}, now_ms)
+       when now_ms < resume_at_ms,
+       do: pause
+
+  defp active_codex_quota_pause(_state, _now_ms), do: nil
+
+  defp codex_quota_paused?(%State{} = state), do: active_codex_quota_pause(state, System.monotonic_time(:millisecond)) != nil
+  defp codex_quota_paused?(_state), do: false
+
+  defp expire_codex_quota_pause(%State{codex_quota_pause: %{} = pause} = state) do
+    if codex_quota_paused?(state) do
+      state
+    else
+      Logger.info("Codex account quota pause (#{pause.code}) ended at #{DateTime.to_iso8601(pause.resume_at)}; resuming dispatch")
+      %{state | codex_quota_pause: nil}
+    end
+  end
+
+  defp expire_codex_quota_pause(state), do: state
+
+  defp codex_quota_pause_payload(%State{} = state, now_ms) do
+    case active_codex_quota_pause(state, now_ms) do
+      nil ->
+        nil
+
+      pause ->
+        %{
+          code: pause.code,
+          message: pause.message,
+          issue_identifier: pause.identifier,
+          paused_at: DateTime.to_iso8601(pause.paused_at),
+          resume_at: DateTime.to_iso8601(pause.resume_at),
+          resume_source: Atom.to_string(pause.resume_source)
+        }
+    end
+  end
+
   defp maybe_dispatch(%State{} = state) do
     state =
       state
+      |> expire_codex_quota_pause()
       |> reconcile_running_issues()
       |> reconcile_blocked_issues()
 
@@ -887,6 +988,7 @@ defmodule SymphonyElixir.Orchestrator do
          terminal_states
        ) do
     candidate_issue?(issue, active_states, terminal_states) and
+      !codex_quota_paused?(state) and
       !MapSet.member?(claimed, issue.id) and
       !Map.has_key?(running, issue.id) and
       !Map.has_key?(blocked, issue.id) and
@@ -1247,44 +1349,68 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   defp handle_active_retry(state, issue, attempt, metadata) do
-    if retry_candidate_issue?(issue, terminal_state_set()) and
-         dispatch_slots_available?(issue, state) and
-         worker_slots_available?(state, metadata[:worker_host]) do
-      case refresh_issue_for_dispatch(issue) do
-        {:ok, %Issue{} = refreshed_issue} ->
-          {:noreply, do_dispatch_issue(state, refreshed_issue, attempt, metadata[:worker_host])}
+    state = expire_codex_quota_pause(state)
 
-        {:skip, :missing} ->
-          {:noreply, release_issue_claim(state, issue.id)}
+    cond do
+      codex_quota_paused?(state) ->
+        # Same attempt: waiting out the account quota is not a failure of this issue.
+        pause = state.codex_quota_pause
 
-        {:skip, %Issue{} = refreshed_issue} ->
-          handle_retry_issue_lookup(refreshed_issue, state, issue.id, attempt, metadata)
+        {:noreply,
+         schedule_issue_retry(
+           state,
+           issue.id,
+           max(attempt, 1),
+           Map.merge(metadata, %{
+             identifier: issue.identifier,
+             error: codex_quota_retry_error(pause),
+             delay_ms: max(pause.resume_at_ms - System.monotonic_time(:millisecond), 0)
+           })
+         )}
 
-        {:error, reason} ->
-          {:noreply,
-           schedule_issue_retry(
-             state,
-             issue.id,
-             attempt + 1,
-             Map.merge(metadata, %{
-               identifier: issue.identifier,
-               error: "retry dispatch refresh failed: #{inspect(reason)}"
-             })
-           )}
-      end
-    else
-      Logger.debug("No available slots for retrying #{issue_context(issue)}; retrying again")
+      retry_candidate_issue?(issue, terminal_state_set()) and
+        dispatch_slots_available?(issue, state) and
+          worker_slots_available?(state, metadata[:worker_host]) ->
+        dispatch_active_retry(state, issue, attempt, metadata)
 
-      {:noreply,
-       schedule_issue_retry(
-         state,
-         issue.id,
-         attempt + 1,
-         Map.merge(metadata, %{
-           identifier: issue.identifier,
-           error: "no available orchestrator slots"
-         })
-       )}
+      true ->
+        Logger.debug("No available slots for retrying #{issue_context(issue)}; retrying again")
+
+        {:noreply,
+         schedule_issue_retry(
+           state,
+           issue.id,
+           attempt + 1,
+           Map.merge(metadata, %{
+             identifier: issue.identifier,
+             error: "no available orchestrator slots"
+           })
+         )}
+    end
+  end
+
+  defp dispatch_active_retry(state, issue, attempt, metadata) do
+    case refresh_issue_for_dispatch(issue) do
+      {:ok, %Issue{} = refreshed_issue} ->
+        {:noreply, do_dispatch_issue(state, refreshed_issue, attempt, metadata[:worker_host])}
+
+      {:skip, :missing} ->
+        {:noreply, release_issue_claim(state, issue.id)}
+
+      {:skip, %Issue{} = refreshed_issue} ->
+        handle_retry_issue_lookup(refreshed_issue, state, issue.id, attempt, metadata)
+
+      {:error, reason} ->
+        {:noreply,
+         schedule_issue_retry(
+           state,
+           issue.id,
+           attempt + 1,
+           Map.merge(metadata, %{
+             identifier: issue.identifier,
+             error: "retry dispatch refresh failed: #{inspect(reason)}"
+           })
+         )}
     end
   end
 
@@ -1298,10 +1424,10 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   defp retry_delay(attempt, metadata) when is_integer(attempt) and attempt > 0 and is_map(metadata) do
-    if metadata[:delay_type] == :continuation and attempt == 1 do
-      @continuation_retry_delay_ms
-    else
-      failure_retry_delay(attempt)
+    cond do
+      is_integer(metadata[:delay_ms]) and metadata[:delay_ms] >= 0 -> metadata[:delay_ms]
+      metadata[:delay_type] == :continuation and attempt == 1 -> @continuation_retry_delay_ms
+      true -> failure_retry_delay(attempt)
     end
   end
 
@@ -1544,6 +1670,7 @@ defmodule SymphonyElixir.Orchestrator do
        blocked: blocked,
        codex_totals: state.codex_totals,
        rate_limits: Map.get(state, :codex_rate_limits),
+       codex_quota_pause: codex_quota_pause_payload(state, now_ms),
        polling: %{
          checking?: state.poll_check_in_progress == true,
          next_poll_in_ms: next_poll_in_ms(state.next_poll_due_at_ms, now_ms),
@@ -1598,10 +1725,23 @@ defmodule SymphonyElixir.Orchestrator do
         codex_last_reported_output_tokens: max(last_reported_output, token_delta.output_reported),
         codex_last_reported_total_tokens: max(last_reported_total, token_delta.total_reported),
         turn_count: turn_count_for_update(turn_count, running_entry.session_id, update)
-      }),
+      })
+      |> put_codex_account_quota(update),
       token_delta
     }
   end
+
+  # The worker reports a turn that ended on an exhausted account quota before it exits; the :DOWN
+  # handler then pauses instead of retrying (pause_for_codex_quota/4).
+  defp put_codex_account_quota(running_entry, %{
+         event: :turn_ended_with_error,
+         reason: {:codex_account_quota_exhausted, %{code: code, message: message}}
+       })
+       when is_binary(code) and is_binary(message) do
+    Map.put(running_entry, :codex_account_quota, %{code: code, message: message})
+  end
+
+  defp put_codex_account_quota(running_entry, _update), do: running_entry
 
   defp codex_app_server_pid_for_update(_existing, %{codex_app_server_pid: pid})
        when is_binary(pid),

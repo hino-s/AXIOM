@@ -302,3 +302,34 @@ test("merge request links point into the task's own project, or are omitted", as
   assert.equal(url?.(3, 9), undefined);
   assert.equal(url?.(3, undefined), undefined);
 });
+
+test("a journalled Codex quota pause is posted once to the task thread and broadcast to the channel", async (t) => {
+  const { store, delivery, posts, setNow } = await fixture(t);
+  await delivery.cycle();
+  const pause = {
+    service,
+    issueIdentifier: "ENG-2",
+    code: "usageLimitExceeded",
+    pausedAt: "2026-12-21T09:00:00.000Z",
+    resumeAt: "2026-12-21T11:27:00.000Z",
+    resumeSource: "reset_time",
+    message: "You’ve hit your usage limit. ... try again at 8:26 PM.",
+  };
+  // Spelled out (not imported) so the test fails on an assertion where pauses are not handled.
+  store.addEvent({
+    taskId,
+    type: "codex_quota_paused",
+    actor: "symphony",
+    body: JSON.stringify(pause),
+  });
+  setNow("2026-12-21T09:01:00Z");
+  await delivery.cycle();
+  setNow("2026-12-21T10:30:00Z");
+  await delivery.cycle();
+  assert.equal(posts.length, 1, "one alert for the pause, posted once over repeated cycles");
+  assert.match(String(posts[0]!.text), /2026-12-21T11:27:00\.000Z/);
+  assert.deepEqual(
+    [posts[0]!.channel, posts[0]!.thread_ts, posts[0]!.reply_broadcast],
+    ["C-task", "111.1", true],
+  );
+});

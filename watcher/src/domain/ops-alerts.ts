@@ -9,6 +9,7 @@ import {
   parseGitLabRequirement,
 } from "./gitlab-reconciliation.ts";
 import { deriveGitLabTaskState } from "./gitlab-task-state.ts";
+import { codexQuotaPausedEvent, parseCodexQuotaPauseEvent } from "./codex-quota-pause.ts";
 
 // Operational alerts derived only from the journal. Every alert has a stable key built from the
 // journal rows it describes, so delivery can be made idempotent by recording the key once posted.
@@ -32,6 +33,7 @@ export type OpsAlertKind =
   | "retry-budget-exhausted"
   | "stalled"
   | "merged"
+  | "codex-quota-paused"
   | "boundary-check-failed";
 
 export interface OpsAlert {
@@ -107,8 +109,23 @@ export function deriveTaskOpsAlerts(
   let unusableReported = false;
   let refusedReported = false;
   const passedHeads = new Set<string>();
+  // End of the latest Codex quota pause: nothing can happen before it, so it is not a stall.
+  let pausedUntil = Number.NEGATIVE_INFINITY;
   for (const event of ordered) {
-    if (event.type === gitLabRequirementEvent) {
+    if (event.type === codexQuotaPausedEvent) {
+      const pause = parseCodexQuotaPauseEvent(event);
+      if (!pause) continue;
+      pausedUntil = Math.max(pausedUntil, Date.parse(pause.resumeAt));
+      const source =
+        pause.resumeSource === "reset_time"
+          ? "Codex が示したリセット時刻"
+          : "リセット時刻が読めないための既定の待ち時間";
+      add(
+        "codex-quota-paused",
+        event.id,
+        `:double_vertical_bar: *Codex の利用上限に達したため、${pause.service} は新しい実行の開始を ${pause.resumeAt} まで止めています*（${id} の実行で検出、エラー種別 \`${pause.code}\`、再開時刻の根拠: ${source}）。上限中は実行が数秒で失敗するだけなので、それまで繰り返し起動しません。止めている間は起動枠の自動回収（同じ試行をやり直せる回数）を消費せず、再開は自動です（再開時の 1 回の起動は通常の再試行と同じく 1 回分を使います）。`,
+      );
+    } else if (event.type === gitLabRequirementEvent) {
       ({ mrIid, projectId } = parseGitLabRequirement(parse(event.body)));
     } else if (event.type === gitLabVerificationEvent) {
       nonConcluding = [];
@@ -215,7 +232,7 @@ export function deriveTaskOpsAlerts(
     state?.state === "implementation-budget-exhausted";
   const latest = ordered.at(-1);
   if (bound && !finished && latest) {
-    const idle = options.now.getTime() - Date.parse(latest.createdAt);
+    const idle = options.now.getTime() - Math.max(Date.parse(latest.createdAt), pausedUntil);
     if (idle >= options.stallAfterMs) {
       add(
         "stalled",

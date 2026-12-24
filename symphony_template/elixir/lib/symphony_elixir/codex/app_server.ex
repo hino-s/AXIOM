@@ -4,7 +4,7 @@ defmodule SymphonyElixir.Codex.AppServer do
   """
 
   require Logger
-  alias SymphonyElixir.{Codex.DynamicTool, Config, PathSafety, SSH}
+  alias SymphonyElixir.{Codex.AccountQuota, Codex.DynamicTool, Config, PathSafety, SSH}
 
   @initialize_id 1
   @thread_start_id 2
@@ -412,7 +412,7 @@ defmodule SymphonyElixir.Codex.AppServer do
     case Jason.decode(payload_string) do
       {:ok, %{"method" => "turn/completed"} = payload} ->
         emit_turn_event(on_message, :turn_completed, payload, payload_string, port, payload)
-        {:ok, :turn_completed}
+        turn_completed_result(payload)
 
       {:ok, %{"method" => "turn/failed", "params" => _} = payload} ->
         emit_turn_event(
@@ -482,6 +482,9 @@ defmodule SymphonyElixir.Codex.AppServer do
         receive_loop(port, on_message, timeout_ms, "", tool_executor, auto_approve_requests)
     end
   end
+
+  defp turn_quota_error(%{"params" => %{"turn" => %{"status" => "failed", "error" => error}}}), do: AccountQuota.classify(error)
+  defp turn_quota_error(_payload), do: :error
 
   defp emit_turn_event(on_message, event, payload, payload_string, port, payload_details) do
     emit_message(
@@ -563,10 +566,32 @@ defmodule SymphonyElixir.Codex.AppServer do
           )
 
           Logger.debug("Codex notification: #{inspect(method)}")
-          receive_loop(port, on_message, timeout_ms, "", tool_executor, auto_approve_requests)
+          continue_unless_quota_error(port, on_message, payload, timeout_ms, tool_executor, auto_approve_requests)
         end
     end
   end
+
+  # A non-retried quota `error` notification ends the turn even if no turn/completed follows.
+  defp continue_unless_quota_error(port, on_message, payload, timeout_ms, tool_executor, auto_approve_requests) do
+    case error_notification_quota(payload) do
+      {:ok, quota} -> {:error, {:codex_account_quota_exhausted, quota}}
+      :error -> receive_loop(port, on_message, timeout_ms, "", tool_executor, auto_approve_requests)
+    end
+  end
+
+  # A turn that failed on an exhausted account quota is not a completed turn: continuing would burn
+  # every remaining turn (and each relaunch) within seconds of each other.
+  defp turn_completed_result(payload) do
+    case turn_quota_error(payload) do
+      {:ok, quota} -> {:error, {:codex_account_quota_exhausted, quota}}
+      :error -> {:ok, :turn_completed}
+    end
+  end
+
+  defp error_notification_quota(%{"method" => "error", "params" => %{"willRetry" => false, "error" => error}}),
+    do: AccountQuota.classify(error)
+
+  defp error_notification_quota(_payload), do: :error
 
   defp maybe_handle_approval_request(
          port,
