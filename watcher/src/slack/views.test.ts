@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import { TASK_STATUS_ACTION_ID, taskIdFromBlockId } from "./interactions.ts";
 import { buildStatusCard } from "./status-timeline.ts";
+import { buildInReviewReminder, type InReviewReminderEntry } from "./views/in-review-reminder.ts";
 import {
   buildRelatedIssuesMessage,
   buildRelatedIssuesMessageBlocks,
@@ -22,6 +23,204 @@ import {
   type TaskCard,
   type VerificationFact,
 } from "./views.ts";
+
+describe("In Review reminder", () => {
+  const heading = "*Tasks in In Review for 3+ days*";
+
+  function entry(
+    issueIdentifier: string,
+    title: string,
+    assignees = ["<@U123>"],
+  ): InReviewReminderEntry {
+    return { issueIdentifier, title, assignees };
+  }
+
+  function reminder(entries: InReviewReminderEntry[]) {
+    return buildInReviewReminder(entries, "In Review", 3).split("\n");
+  }
+
+  it("orders tasks numerically without changing the input", () => {
+    const entries = [
+      entry("ENG-10", "Ten"),
+      entry("ENG-9", "Nine"),
+      entry("ENG-100", "Hundred"),
+      entry("ENG-2", "Two"),
+    ];
+    const original = structuredClone(entries);
+    assert.deepEqual(reminder(entries), [
+      heading,
+      "• <@U123>",
+      "  ◦ ENG-2: Two",
+      "  ◦ ENG-9: Nine",
+      "  ◦ ENG-10: Ten",
+      "  ◦ ENG-100: Hundred",
+    ]);
+    assert.deepEqual(entries, original);
+  });
+
+  it("orders tasks by key before number", () => {
+    assert.deepEqual(
+      reminder([entry("OPS-3", "Ops"), entry("ENG-12", "Twelve"), entry("ENG-3", "Three")]),
+      [heading, "• <@U123>", "  ◦ ENG-3: Three", "  ◦ ENG-12: Twelve", "  ◦ OPS-3: Ops"],
+    );
+  });
+
+  it("puts Unassigned last even when it has the lowest issue number", () => {
+    const entries = [entry("ENG-1", "Nobody", []), entry("ENG-2", "Someone")];
+    assert.deepEqual(reminder(entries), [
+      heading,
+      "• <@U123>",
+      "  ◦ ENG-2: Someone",
+      "• Unassigned",
+      "  ◦ ENG-1: Nobody",
+    ]);
+  });
+
+  it("orders groups by their first sorted task", () => {
+    const entries = [entry("ENG-10", "Ten", ["<@U456>"]), entry("ENG-2", "Two")];
+    assert.deepEqual(reminder(entries), [
+      heading,
+      "• <@U123>",
+      "  ◦ ENG-2: Two",
+      "• <@U456>",
+      "  ◦ ENG-10: Ten",
+    ]);
+  });
+
+  it("lists a shared task under each assignee in mention order", () => {
+    const shared = entry("ENG-5", "Shared", ["<@U456>", "<!subteam^S123>"]);
+    const own = entry("ENG-1", "Own", ["<@U789>"]);
+    assert.deepEqual(reminder([shared, own]), [
+      heading,
+      "• <@U789>",
+      "  ◦ ENG-1: Own",
+      "• <@U456>",
+      "  ◦ ENG-5: Shared",
+      "• <!subteam^S123>",
+      "  ◦ ENG-5: Shared",
+    ]);
+  });
+
+  it("preserves the escaped heading and linked and plain labels", () => {
+    const threadLink = "https://example.slack.com/archives/C123/p12000";
+    const linked = { ...entry("ENG-12", "Fix | <a> & b"), threadLink };
+    assert.equal(
+      buildInReviewReminder([linked, entry("ENG-3", "Plain <x>")], "QA <Review>", 5),
+      [
+        "*Tasks in QA &lt;Review&gt; for 5+ days*",
+        "• <@U123>",
+        "  ◦ ENG-3: Plain &lt;x&gt;",
+        `  ◦ <${threadLink}|ENG-12: Fix ｜ &lt;a&gt; &amp; b>`,
+      ].join("\n"),
+    );
+  });
+
+  it("keeps input order for duplicate identifiers and equal numeric suffixes", () => {
+    const entries = [
+      entry("ENG-5", "From service-b"),
+      entry("ENG-2", "Two"),
+      entry("ENG-5", "From service-a"),
+      entry("ENG-005", "Padded"),
+    ];
+    assert.deepEqual(reminder(entries), [
+      heading,
+      "• <@U123>",
+      "  ◦ ENG-2: Two",
+      "  ◦ ENG-5: From service-b",
+      "  ◦ ENG-5: From service-a",
+      "  ◦ ENG-005: Padded",
+    ]);
+  });
+
+  it("compares large numbers exactly and sorts malformed identifiers last by code unit", () => {
+    const entries = [
+      entry("abc", "Lowercase"),
+      entry("ENG-API-9007199254740993", "Larger"),
+      entry("-1", "Missing key"),
+      entry("ENG-API-9007199254740992", "Smaller"),
+      entry("Z-", "Missing number"),
+      entry("A\nB-0", "Multiline"),
+    ];
+    assert.equal(
+      buildInReviewReminder(entries, "In Review", 3),
+      [
+        heading,
+        "• <@U123>",
+        "  ◦ A\nB-0: Multiline",
+        "  ◦ ENG-API-9007199254740992: Smaller",
+        "  ◦ ENG-API-9007199254740993: Larger",
+        "  ◦ -1: Missing key",
+        "  ◦ Z-: Missing number",
+        "  ◦ abc: Lowercase",
+      ].join("\n"),
+    );
+  });
+
+  it("omits empty groups and sorts unassigned tasks with plain pipes intact", () => {
+    assert.deepEqual(reminder([]), [heading]);
+    const entries = [entry("a-1", "A | B", []), entry("Z-2", "Z", [])];
+    assert.deepEqual(reminder(entries), [heading, "• Unassigned", "  ◦ Z-2: Z", "  ◦ a-1: A | B"]);
+  });
+});
+
+it("posts one sorted reminder for stale tasks in the store", async () => {
+  const { sendInReviewReminder } = await import("../watcher/in-review-reminder.ts");
+  const support = await import("../watcher/runner.test-support.ts");
+  await support.withStore(async (store) => {
+    store.syncDefinitions([{ name: "service-a", url: "", linearTeam: "team" }], {
+      team: support.linearTeams(["In Review"])["workspace-a-eng"],
+    });
+    const enteredReview = new Date("2026-08-26T00:00:00Z");
+    for (const number of [3, 10, 9]) {
+      const issueIdentifier = `ENG-${number}`;
+      const task = store.upsertTaskFromEvent(
+        {
+          type: "started",
+          service: "service-a",
+          issueIdentifier,
+          issueTitle: `Review ${issueIdentifier}`,
+          issueUrl: `https://linear.app/acme/issue/${issueIdentifier}`,
+          resolvedState: "In Review",
+        },
+        enteredReview,
+      );
+      store.addEvent({
+        taskId: task.id,
+        type: "status_timeline",
+        fromStatus: "In Progress",
+        toStatus: "In Review",
+        createdAt: enteredReview,
+      });
+      if (number !== 3) store.assignTask(task.id, "U123");
+      store.setParentMessage(task.id, "C123", `${number}.000`, "summary");
+    }
+
+    const calls: Array<Record<string, unknown>> = [];
+    await sendInReviewReminder({
+      store,
+      slackClient: support.fakeSlackClient(calls),
+      channelId: "C123",
+      config: { status: "In Review", afterDays: 3, postAt: "09:00", timeZone: "Asia/Tokyo" },
+      now: new Date("2026-08-31T00:00:00Z"),
+    });
+
+    const posts = calls.filter(({ method }) => method === "postMessage");
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].unfurl_links, false);
+    assert.equal(posts[0].unfurl_media, false);
+    assert.equal(
+      posts[0].text,
+      [
+        "*Tasks in In Review for 3+ days*",
+        "• <@U123>",
+        "  ◦ <https://example.slack.com/archives/C123/p9000|ENG-9: Review ENG-9>",
+        "  ◦ <https://example.slack.com/archives/C123/p10000|ENG-10: Review ENG-10>",
+        "• Unassigned",
+        "  ◦ <https://example.slack.com/archives/C123/p3000|ENG-3: Review ENG-3>",
+      ].join("\n"),
+    );
+  });
+});
 
 describe("Next task", () => {
   const deploy = {
