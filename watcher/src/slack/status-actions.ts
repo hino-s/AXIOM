@@ -115,11 +115,24 @@ export async function handleStatusAction(
         );
         throw error;
       }
-      await client.chat.update({
-        channel: existingTask.parentChannelId,
-        ts: existingTask.parentMessageTs,
-        ...card,
-      });
+      try {
+        await client.chat.update({
+          channel: existingTask.parentChannelId,
+          ts: existingTask.parentMessageTs,
+          ...card,
+        });
+      } catch (error) {
+        await postSlackOperationError(
+          client,
+          {
+            channel: existingTask.parentChannelId,
+            threadTs: existingTask.parentMessageTs,
+          },
+          `The Linear status was changed to ${escapeSlack(selectedStatus)}, but the task card could not be updated. The watcher still shows ${escapeSlack(existingTask.status)}.`,
+          logger,
+        );
+        throw error;
+      }
       const { task, fromStatus } = store.updateTaskStatusAtomically(
         taskId,
         selectedStatus,

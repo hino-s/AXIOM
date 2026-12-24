@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { updateLinearIssueStatus } from "../integrations/linear/status.ts";
-import { handleStatusAction, publishWatcherEvent } from "./app.ts";
+import { handleStatusAction, publishWatcherEvent, type SlackClient } from "./app.ts";
 import { fakeClient, waitFor, withStore } from "./app.test-support.ts";
 
 describe("Slack status actions", () => {
@@ -367,6 +367,103 @@ describe("Slack status actions", () => {
       assert.equal(store.getTask("service-a:ENG-62")?.status, "Done");
     });
   });
+});
+
+describe("Slack card failures after a Linear status change", () => {
+  const notice =
+    "[error] The Linear status was changed to Rework, but the task card could not be updated. The watcher still shows In Review.";
+
+  for (const scenario of [
+    {
+      name: "reports both statuses once in the task thread",
+      current: "In Review",
+      selected: "Rework",
+      text: notice,
+    },
+    {
+      name: "escapes both status names in the task thread",
+      current: "<!channel> In Review",
+      selected: "R&D",
+      text: "[error] The Linear status was changed to R&amp;D, but the task card could not be updated. The watcher still shows &lt;!channel&gt; In Review.",
+    },
+    {
+      name: "logs both errors when posting the notice also fails",
+      current: "In Review",
+      selected: "Rework",
+      text: notice,
+      postError: new Error("channel_not_found"),
+    },
+  ]) {
+    it(scenario.name, async (context) => {
+      const task = {
+        id: "service-a:ENG-62",
+        issueIdentifier: "ENG-62",
+        serviceName: "service-a",
+        parentChannelId: "C777",
+        parentMessageTs: "7.000",
+        status: scenario.current,
+      };
+      const store = {
+        getTask: () => task,
+        getSelectableStatuses: () => [scenario.current, scenario.selected],
+        getTaskAssignees: () => [],
+        updateTaskStatusAtomically: context.mock.fn(),
+        setRenderedSummary: context.mock.fn(),
+        addEvent: context.mock.fn(),
+      };
+      const onTransition = context.mock.fn(async () => {});
+      const createEvent = context.mock.fn(() => undefined);
+      const updateError = new Error("message_not_found");
+      const errors: unknown[] = [];
+      const calls: unknown[] = [];
+
+      await handleStatusAction(
+        {
+          ack: async () => calls.push("ack"),
+          action: { selected_option: { value: scenario.selected } },
+          body: {
+            user: { id: "U123" },
+            message: { metadata: { event_payload: { task_id: task.id } } },
+          },
+          client: {
+            chat: {
+              update: async ({ channel, ts }) => {
+                calls.push({ channel, ts });
+                throw updateError;
+              },
+              postMessage: async ({ channel, thread_ts, text }) => {
+                calls.push({ channel, thread_ts, text });
+                if (scenario.postError) throw scenario.postError;
+                return { ok: true };
+              },
+            },
+          } as SlackClient,
+          logger: { error: (error) => errors.push(error) },
+        },
+        store as never,
+        async (_task, status) => {
+          calls.push(status);
+        },
+        onTransition,
+        createEvent,
+      );
+
+      assert.deepEqual(calls, [
+        "ack",
+        scenario.selected,
+        { channel: "C777", ts: "7.000" },
+        { channel: "C777", thread_ts: "7.000", text: scenario.text },
+      ]);
+      assert.equal(errors.length, scenario.postError ? 2 : 1);
+      assert.ok(errors.includes(updateError));
+      if (scenario.postError) assert.ok(errors.includes(scenario.postError));
+      assert.equal(store.updateTaskStatusAtomically.mock.callCount(), 0);
+      assert.equal(store.setRenderedSummary.mock.callCount(), 0);
+      assert.equal(store.addEvent.mock.callCount(), 0);
+      assert.equal(onTransition.mock.callCount(), 0);
+      assert.equal(createEvent.mock.callCount(), 0);
+    });
+  }
 });
 
 describe("Linear failures during Slack status selection", () => {
