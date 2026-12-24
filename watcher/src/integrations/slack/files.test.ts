@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { downloadSlackFile } from "./files.ts";
+import { downloadSlackFile, SlackFileHttpError } from "./files.ts";
 
 const fileUrl = "https://files.slack.com/files-pri/image.png";
 const htmlError =
@@ -180,5 +180,138 @@ describe("downloadSlackFile", () => {
       /25 MiB transfer limit/,
     );
     assert.equal(fetchMock.mock.callCount(), 0);
+  });
+});
+
+describe("downloadSlackFile Retry-After", () => {
+  const now = Date.parse("2026-12-24T00:00:00.000Z");
+  const bytes = new Uint8Array([1, 2, 3]);
+
+  function failure(status: number, retryAfter?: string) {
+    const headers = retryAfter === undefined ? undefined : { "Retry-After": retryAfter };
+    return new Response(null, { status, headers });
+  }
+
+  function nextTurn() {
+    return new Promise<void>((resolve) => setImmediate(resolve));
+  }
+
+  async function expectHttpError(download: Promise<ArrayBuffer>, status: number) {
+    await assert.rejects(Promise.race([download, nextTurn()]), (error) => {
+      assert.ok(error instanceof SlackFileHttpError);
+      assert.equal(error.status, status);
+      assert.equal(error.message, `Slack file download returned HTTP ${status}.`);
+      return true;
+    });
+  }
+
+  for (const [status, retryAfter, retryDelayMs, expectedMs] of [
+    [429, "10", 0, 10_000],
+    [429, " 007 ", 0, 7_000],
+    [429, "0", 60_000, 0],
+    [503, "Thu, 24 Dec 2026 00:00:05 GMT", 60_000, 5_000],
+    [503, "Thu, 24 Dec 2026 00:00:10 GMT", 0, 10_000],
+    [429, "Wed, 23 Dec 2026 23:59:00 GMT", 60_000, 0],
+    [429, "Thu, 24 Dec 2026 00:00:00 GMT", 60_000, 0],
+    [503, undefined, undefined, 1_000],
+    [503, undefined, 2_000, 2_000],
+    [503, undefined, 60_000, 60_000],
+    [429, "soon", 60_000, 60_000],
+    [429, "1.5", 2_000, 2_000],
+    [429, "-1", 2_000, 2_000],
+    [429, "+5", 2_000, 2_000],
+    [429, "1e1", 2_000, 2_000],
+    [429, "0x10", 2_000, 2_000],
+    [429, "", 2_000, 2_000],
+    [429, "2026-12-24T00:00:05Z", 2_000, 2_000],
+    [429, "Thu, 24 Dec 2026 99:00:05 GMT", 2_000, 2_000],
+  ] as const) {
+    const header = JSON.stringify(retryAfter);
+    it(`waits ${expectedMs} ms for HTTP ${status} with Retry-After ${header}`, async (context) => {
+      context.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+      const fetchMock = context.mock.method(globalThis, "fetch", async () => new Response(bytes));
+      fetchMock.mock.mockImplementationOnce(async () => failure(status, retryAfter));
+
+      const download = downloadSlackFile(fileUrl, "xoxb-test", { expectedSize: 3, retryDelayMs });
+      await nextTurn();
+      if (expectedMs > 0) {
+        context.mock.timers.tick(expectedMs - 1);
+        await nextTurn();
+        assert.equal(fetchMock.mock.callCount(), 1);
+        context.mock.timers.tick(1);
+        await nextTurn();
+      }
+      assert.equal(fetchMock.mock.callCount(), 2);
+      assert.deepEqual(await download, bytes.buffer);
+    });
+  }
+
+  for (const [status, retryAfter, label = retryAfter] of [
+    [429, "11"],
+    [503, "3600"],
+    [503, "99999999"],
+    [503, "9".repeat(400), "400 digits"],
+    [503, "Thu, 24 Dec 2026 00:00:11 GMT"],
+  ] as const) {
+    it(`fails immediately for HTTP ${status} with Retry-After ${label}`, async (context) => {
+      context.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+      const fetchMock = context.mock.method(globalThis, "fetch", async () => new Response(bytes));
+      fetchMock.mock.mockImplementationOnce(async () => failure(status, retryAfter));
+
+      const download = downloadSlackFile(fileUrl, "xoxb-test", {
+        expectedSize: 3,
+        retryDelayMs: 0,
+      });
+      await expectHttpError(download, status);
+      assert.equal(fetchMock.mock.callCount(), 1);
+    });
+  }
+
+  it("reports HTTP 408 when the second attempt asks for 60 seconds", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+    const fetchMock = context.mock.method(globalThis, "fetch", async () => new Response(bytes));
+    fetchMock.mock.mockImplementationOnce(async () => failure(500, "1"));
+    fetchMock.mock.mockImplementationOnce(async () => failure(408, "60"), 1);
+
+    const download = downloadSlackFile(fileUrl, "xoxb-test", {
+      expectedSize: 3,
+      retryDelayMs: 0,
+      maxAttempts: 3,
+    });
+    await nextTurn();
+    context.mock.timers.tick(999);
+    await nextTurn();
+    assert.equal(fetchMock.mock.callCount(), 1);
+    context.mock.timers.tick(1);
+    await expectHttpError(download, 408);
+    assert.equal(fetchMock.mock.callCount(), 2);
+  });
+
+  it("measures a retry date after an uncapped network retry delay", async (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout", "Date"], now });
+    const fetchMock = context.mock.method(globalThis, "fetch", async () => {
+      return failure(503, "Thu, 24 Dec 2026 00:00:21 GMT");
+    });
+    fetchMock.mock.mockImplementationOnce(async () => {
+      throw new TypeError("Network failure");
+    });
+
+    const download = downloadSlackFile(fileUrl, "xoxb-test", {
+      expectedSize: 3,
+      retryDelayMs: 11_000,
+    });
+    await nextTurn();
+    context.mock.timers.tick(10_999);
+    await nextTurn();
+    assert.equal(fetchMock.mock.callCount(), 1);
+    context.mock.timers.tick(1);
+    await nextTurn();
+    assert.equal(fetchMock.mock.callCount(), 2);
+    context.mock.timers.tick(9_999);
+    await nextTurn();
+    assert.equal(fetchMock.mock.callCount(), 2);
+    context.mock.timers.tick(1);
+    await expectHttpError(download, 503);
+    assert.equal(fetchMock.mock.callCount(), 3);
   });
 });
