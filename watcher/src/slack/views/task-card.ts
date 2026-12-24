@@ -58,7 +58,7 @@ export function buildTaskCard(
   const primaryFields = [
     watcherErrorTask ? `*Status*\n${escapeSlack(capitalize(task.status))}` : null,
     event ? `*Event*\n${escapeSlack(parentEventLabel(event))}` : null,
-    displayedAssignees.length > 0 ? formatAssignees(displayedAssignees) : null,
+    displayedAssignees.length > 0 ? formatAssignees(displayedAssignees.map(escapeSlack)) : null,
   ].filter(isPresent);
   const errorFields = [event?.error ? `*Error*\n${formatError(event.error)}` : null].filter(
     isPresent,
@@ -110,7 +110,9 @@ export function buildTaskCard(
 
 export function replaceTaskCardAssignees(card: TaskCard, assignees: string[]): TaskCard {
   const field =
-    assignees.length > 0 ? formatAssignees(assignees.map(formatNonNotifyingAssignee)) : undefined;
+    assignees.length > 0
+      ? formatAssignees(assignees.map(formatNonNotifyingAssignee).map(escapeSlack))
+      : undefined;
   let replaced = false;
   const blocks = card.blocks.flatMap((block) => {
     if (block.type !== "section") return [block];
