@@ -343,7 +343,17 @@ function verificationForMr(body: string | undefined, mrIid: number): Verificatio
     if (receipt.mrIid !== mrIid) return undefined;
     const { verification, head, attempt, failure } = receipt;
     const reason =
-      verification === "failed" && failure ? firstNonEmptyLine(failure.observed) : undefined;
+      verification === "failed" && failure
+        ? failure.observed
+            .split("\n")
+            .map(firstNonEmptyLine)
+            .find(
+              (line) =>
+                line &&
+                line !== "Candidate tests exit 0" &&
+                !/^Acceptance: (\d+)\/\1 passed$/.test(line),
+            )
+        : undefined;
     return {
       passed: verification === "passed",
       head,

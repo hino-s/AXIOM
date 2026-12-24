@@ -929,6 +929,91 @@ it("shows only the first nonblank observation from the latest failure", async ()
   });
 });
 
+it("shows the first failing stage after skipping only exact passing summaries", async () => {
+  const passed = "Acceptance: 8/8 passed\nCandidate tests exit 0";
+  const format = "Format: 1 changeable file(s) not formatted";
+  const regression = "Regression: 2 failing tests in 52 protected regression test files";
+  const reasonAtLimit = "Regression: ".padEnd(80, "x");
+  for (const [observed, reason] of [
+    [`${passed}\n${format}\n- watcher/src/integrations/linear/issues.test.ts`, format],
+    ["Acceptance: 8/8 passed\nCandidate tests exit 1\nFormat: error", "Candidate tests exit 1"],
+    ["Acceptance: 6/7 passed\n- services are marked: error", "Acceptance: 6/7 passed"],
+    [
+      "Acceptance: 0/12 passed (0 reported)\nCandidate tests exit 1",
+      "Acceptance: 0/12 passed (0 reported)",
+    ],
+    [
+      "Acceptance: 8/8 passed (9 reported)\nCandidate tests exit 0",
+      "Acceptance: 8/8 passed (9 reported)",
+    ],
+    ["Acceptance: 08/8 passed", "Acceptance: 08/8 passed"],
+    ["Candidate tests exit 00", "Candidate tests exit 00"],
+    [
+      `\r\n  Acceptance: 10/10 passed  \r\n\t\r\n Candidate tests exit 0 \r\n  ${regression}  \r\n- a test`,
+      regression,
+    ],
+    [`${passed}\n${reasonAtLimit}`, reasonAtLimit],
+    [`${passed}\n${reasonAtLimit}x\n- missing: x`, `${reasonAtLimit}…`],
+    [passed + "\nFormat: `a&b` <x> *y* _z_ ~w~", "Format: 'a&amp;b' &lt;x&gt; ＊y＊ ＿z＿ ～w～"],
+  ] as const) {
+    const blocks = await reloadBlocks([
+      requirementEvent(1, 13),
+      verificationEvent(858, 13, "failed", 1, { ...failure, observed }),
+    ]);
+    assert.deepEqual(blocks[2], {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*MR !13*\n検証: 不合格（1 回目、\`35aaaaaaaaaa\`）\n理由: ${reason}`,
+      },
+    });
+  }
+});
+
+it("keeps the failed verdict without a reason when only passing summaries remain", async () => {
+  for (const observed of [
+    "Acceptance: 8/8 passed\nCandidate tests exit 0",
+    "  Acceptance: 3/3 passed \r\n\r\nCandidate tests exit 0\r\n",
+    "Acceptance: 8/8 passed",
+    "Candidate tests exit 0",
+  ]) {
+    const blocks = await reloadBlocks([
+      requirementEvent(1, 13),
+      verificationEvent(858, 13, "failed", 1, { ...failure, observed }),
+    ]);
+    assert.deepEqual(blocks[2], {
+      type: "section",
+      text: { type: "mrkdwn", text: "*MR !13*\n検証: 不合格（1 回目、`35aaaaaaaaaa`）" },
+    });
+  }
+});
+
+it("shows the latest failing stage before the proof link in either receipt order", async () => {
+  const passed = "Acceptance: 8/8 passed\nCandidate tests exit 0";
+  const format = verificationEvent(858, 13, "failed", 1, {
+    ...failure,
+    observed: `${passed}\nFormat: 1 changeable file(s) not formatted`,
+  });
+  const reason = "Regression: results differ from main (169 results, expected 163)";
+  const regression = verificationEvent(888, 13, "failed", 2, {
+    ...failure,
+    observed: `${passed}\n${reason}\n- unexpected: compares status names exactly`,
+  });
+  for (const receipts of [
+    [format, regression],
+    [regression, format],
+  ]) {
+    const blocks = await reloadBlocks([requirementEvent(1, 13), ...receipts], "https://h");
+    assert.deepEqual(blocks[2], {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*MR !13*\n検証: 不合格（2 回目、\`378aaaaaaaaa\`）\n理由: ${reason}\n<https://h/#ev-ENG-62|完了の証拠>`,
+      },
+    });
+  }
+});
+
 it("shows the latest pass before the proof link without an older failure reason", async () => {
   const blocks = await reloadBlocks(
     [
