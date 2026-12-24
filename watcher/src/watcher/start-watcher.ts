@@ -1,8 +1,9 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { WebClient } from "@slack/web-api";
+import type { WebClient } from "@slack/web-api";
 import type { OrchestratorConfig } from "axiom-config";
 import { resolveWatcherConfig } from "../config/runtime.ts";
+import { createSlackWebClient } from "../config/slack-client-options.ts";
 import { createDatabase } from "../persistence/database.ts";
 import { DEFAULT_DATABASE_PATH, WatcherStore } from "../persistence/store.ts";
 import { updateLinearIssueStatus } from "../integrations/linear/status.ts";
@@ -59,7 +60,7 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
     await requireGitHubCli();
   }
   const slackConfig = runtimeConfig.slack!;
-  const client = new WebClient(slackConfig.botToken);
+  const client = createSlackWebClient(slackConfig.botToken);
   const botUserId = await requireSlackBotUserId(client);
   const databasePath = resolve(rootDirectory, DEFAULT_DATABASE_PATH);
 

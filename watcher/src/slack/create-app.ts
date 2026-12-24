@@ -1,5 +1,6 @@
 import { App } from "@slack/bolt";
 
+import { slackClientOptions } from "../config/slack-client-options.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import { handleAppMention } from "./mention-commands.ts";
 import {
@@ -49,6 +50,11 @@ export function createSlackApp({
     token: botToken,
     appToken,
     socketMode: true,
+    clientOptions: slackClientOptions(),
+    // Bolt hands clientOptions to the Socket Mode client too unless installerOptions names its
+    // own. Its reconnect path lets apps.connections.open request errors reject unhandled, so it
+    // keeps the library's reconnect retries instead of the short bot-call budget.
+    installerOptions: { clientOptions: {} },
   });
   registerStatusAction(
     app,
