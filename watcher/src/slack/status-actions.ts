@@ -110,6 +110,7 @@ export async function handleStatusAction(
           service: existingTask.serviceName,
           issueIdentifier: existingTask.issueIdentifier,
           resolvedState: selectedStatus,
+          pullRequest: existingTask.pullRequest?.url ? existingTask.pullRequest : undefined,
         },
         assigneeLabels,
       );
