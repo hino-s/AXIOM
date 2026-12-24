@@ -73,6 +73,18 @@ export async function handleStatusAction(
       if (!existingTask) throw new Error(`Task not found: ${taskId}`);
       const configuredStatuses = store.getSelectableStatuses(existingTask.serviceName);
       if (!configuredStatuses.includes(selectedStatus)) {
+        if (existingTask.parentChannelId && existingTask.parentMessageTs) {
+          const selected = escapeSlack(selectedStatus);
+          await postSlackOperationError(
+            client,
+            {
+              channel: existingTask.parentChannelId,
+              threadTs: existingTask.parentMessageTs,
+            },
+            `Could not change the Linear status to ${selected}: ${selected} is not a selectable status for ${escapeSlack(existingTask.serviceName)}. The Linear status was not changed, and the watcher still shows ${escapeSlack(existingTask.status)}.`,
+            logger,
+          );
+        }
         throw new Error(
           `Status is not configured for ${existingTask.serviceName}: ${selectedStatus}`,
         );

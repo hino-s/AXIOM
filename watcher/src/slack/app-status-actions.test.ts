@@ -369,6 +369,170 @@ describe("Slack status actions", () => {
   });
 });
 
+describe("Slack selections of unavailable statuses", () => {
+  const taskId = "service-a:ENG-62";
+  const body = {
+    user: { id: "U123" },
+    message: { metadata: { event_payload: { task_id: taskId } } },
+  };
+
+  it("rejects the old name and accepts the new name after syncing definitions", async () => {
+    await withStore(async (store) => {
+      const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+      const client = fakeClient(calls);
+      await publishWatcherEvent(client, store, "C123", {
+        type: "started",
+        service: "service-a",
+        issueIdentifier: "ENG-62",
+        state: "In Progress",
+      });
+      calls.length = 0;
+      store.syncDefinitions(
+        [{ name: "service-a", url: "https://service.test/state", linearTeam: "workspace-a-eng" }],
+        {
+          "workspace-a-eng": {
+            apiKey: "lin_test",
+            teamId: "team-a",
+            statuses: ["Todo", "In Progress", "Changes Requested", "In Review", "Done"],
+          },
+        },
+      );
+      const errors: unknown[] = [];
+      const linearUpdates: string[] = [];
+      const select = (value: string) =>
+        handleStatusAction(
+          {
+            ack: async () => {},
+            action: { selected_option: { value } },
+            body,
+            client,
+            logger: { error: (error) => errors.push(error) },
+          },
+          store,
+          async (_task, status) => {
+            linearUpdates.push(status);
+          },
+        );
+
+      await select("Rework");
+      assert.deepEqual(calls, [
+        {
+          method: "postMessage",
+          args: {
+            channel: "C123",
+            thread_ts: "1.000",
+            text: "[error] Could not change the Linear status to Rework: Rework is not a selectable status for service-a. The Linear status was not changed, and the watcher still shows In Progress.",
+          },
+        },
+      ]);
+      assert.deepEqual(linearUpdates, []);
+      assert.equal(store.getTask(taskId)?.status, "In Progress");
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0] instanceof Error);
+
+      calls.length = 0;
+      errors.length = 0;
+      await select("Changes Requested");
+      assert.deepEqual(linearUpdates, ["Changes Requested"]);
+      assert.ok(calls.some(({ method, args }) => method === "update" && args.ts === "1.000"));
+      assert.equal(store.getTask(taskId)?.status, "Changes Requested");
+      assert.ok(!calls.some(({ args }) => String(args.text).startsWith("[error]")));
+      assert.deepEqual(errors, []);
+    });
+  });
+
+  const notice =
+    "[error] Could not change the Linear status to Done: Done is not a selectable status for service-b. The Linear status was not changed, and the watcher still shows In Review.";
+
+  for (const scenario of [
+    { name: "reports an empty list in the task thread", text: notice },
+    {
+      name: "escapes the selection, service and current status",
+      selected: "<!here> Q&A",
+      service: "A&B <team>",
+      current: "<!channel> In Review",
+      text: "[error] Could not change the Linear status to &lt;!here&gt; Q&amp;A: &lt;!here&gt; Q&amp;A is not a selectable status for A&amp;B &lt;team&gt;. The Linear status was not changed, and the watcher still shows &lt;!channel&gt; In Review.",
+    },
+    {
+      name: "checks exact membership even for the current status",
+      selected: "In Review",
+      statuses: ["in review"],
+      text: "[error] Could not change the Linear status to In Review: In Review is not a selectable status for service-b. The Linear status was not changed, and the watcher still shows In Review.",
+    },
+    {
+      name: "logs the posting error and the selection error",
+      postError: new Error("channel_not_found"),
+      text: notice,
+    },
+    { name: "skips Slack without a parent channel", missing: "channel" },
+    { name: "skips Slack without a parent timestamp", missing: "timestamp" },
+    { name: "skips Slack without chat", missing: "chat" },
+    { name: "logs both errors without postMessage", missing: "postMessage" },
+  ]) {
+    it(scenario.name, async (context) => {
+      const task = {
+        id: taskId,
+        serviceName: scenario.service ?? "service-b",
+        status: scenario.current ?? "In Review",
+        parentChannelId: scenario.missing === "channel" ? undefined : "C777",
+        parentMessageTs: scenario.missing === "timestamp" ? undefined : "7.000",
+      };
+      const store = {
+        getTask: () => task,
+        getSelectableStatuses: () => scenario.statuses ?? [],
+        updateTaskStatusAtomically: context.mock.fn(),
+        setRenderedSummary: context.mock.fn(),
+        addEvent: context.mock.fn(),
+      };
+      const calls: unknown[] = [];
+      const errors: unknown[] = [];
+      const post: SlackClient["chat"]["postMessage"] = async ({ channel, thread_ts, text }) => {
+        calls.push({ channel, thread_ts, text });
+        if (scenario.postError) throw scenario.postError;
+        return { ok: true };
+      };
+      const chat = {
+        postMessage: scenario.missing === "postMessage" ? undefined : post,
+        update: context.mock.fn(),
+      };
+      const updateLinear = context.mock.fn(async () => {});
+      const onTransition = context.mock.fn(async () => {});
+      const createEvent = context.mock.fn(() => undefined);
+
+      await handleStatusAction(
+        {
+          ack: async () => calls.push("ack"),
+          action: { selected_option: { value: scenario.selected ?? "Done" } },
+          body,
+          client: (scenario.missing === "chat" ? {} : { chat }) as SlackClient,
+          logger: { error: (error) => errors.push(error) },
+        },
+        store as never,
+        updateLinear,
+        onTransition,
+        createEvent,
+      );
+
+      const message = { channel: "C777", thread_ts: "7.000", text: scenario.text };
+      assert.deepEqual(calls, scenario.text ? ["ack", message] : ["ack"]);
+      const postFailed = scenario.postError || scenario.missing === "postMessage";
+      assert.equal(errors.length, postFailed ? 2 : 1);
+      assert.ok(errors.every((error) => error instanceof Error));
+      if (scenario.postError) {
+        assert.ok(errors.includes(scenario.postError));
+        assert.ok(errors.some((error) => error !== scenario.postError));
+      }
+      assert.equal(chat.update.mock.callCount(), 0);
+      assert.equal(updateLinear.mock.callCount(), 0);
+      assert.equal(store.updateTaskStatusAtomically.mock.callCount(), 0);
+      assert.equal(store.setRenderedSummary.mock.callCount(), 0);
+      assert.equal(store.addEvent.mock.callCount(), 0);
+      assert.equal(onTransition.mock.callCount(), 0);
+      assert.equal(createEvent.mock.callCount(), 0);
+    });
+  }
+});
+
 describe("Slack card failures after a Linear status change", () => {
   const notice =
     "[error] The Linear status was changed to Rework, but the task card could not be updated. The watcher still shows In Review.";
