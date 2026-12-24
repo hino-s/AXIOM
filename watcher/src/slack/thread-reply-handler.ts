@@ -17,6 +17,7 @@ import {
   type UserThreadReply,
 } from "./thread-replies.ts";
 import { resolveSlackDisplayName } from "./users.ts";
+import { escapeSlack } from "./view-formatting.ts";
 import type { SlackClient } from "./client-types.ts";
 
 interface SlackReplyFile {
@@ -70,6 +71,16 @@ export async function handleThreadReply(
         createLinearWorkpadReply,
       );
       if (!created) return;
+
+      const skippedNames = skippedAttachmentNames(message, reply.files);
+      if (skippedNames.length > 0) {
+        await postSlackOperationError(
+          client,
+          { channel: reply.channel, threadTs: reply.thread_ts },
+          `The reply was copied to Linear, but these attachments were not: ${skippedNames.join(", ")}. Only GIF, JPEG, PNG, and WebP images and MP4, QuickTime, and WebM videos can be copied.`,
+          logger,
+        );
+      }
     }
 
     if (store.hasRecordedSlackMessage(task.id, reply.ts, "workpad_reply_acknowledged")) return;
@@ -86,6 +97,21 @@ export async function handleThreadReply(
       logger.error(error);
     }
   });
+}
+
+function skippedAttachmentNames(message: unknown, copiedFiles: UserThreadReply["files"]): string[] {
+  if (!message || typeof message !== "object" || !("files" in message)) return [];
+  if (!Array.isArray(message.files)) return [];
+
+  const files: unknown[] = message.files;
+  const copied = new Set<object>(copiedFiles);
+  const names: string[] = [];
+  for (const file of files) {
+    if (!file || typeof file !== "object" || copied.has(file)) continue;
+    const name = "name" in file ? file.name : undefined;
+    names.push(typeof name === "string" && name.trim() ? escapeSlack(name) : "(unnamed file)");
+  }
+  return names;
 }
 
 async function createWorkpadReply(

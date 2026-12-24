@@ -513,3 +513,214 @@ describe("Slack thread replies", () => {
     });
   });
 });
+
+describe("Slack thread reply attachment notices", () => {
+  const log = {
+    name: "build.log",
+    mimetype: "text/plain",
+    size: 10,
+    url_private: "https://files.slack.com/log",
+  };
+  const pdf = {
+    name: "spec.pdf",
+    mimetype: "application/pdf",
+    size: 20,
+    url_private: "https://files.slack.com/pdf",
+  };
+  const image = {
+    name: "screen.png",
+    mimetype: "image/png",
+    size: 30,
+    url_private: "https://files.slack.com/image",
+  };
+
+  function notice(names: string) {
+    return {
+      channel: "C123",
+      thread_ts: "1.000",
+      text: `[error] The reply was copied to Linear, but these attachments were not: ${names}. Only GIF, JPEG, PNG, and WebP images and MP4, QuickTime, and WebM videos can be copied.`,
+    };
+  }
+
+  async function startThread(store: Parameters<typeof handleThreadReply>[1]) {
+    await publishWatcherEvent(fakeClient([]), store, "C123", {
+      type: "started",
+      service: "service-a",
+      issueIdentifier: "ENG-62",
+      state: "In Progress",
+    });
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls) as Parameters<typeof handleThreadReply>[0]["client"];
+    const errors: unknown[] = [];
+    const logger = { error: (error: unknown) => errors.push(error) };
+    const copies: Array<{ reply: SlackThreadReply; key: string }> = [];
+    const send = (ts: string, text: string, files?: unknown, result: boolean | Error = true) =>
+      handleThreadReply(
+        {
+          message: {
+            channel: "C123",
+            thread_ts: "1.000",
+            ts,
+            user: "U123",
+            text,
+            ...(files === undefined ? {} : { subtype: "file_share", files }),
+          },
+          client,
+          logger,
+        },
+        store,
+        async (_task, reply, key) => {
+          copies.push({ reply, key });
+          if (result instanceof Error) throw result;
+          return result;
+        },
+        "UBOT",
+      );
+    const argsFor = (method: string) =>
+      calls.filter((call) => call.method === method).map((call) => call.args);
+    const posts = () => argsFor("postMessage");
+    const reactions = () => argsFor("addReaction").map((args) => args.timestamp);
+    return { send, client, copies, errors, calls, posts, reactions };
+  }
+
+  it("lists skipped files once and acknowledges the copied text", async () => {
+    await withStore(async (store) => {
+      const { send, copies, posts, reactions, errors } = await startThread(store);
+      await send("2.000", "Logs attached.", [log, pdf]);
+
+      assert.deepEqual(copies, [
+        { reply: { text: "Logs attached.", authorName: "U123", files: [] }, key: "C123:2.000" },
+      ]);
+      assert.deepEqual(reactions(), ["2.000"]);
+      assert.deepEqual(posts(), [notice("build.log, spec.pdf")]);
+      assert.deepEqual(errors, []);
+    });
+  });
+
+  it("copies a valid image and lists unsupported and malformed files in order", async () => {
+    await withStore(async (store) => {
+      const { send, copies, posts } = await startThread(store);
+      const broken = { ...image, name: "broken.png", size: 1.5 };
+      await send("2.000", "", [pdf, image, broken, log]);
+
+      assert.equal(copies.length, 1);
+      assert.deepEqual(copies[0].reply.files, [
+        {
+          filename: "screen.png",
+          contentType: "image/png",
+          downloadUrl: image.url_private,
+          size: 30,
+        },
+      ]);
+      assert.deepEqual(posts(), [notice("spec.pdf, broken.png, build.log")]);
+    });
+  });
+
+  it("escapes Slack mentions and preserves whitespace, duplicates and unnamed files", async () => {
+    await withStore(async (store) => {
+      const { send, posts } = await startThread(store);
+      await send("2.000", "Logs", [{ ...log, name: " <!channel> & <@U999>.txt " }]);
+      await send("3.000", "Files", [{}, { name: "   " }, { name: 0 }, { name: "" }]);
+      await send("4.000", "More", [null, log, "skip", image, { ...image, size: -1 }, log]);
+
+      assert.deepEqual(posts(), [
+        notice(" &lt;!channel&gt; &amp; &lt;@U999&gt;.txt "),
+        notice("(unnamed file), (unnamed file), (unnamed file), (unnamed file)"),
+        notice("build.log, screen.png, build.log"),
+      ]);
+    });
+  });
+
+  it("only reports skipped files for newly recorded copies", async () => {
+    await withStore(async (store) => {
+      const { send, copies, posts, reactions, errors } = await startThread(store);
+      const copyError = new Error("Linear unavailable");
+      const recordError = new Error("Database unavailable");
+      await send("2.000", "Copied.", [pdf]);
+      await send("3.000", "Missing Workpad", [pdf], false);
+      await send("4.000", "Copy failed", [pdf], copyError);
+      await send("5.000", "<@UBOT> status", [pdf]);
+      await send("6.000", "", [pdf]);
+      const addEvent = store.addEvent.bind(store);
+      store.addEvent = (event) => {
+        if (event.type === "workpad_replied") throw recordError;
+        return addEvent(event);
+      };
+      await send("7.000", "Recording failed", [pdf]);
+
+      assert.deepEqual(
+        copies.map(({ key }) => key),
+        ["C123:2.000", "C123:3.000", "C123:4.000", "C123:7.000"],
+      );
+      assert.deepEqual(
+        posts().map(({ text }) => text),
+        [
+          notice("spec.pdf").text,
+          "[error] Failed to copy the reply to Linear. Reason: The destination Workpad could not be found in Linear.",
+          "[error] Failed to copy the reply to Linear. Reason: An error occurred while copying the reply to Linear.",
+          "[error] The reply was copied to Linear, but the result could not be recorded.",
+        ],
+      );
+      assert.deepEqual(errors, [copyError, recordError]);
+      assert.deepEqual(reactions(), ["2.000"]);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_replied"), 1);
+    });
+  });
+
+  it("does not repeat a notice on redelivery", async () => {
+    await withStore(async (store) => {
+      const { send, copies, posts, reactions } = await startThread(store);
+      await send("2.000", "Logs attached.", [log]);
+      await send("2.000", "Logs attached.", [log]);
+
+      assert.equal(copies.length, 1);
+      assert.deepEqual(posts(), [notice("build.log")]);
+      assert.deepEqual(reactions(), ["2.000"]);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_replied"), 1);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_reply_acknowledged"), 1);
+    });
+  });
+
+  it("only reacts when there are no skipped file objects", async () => {
+    await withStore(async (store) => {
+      const { send, calls, copies, errors } = await startThread(store);
+      await send("3.000", "Text only");
+      await send("4.000", "", [image]);
+      await send("5.000", "Empty list", []);
+      await send("6.000", "Not an array", pdf);
+      await send("7.000", "Not objects", [null, "file", 42, false]);
+
+      assert.equal(copies.length, 5);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(
+        calls,
+        ["3.000", "4.000", "5.000", "6.000", "7.000"].map((timestamp) => ({
+          method: "addReaction",
+          args: { channel: "C123", name: "white_check_mark", timestamp },
+        })),
+      );
+    });
+  });
+
+  it("logs a failed notice once and still acknowledges the copied reply", async () => {
+    await withStore(async (store) => {
+      const { send, client, copies, posts, reactions, errors } = await startThread(store);
+      const failure = new Error("Slack unavailable");
+      assert.ok(client.chat);
+      const postMessage = client.chat.postMessage;
+      client.chat.postMessage = async (args) => {
+        await postMessage(args);
+        throw failure;
+      };
+      await send("2.000", "Logs attached.", [pdf]);
+
+      assert.equal(copies.length, 1);
+      assert.deepEqual(posts(), [notice("spec.pdf")]);
+      assert.equal(errors.length, 1);
+      assert.equal(errors[0], failure);
+      assert.deepEqual(reactions(), ["2.000"]);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_replied"), 1);
+      assert.equal(store.countEvents("service-a:ENG-62", "workpad_reply_acknowledged"), 1);
+    });
+  });
+});
