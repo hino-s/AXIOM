@@ -224,10 +224,10 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
       },
     },
   ];
-  const occurredAt = formatTimelineTime(latest.occurredAt);
+  const latestDate = new Date(latest.occurredAt);
   const primaryFields = [
     `*Event*\n${formatEventSource(source)}`,
-    `*Updated at*\n\`${occurredAt}\``,
+    `*Updated at*\n\`${formatTimelineTime(latestDate)}\``,
   ];
   blocks.push({
     type: "section",
@@ -256,11 +256,13 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
       const { source, fromStatus, occurredAt, toStatus } = event;
       const attribution = source.type === "manual" ? ` by ${escapeSlack(source.actor.label)}` : "";
       const duration = formatStatusDuration(event, changes[index + 1]);
-      return `${formatTimelineTime(occurredAt)}\u2003${escapeSlack(fromStatus)} → ${escapeSlack(toStatus)}${attribution}${duration}`;
+      const time = formatTimelineTime(new Date(occurredAt), latestDate);
+      return `${time}\u2003${escapeSlack(fromStatus)} → ${escapeSlack(toStatus)}${attribution}${duration}`;
     });
   if (lines.length === 0) {
     const { occurredAt, toStatus } = card.events[card.events.length - 1];
-    lines.push(`${formatTimelineTime(occurredAt)}\u2003${escapeSlack(toStatus)}（記録開始）`);
+    const time = formatTimelineTime(new Date(occurredAt), latestDate);
+    lines.push(`${time}\u2003${escapeSlack(toStatus)}（記録開始）`);
   }
   const timeline = truncateTimeline(lines);
   return [
@@ -407,9 +409,17 @@ function formatEventSource(source: StatusEventSource): string {
   return `Changed by ${escapeSlack(source.actor.label)}`;
 }
 
-function formatTimelineTime(occurredAt: string): string {
-  const date = new Date(occurredAt);
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+function formatTimelineTime(date: Date, latest?: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (!latest || Number.isNaN(date.getTime()) || Number.isNaN(latest.getTime())) return time;
+
+  const sameYear = date.getFullYear() === latest.getFullYear();
+  if (sameYear && date.getMonth() === latest.getMonth() && date.getDate() === latest.getDate()) {
+    return time;
+  }
+  const year = sameYear ? "" : `${String(date.getFullYear()).padStart(4, "0")}/`;
+  return `${year}${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${time}`;
 }
 
 function formatStatusDuration(event: StatusCardEvent, older?: StatusCardEvent): string {
