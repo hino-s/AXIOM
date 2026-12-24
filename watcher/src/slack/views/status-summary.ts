@@ -126,6 +126,19 @@ function serviceStatusHeading(startedAt: Date): string {
   return `*Running services (Started at ${month}/${day} ${hours}:${minutes})*`;
 }
 
+function compareIssueIdentifiers(left: string, right: string): number {
+  const pattern = /^(.+)-(\d+)$/s;
+  const leftMatch = pattern.exec(left);
+  const rightMatch = pattern.exec(right);
+  if (!leftMatch) return rightMatch ? 1 : left.localeCompare(right);
+  if (!rightMatch) return -1;
+
+  const [, leftKey, leftNumber] = leftMatch;
+  const [, rightKey, rightNumber] = rightMatch;
+  if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+  return Number(BigInt(leftNumber) - BigInt(rightNumber));
+}
+
 function statusSectionText(
   tasks: Task[],
   status: string,
@@ -137,7 +150,7 @@ function statusSectionText(
     .sort(
       (left, right) =>
         left.serviceName.localeCompare(right.serviceName) ||
-        left.issueIdentifier.localeCompare(right.issueIdentifier),
+        compareIssueIdentifiers(left.issueIdentifier, right.issueIdentifier),
     );
   const taskLines = matching.map((task) => statusTaskText(task, now, slackLinks.get(task.id)));
   if (taskLines.length === 0) return `*${status} (0)*\n• None`;
