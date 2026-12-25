@@ -12,6 +12,10 @@ import { WebClient, type WebClientOptions } from "@slack/web-api";
  * retry path decides, each request is aborted after 10 s, and transport failures are retried twice
  * with at most 2 s between attempts: one call takes at most 3 × 10 s + 0.5 s + 1 s.
  *
+ * Accepted trade-off: Slack has no idempotency key, so a post that reached Slack but timed out is
+ * sent again by these retries (up to 3 copies per call), and callers that re-post what they could
+ * not record (ops alerts, task cards) may add more. Duplicates were preferred to lost posts.
+ *
  * A fresh object per call: Bolt and the Socket Mode client mutate the options they are given.
  */
 export function slackClientOptions(): WebClientOptions {
