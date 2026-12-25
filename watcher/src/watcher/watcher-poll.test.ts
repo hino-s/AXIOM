@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { WebAPIRequestError } from "@slack/web-api";
@@ -18,23 +19,32 @@ import {
 // One Slack call while Slack hangs: 3 attempts × 10 s timeout + 0.5 s + 1 s backoff, pinned by
 // slackClientOptions() and its tests.
 const HUNG_CALL_MS = 31_500;
-// The slowest call that still succeeds: two timeouts and their backoff, then an answer.
-const SLOW_SUCCESS_MS = 21_500;
+// The slowest call that still succeeds: two timeouts and their backoff, then an answer that takes
+// up to the 3rd attempt's own 10 s timeout, so as long as a call that fails.
+const SLOW_SUCCESS_MS = 31_500;
+// From systemd starting the unit to start-watcher.ts running: run-axiom.sh, two nested pnpm, node
+// and the module imports (about 1.2 s measured by the reviewer; rounded up).
+const PROCESS_STARTUP_MS = 2_000;
 // axiom-watcher.service RestartSec=15; the H2 drop-in sets StartLimitIntervalSec=30min and
 // StartLimitBurst=5, so the 6th start is refused only if 5 whole cycles fit in 30 min.
 const RESTART_SEC_MS = 15_000;
 // After the process exits, systemd sends SIGTERM to the rest of the unit's cgroup and waits up to
 // TimeoutStopSec, then SIGKILLs what is left. An in-flight verification (`podman run`; container
-// PID 1 node ignores the forwarded SIGTERM) waits that out in full; the SIGKILL itself took
-// < 0.6 s in the probe (staging/h2b/evidence/probe-*.log: 90050 ms for 90 s, 15216 ms for 15 s),
-// covered by the margin below. TimeoutStopSec comes from the H2b drop-in
-// axiom-watcher.service.d/stop-timeout.conf (staging/h2b; its test asserts it equals this value).
-// Without it the unit default is 90 s and 5 cycles do not fit the window.
+// PID 1 node ignores the forwarded SIGTERM) waits that out in full. TimeoutStopSec comes from the
+// H2b drop-in axiom-watcher.service.d/stop-timeout.conf (staging/h2b; its test asserts it equals
+// this value). Without it the unit default is 90 s and 5 cycles do not fit the window.
 const SYSTEMD_TIMEOUT_STOP_MS = 10_000;
 const UNIT_DEFAULT_TIMEOUT_STOP_MS = 90_000;
+// The SIGKILL after TimeoutStopSec, until the unit is inactive: 0.05-0.22 s in the probe
+// (staging/h2b/evidence/probe-*.log: 90050 ms for 90 s, 15216 ms for 15 s, 10155 ms for 10 s).
+// Not modelled: a process in D state survives SIGKILL and systemd repeats the stop, up to about
+// 4 × TimeoutStopSec in total.
+const SIGKILL_MS = 250;
 const START_LIMIT_WINDOW_MS = 30 * 60_000;
 // The requirement: StartLimitBurst=5 starts within StartLimitIntervalSec, so a cycle ≤ 360 s.
 const MAX_CYCLE_MS = START_LIMIT_WINDOW_MS / 5;
+// Kept below MAX_CYCLE_MS for what the model leaves out (see hungSlackCycle).
+const MIN_MARGIN_MS = 45_000;
 const POLL_INTERVAL_MS = 3_000; // resolve.ts POLL_INTERVAL_MS
 // Non-Slack time per cycle allowed for here: config/Linear resolution at start-up and the
 // GitLab/Linear cycles of each maintenance pass.
@@ -45,6 +55,7 @@ const NON_SLACK_MAINTENANCE_MS = 10_000;
  * One Watcher process while Slack hangs, on a fake clock, from process start to the next start,
  * built from the real poll, polling loop and Slack transport skip and the real deadlines, shaped
  * like start-watcher.ts (worst case at each step):
+ *  - process start-up (run-axiom.sh, pnpm, node, imports);
  *  - start-up: the start-watcher auth.test answers only on its 3rd attempt (it must answer, or
  *    the process exits at once), the host boot alert hangs (caught);
  *  - app.start() takes its whole deadline: it either times out (fatal exit) or connects then;
@@ -58,6 +69,9 @@ const NON_SLACK_MAINTENANCE_MS = 10_000;
  *    staging/h2b/evidence/probe-*.log), then RestartSec.
  * The verification child is not waited for: systemd SIGKILLs it after TimeoutStopSec. What that
  * leaves behind (orphaned verifier containers) is a separate item, design doc section B.
+ * Scope and assumptions: a Slack-only hang. GitLab, Linear and Symphony are healthy (their work is
+ * the NON_SLACK_* terms); a D-state process surviving SIGKILL is not modelled; nothing else runs
+ * in the start-up path (a verifier-container reaper there would need its own term).
  */
 async function hungSlackCycle(
   pending: number,
@@ -73,6 +87,7 @@ async function hungSlackCycle(
   const caught = (method: string) => slack(method).catch(() => undefined);
   let failures = 0;
 
+  clock += PROCESS_STARTUP_MS;
   clock += NON_SLACK_STARTUP_MS;
   clock += SLOW_SUCCESS_MS; // auth.test
   await caught("chat.postMessage:host-restart-alert");
@@ -103,7 +118,7 @@ async function hungSlackCycle(
     );
   }
   clock += SLACK_APP_STOP_DEADLINE_MS;
-  clock += timeoutStopMs; // SIGTERM ... SIGKILL of the rest of the cgroup
+  clock += timeoutStopMs + SIGKILL_MS; // SIGTERM, TimeoutStopSec, SIGKILL of the rest of the cgroup
   return { cycleMs: clock + RESTART_SEC_MS, failures };
 }
 
@@ -111,6 +126,32 @@ test("without the H2b stop timeout (unit default 90 s) the worst cycle exceeds t
   const { cycleMs } = await hungSlackCycle(50, "connects", UNIT_DEFAULT_TIMEOUT_STOP_MS);
   t.diagnostic(`restart cycle ${cycleMs / 1000} s`);
   assert.ok(cycleMs > MAX_CYCLE_MS, `${cycleMs / 1000} s`);
+});
+
+// The figures stated in watcher-poll.ts (and, checked by staging/h2b/test/apply.test.sh from the
+// FIGURES line, in the H2b README and the design doc) are this model's output.
+test("the worst case keeps at least 45 s of margin, and the stated figures are the model's", async (t) => {
+  const worst = Math.max(
+    ...(await Promise.all([0, 2, 5, 50].map((p) => hungSlackCycle(p, "connects")))).map(
+      ({ cycleMs }) => cycleMs,
+    ),
+  );
+  const { cycleMs: timesOut } = await hungSlackCycle(50, "times-out");
+  const { cycleMs: unitDefault } = await hungSlackCycle(
+    50,
+    "connects",
+    UNIT_DEFAULT_TIMEOUT_STOP_MS,
+  );
+  const s = (ms: number) => `${ms / 1000}`;
+  t.diagnostic(
+    `FIGURES worst=${s(worst)} margin=${s(MAX_CYCLE_MS - worst)} times-out=${s(timesOut)} unit-default=${s(unitDefault)} five-cycles=${s(5 * worst)}`,
+  );
+  assert.ok(
+    MAX_CYCLE_MS - worst >= MIN_MARGIN_MS,
+    `margin ${s(MAX_CYCLE_MS - worst)} s < ${s(MIN_MARGIN_MS)} s`,
+  );
+  const source = readFileSync(new URL("./watcher-poll.ts", import.meta.url), "utf8");
+  assert.ok(source.includes(`at most ${s(worst)} s`), "watcher-poll.ts states another worst case");
 });
 
 for (const pending of [0, 2, 5, 50]) {
