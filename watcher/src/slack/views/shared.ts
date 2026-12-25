@@ -7,6 +7,8 @@ import { escapeSlack, escapeSlackLinkLabel, isPresent, truncate } from "../view-
 
 const MAX_THREAD_BODY_LENGTH = 2_500;
 const MAX_ERROR_LENGTH = 180;
+const AGENT_FAILURE_PREFIX =
+  /^agent exited: \{%RuntimeError\{message: "Agent run failed for issue_id=\S+ issue_identifier=\S+: /;
 const MAX_FIELD_LENGTH = 2_000;
 type MrkdwnText = { type: "mrkdwn"; text: string };
 export interface SectionBlock extends Record<string, unknown> {
@@ -38,7 +40,18 @@ export function buildFieldSections(...groups: string[][]): SectionBlock[] {
 }
 
 export function formatError(error: string): string {
-  return escapeSlack(truncate(error, MAX_ERROR_LENGTH));
+  return escapeSlack(truncate(unwrapAgentFailure(error), MAX_ERROR_LENGTH));
+}
+
+function unwrapAgentFailure(error: string): string {
+  const prefix = error.match(AGENT_FAILURE_PREFIX);
+  if (!prefix) return error;
+
+  const rest = error.slice(prefix[0].length);
+  const stackStart = rest.lastIndexOf('"}, [');
+  const reason = stackStart === -1 ? rest : rest.slice(0, stackStart);
+  const unescaped = reason.replace(/\\(["\\])/g, "$1");
+  return unescaped.trim() ? `agent exited: ${unescaped}` : error;
 }
 
 export function formatAssignees(assignees: readonly string[]): string {
@@ -66,7 +79,7 @@ export function formatNonNotifyingAssignee(mention: string): string {
 export function compactEventDetails(event: WatcherEvent, includeAttempt = true): string[] {
   return [
     includeAttempt && event.attempt ? `Attempt: ${event.attempt}` : null,
-    event.error ? `Error: ${escapeSlack(truncate(event.error, MAX_ERROR_LENGTH))}` : null,
+    event.error ? `Error: ${formatError(event.error)}` : null,
   ].filter(isPresent);
 }
 

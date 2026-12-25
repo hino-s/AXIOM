@@ -18,6 +18,7 @@ import {
   reloadStatusTimeline,
   type StatusCardEvent,
 } from "./status-timeline.ts";
+import { buildTaskCard, buildThreadMessage, buildThreadMessageBlocks } from "./views.ts";
 
 function transition(fromStatus: string, toStatus: string, occurredAt: string): StatusCardEvent {
   return { fromStatus, toStatus, occurredAt, source: { type: "automatic", label: "Updated" } };
@@ -461,6 +462,121 @@ it("uses the PR section for an MR only when there is no PR", () => {
   const both = buildStatusCard({ events: [event], facts: { pullRequest, mergeRequest } });
   assert.match(JSON.stringify(both[2]), /PR#42/);
   assert.deepEqual(both, buildStatusCard({ events: [event], facts: { pullRequest } }));
+});
+
+const agentFailurePrefix =
+  'agent exited: {%RuntimeError{message: "Agent run failed for issue_id=684c8137-bfac-4372-8715-de14986554a6 issue_identifier=AXL-24: ';
+
+function agentFailure(reason: string) {
+  return `${agentFailurePrefix}${reason}"}, [{Mod, :f, 1, []}]}`;
+}
+
+const endedEvent = { type: "ended", service: "axiom-lab", issueIdentifier: "AXL-24" } as const;
+const statusChange = { fromStatus: "Todo", toStatus: "Backlog" };
+
+function assertErrorDisplays(error: string, expected: string) {
+  const event = { ...endedEvent, error };
+  const task = {
+    id: "axiom-lab:AXL-24",
+    serviceName: event.service,
+    issueIdentifier: event.issueIdentifier,
+    title: "Example task",
+    status: "Backlog",
+    updatedAt: "2026-12-16T01:00:00Z",
+  };
+  const card = buildTaskCard(task, ["Todo", "Backlog"], event);
+  assert.equal(card.text, "[axiom-lab] Example task");
+  const status = buildStatusCard({
+    events: [
+      {
+        ...statusChange,
+        occurredAt: task.updatedAt,
+        source: { type: "automatic", label: "Ended", error },
+      },
+    ],
+    facts: {},
+  });
+  for (const blocks of [card.blocks, status, buildThreadMessageBlocks(event)]) {
+    assert.partialDeepStrictEqual(blocks, [
+      { type: "section", text: { type: "mrkdwn", text: `*Error*\n${expected}` } },
+    ]);
+  }
+  assert.equal(
+    buildThreadMessage(event, statusChange),
+    `*Todo* → *Backlog*\nEvent: Ended\nError: ${expected}`,
+  );
+}
+
+it("shows the workspace hook failure before the error limit on all compact Slack views", () => {
+  const held =
+    "No authorized GitLab launch slot: slot held; processes may be working in the workspace: 825885 (cwd unreadable (EACCES), uid 0, started after the holder's Symphony)\\\\n";
+  const unreadable =
+    "No authorized GitLab launch slot: slot held; GitLab heads could not be read\\\\n";
+  const reason =
+    String.raw`{:workspace_hook_failed, \"before_run\", 1, \"` +
+    held.repeat(6) +
+    unreadable.repeat(35) +
+    String.raw`\"}`;
+  assertErrorDisplays(
+    agentFailure(reason),
+    'agent exited: {:workspace_hook_failed, "before_run", 1, "No authorized GitLab launch slot: slot held; processes may be working in the workspace: 825885 (cwd unreadable (EACCES), u…',
+  );
+});
+
+it("removes the stack only from compact errors and keeps the original retry text", () => {
+  const error = agentFailure("{:port_exit, 137}");
+  assertErrorDisplays(error, "agent exited: {:port_exit, 137}");
+  assert.equal(
+    buildThreadMessage({ ...endedEvent, type: "retrying", error, attempt: 1 }),
+    `*Retrying* | Error: ${error} | Attempt: 1`,
+  );
+});
+
+it("accepts incomplete agent errors and splits at the last stack delimiter", () => {
+  const prefix =
+    'agent exited: {%RuntimeError{message: "Agent run failed for issue_id=a1 issue_identifier=ENG-7: ';
+  assertErrorDisplays(`${prefix}{:port_exit, 137}`, "agent exited: {:port_exit, 137}");
+  assertErrorDisplays(
+    String.raw`${prefix}{:bad, \"x\"}, [1]}"}, [{Mod, :f, 1, []}]}`,
+    'agent exited: {:bad, "x"}, [1]}',
+  );
+});
+
+it("undoes one layer of quote and backslash escaping before escaping Slack markup", () => {
+  assertErrorDisplays(agentFailure(String.raw`  \\\"  `), String.raw`agent exited:   \"  `);
+  assertErrorDisplays(
+    agentFailure(String.raw`{:hook, \"a\\b\", \"c\\nd\", \t, <x> & y}`),
+    String.raw`agent exited: {:hook, "a\b", "c\nd", \t, &lt;x&gt; &amp; y}`,
+  );
+  assertErrorDisplays(
+    agentFailure(String.raw`{:response_error, %{\"code\" => -32603, \"message\" => \"failed\"}}`),
+    'agent exited: {:response_error, %{"code" =&gt; -32603, "message" =&gt; "failed"}}',
+  );
+});
+
+it("preserves unrelated errors, malformed prefixes and empty agent reasons", () => {
+  for (const error of [
+    "agent exited: :boom",
+    "codex account quota exhausted (usageLimitExceeded); dispatch paused until 2026-12-27T10:17:59Z",
+    'agent exited: {%RuntimeError{message: "Agent run failed: x"}, []}',
+    "Agent run failed for issue_id=a issue_identifier=B-1: {:port_exit, 137}",
+    agentFailure("x").replace("AXL-24", ""),
+    agentFailure("x").replace("AXL-24", "AXL 24"),
+    ` ${agentFailure("x")}`,
+    agentFailure(""),
+    agentFailure("   "),
+  ]) {
+    assertErrorDisplays(error, error);
+  }
+  assertErrorDisplays("fetch <failed> & retried", "fetch &lt;failed&gt; &amp; retried");
+  assertErrorDisplays("x".repeat(181), `${"x".repeat(179)}…`);
+});
+
+it("counts the unwrapped error up to 180 characters before Slack escaping", () => {
+  const prefix = `agent exited: ${"y".repeat(165)}`;
+  assertErrorDisplays(agentFailure("y".repeat(165) + "&"), `${prefix}&amp;`);
+  assertErrorDisplays(agentFailure("y".repeat(167)), `${prefix}…`);
+  assertErrorDisplays(agentFailure("y".repeat(300)), `${prefix}…`);
 });
 
 const gitLabBinding = {
