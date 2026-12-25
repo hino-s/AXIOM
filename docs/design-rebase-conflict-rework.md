@@ -71,7 +71,7 @@ soft reset と通常の reset で HEAD と index を base に合わせ、許可�
 
 ルートから Bash で実行する。実サービス、実トークン、運用 DB は使わない。
 
-~~~bash
+```bash
 export TMPDIR=/tmp
 node --conditions=test --test watcher/src/watcher/{launch-slot,gitlab-verification-dispatch,gitlab-reconciliation}.test.ts scripts/{verification/rebase,metrics/journal-metrics}.test.mjs
 (
@@ -102,11 +102,11 @@ git -c user.name=fixture -c user.email=f@example.invalid commit -qm new
 git push --force-with-lease=refs/heads/lab:$old origin HEAD:refs/heads/lab
 if git push --force-with-lease=refs/heads/lab:$old origin HEAD^:refs/heads/lab; then exit 1; fi
 )
-~~~
+```
 
 短縮タイムアウトで待機親だけを終了し、二つの sh が同じ cwd に残ることを測る。
 
-~~~bash
+```bash
 (
 set -eu
 cd -P "$(mktemp -d)"
@@ -116,7 +116,7 @@ sleep 0.2
 for p in "$(cat old)" "$(cat new)"; do test "$(readlink /proc/$p/cwd)" = "$(pwd -P)"; done
 wait "$second"; sleep 3; test -s late
 )
-~~~
+```
 
 これは Elixir の実測を代替しない。採用条件は隔離環境で読取専用ソースが見え、
 after_run でも run ID を照合できること。特に別 Task の引き渡しでは
