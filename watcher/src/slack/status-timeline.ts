@@ -20,6 +20,7 @@ import {
   buildTextSection,
   dashboardProofUrl,
   firstNonEmptyLine,
+  formatError,
   formatMergeRequestField,
   formatParentPullRequestField,
   type MergeRequestFact,
@@ -247,7 +248,7 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
   if (source.type === "automatic" && source.error) {
     blocks.push({
       type: "section",
-      text: { type: "mrkdwn", text: `*Error*\n${escapeSlack(truncate(source.error, 180))}` },
+      text: { type: "mrkdwn", text: `*Error*\n${formatError(source.error)}` },
     });
   }
   const lines = card.events
