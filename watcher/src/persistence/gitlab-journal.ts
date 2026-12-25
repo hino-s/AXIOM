@@ -174,7 +174,11 @@ export function recordGitLabRequirement(db: WatcherDatabase, requirement: GitLab
   );
 }
 
-export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number | undefined {
+export function reserveGitLabLaunch(
+  db: WatcherDatabase,
+  taskId: string,
+  prepareConflict?: (base: string) => void,
+): number | undefined {
   return db.transaction(
     (tx) => {
       const events = getGitLabTaskEvents(tx, taskId);
@@ -211,6 +215,8 @@ export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number
       )
         return undefined;
       if (held(attempt)) return undefined;
+      // Serialize workspace preparation with the slot check. A failed hook leaves no reservation.
+      if (retry?.conflict) prepareConflict?.(retry.conflict.base);
       insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchReservedEvent,

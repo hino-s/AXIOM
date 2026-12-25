@@ -56,14 +56,23 @@ function pendingSlot() {
     );
     if (!launch) return undefined;
     const attempt = JSON.parse(launch.body)[1];
+    const sendBacks = events
+      .filter((event) => event.type === conflictEvent)
+      .map((event) => JSON.parse(event.body));
+    if (sendBacks.some((conflict) => JSON.stringify(conflict.slot) === launch.body))
+      return "conflicted";
     const verified = events.some((event) => {
-      if (event.type === conflictEvent)
-        return JSON.stringify(JSON.parse(event.body).slot) === launch.body;
       if (event.type !== gitLabVerificationEvent) return false;
       const receipt = JSON.parse(event.body ?? "null");
       return receipt?.generation === generation && receipt?.attempt === attempt;
     });
-    return verified ? undefined : { requirement: state.requirement, attempt };
+    return verified
+      ? undefined
+      : {
+          requirement: state.requirement,
+          attempt,
+          conflictHeads: sendBacks.map((conflict) => conflict.head),
+        };
   } finally {
     database.close();
   }
@@ -76,6 +85,7 @@ const done = (result, code = 0) => {
   process.exit(code);
 };
 const slot = pendingSlot();
+if (slot === "conflicted") done({ rebased: false, reason: "conflicted slot" }, 3);
 if (!slot) done({ rebased: false, reason: "no pending launch slot" });
 const policy = loadPolicy(join(paths.policies, identifier + ".json"));
 if (slot.requirement.target !== policy.target) throw new Error("Policy target mismatch");
@@ -107,6 +117,8 @@ try {
   ]);
   const target = git(["rev-parse", `refs/remotes/origin/${policy.target}`]);
   const head = git(["rev-parse", `refs/remotes/origin/${branch}`]);
+  if (slot.conflictHeads.includes(head))
+    done({ rebased: false, reason: "conflicted head", head }, 3);
   if (await headHasVerdict(paths.watcherDb, head))
     done({ rebased: false, reason: "the candidate already has a verdict", head });
   const result = rebaseCandidate({

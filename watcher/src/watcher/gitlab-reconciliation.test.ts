@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,10 +16,13 @@ import {
   gitLabRetryDispatchedEvent,
   gitLabVerificationEvent,
   parseGitLabRequirement,
+  parseGitLabReceipt,
+  conflictEvent,
+  gitLabLaunchReservedEvent,
   type GitLabReceipt,
 } from "../domain/gitlab-reconciliation.ts";
 import { createDatabase } from "../persistence/database.ts";
-import { gitLabLaunchIsCurrent } from "../persistence/gitlab-journal.ts";
+import { gitLabLaunchIsCurrent, reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
 import { deriveGitLabTaskState } from "../domain/gitlab-task-state.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import { createGitLabReconciliation, createProjectObserver } from "./gitlab-reconciliation.ts";
@@ -152,6 +155,9 @@ async function fixture(context: TestContext) {
     get store() {
       return store;
     },
+    db: database.db,
+    path,
+    directory,
     requests,
     failures,
     mr,
@@ -497,6 +503,12 @@ test("trusted failure evidence follows the Watcher requeue and authorizes only o
       async (_identifier, body) => {
         deliveries++;
         assert.match(body, new RegExp(head));
+        assert.equal(
+          body,
+          "Independent verification failed for `" +
+            head +
+            "`.\n\nExpected\n\n    team-a\n\nObserved\n\n    service\n\nReproduce\n\n    node verify.mjs",
+        );
         assert.match(body, /team-a[\s\S]+service[\s\S]+node verify\.mjs/);
         return deliveries > 1;
       },
@@ -749,3 +761,161 @@ test("merge observation reads each project with that project's own read token", 
   assert.equal(seen.length, 0);
   assert.ok(reports.some((m) => /project 3 could not be read/.test(m)));
 });
+
+async function conflictLab(context: TestContext) {
+  const lab = await fixture(context);
+  lab.store.recordGitLabRequirement(parseGitLabRequirement(requirement(first, 1, 1)));
+  const add = (type: string, value: unknown) =>
+    lab.store.addEvent({ taskId: first, type, actor: "watcher", body: JSON.stringify(value) });
+  const conflict = (generation: number, attempt: number) =>
+    add(conflictEvent, {
+      slot: [generation, attempt],
+      head: attempt === 1 ? head : next,
+      base,
+      files: ["src/a.ts"],
+    });
+  return { ...lab, add, conflict };
+}
+
+for (const attempt of [3, 4, 5, 2.5])
+  test("gate attempt " + attempt, async (context) => {
+    const lab = await conflictLab(context);
+    const child = spawn(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript,globalThis.fetch=()=>{throw Error('fixture-fetch')}",
+        "scripts/codex-workflow-gate.mjs",
+      ],
+      { cwd: fileURLToPath(new URL("../../../", import.meta.url)) },
+    );
+    let stderr = "";
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.stdin.end(
+      JSON.stringify({
+        instance,
+        projectId: 1,
+        iid: 1,
+        token: "fixture",
+        base,
+        report: { sha: head },
+        inbox: lab.directory,
+        binding: { watcherDb: lab.path, taskId: first, generation: 1, attempt },
+      }),
+    );
+    await new Promise((resolve) => child.on("close", resolve));
+    assert.match(
+      stderr,
+      attempt === 3 || attempt === 4 ? /fixture-fetch/ : /Invalid isolated GitLab gate input/,
+    );
+    if (!Number.isInteger(attempt)) return;
+    const current = () => lab.canVerify(requirement(first, 1, 1), attempt);
+    lab.add(gitLabLaunchReservedEvent, [1, attempt]);
+    lab.conflict(2, 1);
+    assert.equal(current(), false);
+    lab.conflict(1, 1);
+    assert.equal(current(), attempt === 3);
+    lab.conflict(1, 2);
+    assert.equal(current(), attempt <= 4);
+  });
+
+test("conflict consumes no failed verdict and forbids receipts for its slot and head", async (context) => {
+  const lab = await conflictLab(context);
+  const launch = () => reserveGitLabLaunch(lab.db, first);
+  assert.equal(launch(), 1);
+  lab.conflict(1, 1);
+  const fail = (attempt: number, sha: string) =>
+    lab.store.recordGitLabReceipt(
+      parseGitLabReceipt(
+        receipt({
+          attempt,
+          generation: 1,
+          head: sha,
+          verification: "failed",
+          verificationId: "fail-" + attempt,
+          intentId: undefined,
+          failure: { expected: "x", observed: "y", reproduce: "test" },
+        }),
+      ),
+    );
+  assert.throws(() => fail(1, next), /Invalid GitLab implementation attempt/);
+  lab.add(gitLabRetryReservedEvent, [1, 2, head]);
+  assert.equal(launch(), 2);
+  assert.throws(() => fail(2, head), /Invalid GitLab implementation attempt/);
+  fail(2, next);
+  assert.equal(lab.state()?.state, "awaiting-verification");
+  lab.add(gitLabRetryReservedEvent, [1, 3, "fail-2"]);
+  assert.equal(launch(), 3);
+  fail(3, newerBase);
+  assert.equal(lab.state()?.state, "implementation-budget-exhausted");
+  assert.equal(launch(), undefined);
+});
+
+for (const fresh of [true, false])
+  for (const script of ["gitlab-verification-job", "gitlab-rebase-candidate"])
+    test(script + " exits 3 for the conflicted head, fresh slot=" + fresh, async (context) => {
+      const lab = await conflictLab(context);
+      lab.add(gitLabLaunchReservedEvent, [1, 1]);
+      lab.conflict(1, 1);
+      lab.add(gitLabRetryReservedEvent, [1, 2, head]);
+      if (fresh) lab.add(gitLabLaunchReservedEvent, [1, 2]);
+      const dir = lab.directory;
+      const token = join(dir, "token");
+      await writeFile(token, "fixture");
+      await writeFile(
+        join(dir, "ENG-1.json"),
+        JSON.stringify({
+          id: "fixture-v1",
+          paths: ["src/a.ts"],
+          preservedPaths: [],
+          maxBytes: 100,
+          acceptanceCount: 1,
+        }),
+      );
+      const preload = join(dir, "fixture.mjs");
+      await writeFile(
+        preload,
+        `
+ import cp from "node:child_process";
+ import {syncBuiltinESMExports} from "node:module";
+ cp.execFileSync=(cmd,args)=>{
+ if(cmd!=="git")throw Error(cmd);
+ if(args.includes("symbolic-ref"))return "main";
+ if(args.includes("rev-parse"))return args.at(-1).endsWith("lab-eng-1")?"${head}":"${base}";
+ if(args.some(a=>["init","fetch","status"].includes(a)))return "";
+ throw Error("unexpected git operation");
+ };
+ syncBuiltinESMExports();
+ globalThis.fetch=async()=>Response.json({http_url_to_repo:"${instance}/lab/project.git",state:"opened",sha:"${head}",commit:{id:"${base}"},parent_ids:["${base}"],id:"${base}"});
+ `,
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--conditions=test",
+          "--import",
+          preload,
+          fileURLToPath(new URL("../../../scripts/" + script + ".mjs", import.meta.url)),
+          first,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            AXIOM_SERVICE: "service-a",
+            AXIOM_GITLAB_INSTANCE: instance,
+            AXIOM_GITLAB_PROJECT_ID: "1",
+            AXIOM_GITLAB_PROJECT_PATH: "lab/project",
+            AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE: token,
+            AXIOM_GITLAB_GATE_TOKEN_FILE: token,
+            AXIOM_POLICY_DIR: dir,
+            AXIOM_WATCHER_DB: lab.path,
+            AXIOM_GITLAB_INBOX: dir,
+            AXIOM_EVIDENCE_DIR: dir,
+            AXIOM_VERIFY_STAGE_ROOT: dir,
+          },
+        },
+      );
+      assert.equal(result.status, 3, result.stderr);
+    });

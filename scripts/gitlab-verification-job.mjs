@@ -74,9 +74,12 @@ function currentSlot() {
     );
     if (!launch) return undefined;
     const attempt = JSON.parse(launch.body)[1];
+    const sendBacks = events
+      .filter((event) => event.type === conflictEvent)
+      .map((event) => JSON.parse(event.body));
+    if (sendBacks.some((conflict) => JSON.stringify(conflict.slot) === launch.body))
+      return "conflicted";
     const verified = events.some((event) => {
-      if (event.type === conflictEvent)
-        return JSON.stringify(JSON.parse(event.body).slot) === launch.body;
       if (event.type !== gitLabVerificationEvent) return false;
       const receipt = JSON.parse(event.body ?? "null");
       return receipt?.generation === requirement.generation && receipt?.attempt === attempt;
@@ -92,6 +95,7 @@ function currentSlot() {
 }
 
 const slot = currentSlot();
+if (slot === "conflicted") process.exit(3);
 if (!slot) process.exit(0);
 const { requirement, attempt, verifiedHeads } = slot;
 if (requirement.instance !== instance.origin || requirement.projectId !== projectId)

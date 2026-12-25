@@ -5,10 +5,6 @@
 // Gathers the host facts the decision needs: boot id, SYMPHONY_RUN_ID, the Symphony process
 // (nearest beam.smp ancestor), this hook's ancestor chain, /proc and the GitLab heads. Exit 0 when
 // reserved, 1 otherwise (the reason goes to stderr, i.e. the Symphony hook log).
-import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { getGitLabTaskEvents } from "../src/persistence/gitlab-journal.ts";
-import { pendingGitLabRetry } from "../src/domain/gitlab-task-state.ts";
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import type { SymphonyProcess } from "../src/domain/gitlab-launch-holder.ts";
@@ -128,20 +124,6 @@ try {
     process.exitCode = 1;
   } else {
     if (result.recovered) console.error(JSON.stringify({ autoRecovered: result.recovered }));
-    const retry = pendingGitLabRetry(
-      getGitLabTaskEvents(database.db, taskIdFor(service, identifier)),
-    );
-    if (retry?.conflict && retry.attempt + 1 === result.attempt) {
-      execFileSync(
-        process.execPath,
-        [
-          fileURLToPath(new URL("../../scripts/gitlab-workspace-hook.mjs", import.meta.url)),
-          "rework",
-          retry.conflict.base,
-        ],
-        { env: { ...process.env, AXIOM_SERVICE: service }, stdio: "inherit" },
-      );
-    }
   }
 } finally {
   database.close();

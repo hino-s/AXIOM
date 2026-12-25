@@ -15,6 +15,7 @@ function repository(context) {
   const git = (...args) =>
     execFileSync("git", args, {
       cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
       encoding: "utf8",
       env: {
         ...process.env,
@@ -110,5 +111,30 @@ test("競合した作業ツリーを新しい main に戻す", (context) => {
   writeFileSync(join(root, "src/slug.ts"), "dirty");
   resetConflictWorkspace({ git: (args) => git(...args), base: target, target });
   assert.equal(git("rev-parse", "HEAD"), target);
+  assert.equal(git("status", "--porcelain"), "");
+});
+
+for (const entry of [".agents", ".codex", "diverged"])
+  test("reset refuses " + entry, (context) => {
+    const { seed, git, commitOn } = repository(context);
+    const target = commitOn(seed, { [entry + "/file"]: "x" }, "target");
+    const old = commitOn(seed, { "src/slug.ts": "old" }, "old");
+    assert.throws(() =>
+      resetConflictWorkspace({
+        git: (args) => git(...args),
+        base: entry === "diverged" ? old : seed,
+        target,
+      }),
+    );
+    assert.equal(git("rev-parse", "HEAD"), old);
+  });
+
+test("reset removes untracked files and restores the exact advanced main tree", (context) => {
+  const { root, seed, git, commitOn } = repository(context);
+  const target = commitOn(seed, { "src/new": "new" }, "target");
+  commitOn(seed, { "src/obsolete": "old" }, "old");
+  writeFileSync(join(root, "scratch"), "untracked");
+  resetConflictWorkspace({ git: (args) => git(...args), base: seed, target });
+  assert.equal(git("write-tree"), git("rev-parse", target + "^{tree}"));
   assert.equal(git("status", "--porcelain"), "");
 });

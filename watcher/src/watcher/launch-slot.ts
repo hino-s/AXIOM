@@ -1,6 +1,9 @@
 // Launch-slot reservation with automatic release of a provably ended holder (before_run hook logic).
 // The script watcher/scripts/reserve-gitlab-launch.ts only gathers the host facts (/proc, boot id,
 // SYMPHONY_RUN_ID, GitLab heads) and calls reserveLaunchSlot; everything that decides is here.
+import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { serviceOfTask } from "../config/gitlab-binding.ts";
 import { sep } from "node:path";
 
 import {
@@ -161,9 +164,24 @@ function recordHolder(db: WatcherDatabase, context: LaunchContext) {
 export async function reserveLaunchSlot(
   db: WatcherDatabase,
   context: LaunchContext,
+  runHook: (command: string, args: string[], options: ExecFileSyncOptions) => void = execFileSync,
 ): Promise<LaunchReservation> {
   const reserve = (recovered?: string): LaunchReservation | undefined => {
-    const attempt = reserveGitLabLaunch(db, context.taskId);
+    const attempt = reserveGitLabLaunch(db, context.taskId, (base) =>
+      runHook(
+        process.execPath,
+        [
+          fileURLToPath(new URL("../../../scripts/gitlab-workspace-hook.mjs", import.meta.url)),
+          "rework",
+          base,
+        ],
+        {
+          cwd: context.workspace,
+          env: { ...process.env, AXIOM_SERVICE: serviceOfTask(context.taskId) },
+          stdio: "inherit",
+        },
+      ),
+    );
     if (attempt === undefined) return undefined;
     recordHolder(db, context);
     return recovered ? { reserved: true, attempt, recovered } : { reserved: true, attempt };

@@ -346,3 +346,37 @@ test("workspace scan: only vanished processes are skipped without a status check
     [11, 12],
   );
 });
+
+test("before_run retries a transient rework failure without holding or resetting a live slot", async (context) => {
+  const { db, ctx, events } = await fixture(context);
+  const store = new WatcherStore(db);
+  assert.deepEqual(await reserveLaunchSlot(db, ctx()), { reserved: true, attempt: 1 });
+  const head = "b".repeat(40);
+  store.addEvent({
+    taskId,
+    type: "gitlab_rebase_conflict_rework",
+    actor: "watcher",
+    body: JSON.stringify({ slot: [1, 1], head, base: main, files: ["src/a.ts"] }),
+  });
+  store.addEvent({
+    taskId,
+    type: "gitlab_retry_reserved",
+    actor: "watcher",
+    body: JSON.stringify([1, 2, head]),
+  });
+  let calls = 0;
+  const beforeRun = () =>
+    reserveLaunchSlot(db, ctx({ runId: run("b") }), (command, args, options) => {
+      assert.equal(command, process.execPath);
+      assert.match(args[0]!, /\/scripts\/gitlab-workspace-hook\.mjs$/);
+      assert.deepEqual(args.slice(1), ["rework", main]);
+      assert.equal(options.env?.AXIOM_SERVICE, "service-a");
+      assert.equal(options.cwd, workspace);
+      if (++calls === 1) throw new Error("fetch failed");
+    });
+  await assert.rejects(beforeRun(), /fetch failed/);
+  assert.equal(events("gitlab_launch_reserved").length, 1);
+  assert.deepEqual(await beforeRun(), { reserved: true, attempt: 2 });
+  assert.equal((await beforeRun()).reserved, false);
+  assert.equal(calls, 2);
+});
