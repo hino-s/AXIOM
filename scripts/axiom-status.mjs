@@ -1,9 +1,11 @@
-// Prints the actual AXIOM state a new session needs before resuming work (read-only).
+// Prints the actual AXIOM state a new session needs before resuming work.
 //   node scripts/axiom-status.mjs [--json]
-// Each check runs independently; a failing check is reported, never hidden.
+// Each check runs independently; a failing check is reported, never hidden. Read-only except that
+// the CLI records the units' restart counters (NRestarts) in ~/.config/axiom/state/unit-restarts.json
+// so the next run can report a rise.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
@@ -31,6 +33,128 @@ const run = (cmd, args, options = {}) => {
     };
   }
 };
+
+// Long-running units with StartLimitIntervalSec=30min / StartLimitBurst=5 (H2). systemd gives up on
+// such a unit after the 5th start in the window and leaves it `failed`; nothing restarts it again.
+export const healthUnits = [
+  "axiom-watcher.service",
+  "axiom-symphonies.service",
+  "axiom-dashboard-vm.service",
+  "axiom-gitlab.service",
+];
+const unitProperties = "Id,LoadState,ActiveState,SubState,Result,NRestarts";
+const defaultBaselineFile = `${process.env.HOME}/.config/axiom/state/unit-restarts.json`;
+
+/** Parses `systemctl show <unit>... -p ...`: one block per unit, blank line between blocks. */
+export function parseUnitShow(out) {
+  return out
+    .split(/\n\s*\n/)
+    .filter((block) => block.trim())
+    .map((block) => {
+      const p = Object.fromEntries(
+        block
+          .split("\n")
+          .filter((line) => line.includes("="))
+          .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+      );
+      return {
+        id: p.Id,
+        load: p.LoadState,
+        active: p.ActiveState,
+        sub: p.SubState,
+        result: p.Result,
+        nRestarts: /^\d+$/.test(p.NRestarts ?? "") ? Number(p.NRestarts) : null,
+      };
+    });
+}
+
+const readBaselineFile = (file) => {
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * State of the H2 units, each with the NRestarts recorded by the previous CLI run
+ * (`previousNRestarts`, null when unknown). `exec` and the baseline source are injectable for tests.
+ */
+export function collectUnits({
+  exec = run,
+  baselineFile = defaultBaselineFile,
+  readBaseline = () => readBaselineFile(baselineFile),
+} = {}) {
+  const shown = exec("systemctl", ["--user", "show", ...healthUnits, "-p", unitProperties]);
+  if (!shown.ok) return { error: shown.out };
+  const parsed = parseUnitShow(shown.out);
+  const baseline = readBaseline();
+  return {
+    units: Object.fromEntries(
+      healthUnits.map((id) => {
+        const found = parsed.find((u) => u.id === id);
+        const state = found
+          ? {
+              load: found.load,
+              active: found.active,
+              sub: found.sub,
+              result: found.result,
+              nRestarts: found.nRestarts,
+            }
+          : {
+              load: "missing",
+              active: "unknown",
+              sub: "unknown",
+              result: "unknown",
+              nRestarts: null,
+            };
+        const previous = baseline[id];
+        return [id, { ...state, previousNRestarts: Number.isInteger(previous) ? previous : null }];
+      }),
+    ),
+  };
+}
+
+/** Saves the current NRestarts as the next run's baseline (CLI only; atomic, mode 0600). */
+export function recordRestartBaseline(units, file = defaultBaselineFile) {
+  if (!units || units.error) return;
+  const counters = Object.fromEntries(
+    Object.entries(units)
+      .filter(([, u]) => Number.isInteger(u.nRestarts))
+      .map(([id, u]) => [id, u.nRestarts]),
+  );
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(counters, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+function unitProblems(units) {
+  if (!units) return [];
+  if (units.error) return ["ユニット状態（systemctl show）を取得できない"];
+  const out = [];
+  for (const [id, u] of Object.entries(units)) {
+    const recover = `復旧: systemctl --user reset-failed ${id} && systemctl --user start ${id}`;
+    if (u.load !== "loaded") out.push(`${id} が読み込まれていない（LoadState=${u.load}）`);
+    else if (u.active === "failed")
+      out.push(
+        u.result === "start-limit-hit"
+          ? `${id} が起動回数制限で停止している（Result=start-limit-hit、NRestarts=${u.nRestarts}）。${recover}`
+          : // A limit hit inside the automatic restart loop keeps the last exit result (systemd 252).
+            `${id} が failed（Result=${u.result}、NRestarts=${u.nRestarts}、起動回数制限の可能性あり）。${recover}`,
+      );
+    if (
+      Number.isInteger(u.nRestarts) &&
+      Number.isInteger(u.previousNRestarts) &&
+      u.nRestarts > u.previousNRestarts
+    )
+      out.push(
+        `${id} の自動再起動が前回の確認から増えた（NRestarts ${u.previousNRestarts} → ${u.nRestarts}）`,
+      );
+  }
+  return out;
+}
 
 export async function collect() {
   const services = Object.fromEntries(
@@ -101,6 +225,7 @@ export async function collect() {
     ).trim();
     head = /^[0-9a-f]{40}$/.test(sha) ? sha.slice(0, 12) : null;
   } catch {}
+  const unitState = collectUnits();
   return {
     at: new Date().toISOString(),
     bootId: readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
@@ -112,6 +237,7 @@ export async function collect() {
         .filter(Boolean),
     },
     services,
+    units: unitState.units ?? { error: unitState.error },
     symphony,
     boundaryGate: { ok: gate.ok, detail: gate.out.split("\n").at(-1) },
     journalInvariants: { ok: invariants.ok, detail: invariants.out.split("\n").at(-1) },
@@ -123,8 +249,11 @@ export async function collect() {
 /** Every failing check, in Japanese. Empty means healthy. */
 export function problems(s) {
   const out = [];
+  // A failed H2 unit gets its own, more specific problem (with the recovery command) below.
   for (const [unit, st] of Object.entries(s.services))
-    if (st !== "active") out.push(`${unit} が ${st}`);
+    if (st !== "active" && !(st === "failed" && s.units?.[`${unit}.service`]?.active === "failed"))
+      out.push(`${unit} が ${st}`);
+  out.push(...unitProblems(s.units));
   if (!s.boundaryGate.ok) out.push("境界ゲートの記録が現在の入力と一致しない");
   if (!s.journalInvariants.ok) out.push("journal 不変条件が成立しない");
   const instances = Object.entries(s.symphony);
@@ -161,6 +290,18 @@ export function render(s) {
     `サービス ${Object.entries(s.services)
       .map(([u, st]) => `${u}=${st}`)
       .join(" ")}`,
+    ...(s.units
+      ? [
+          s.units.error
+            ? `ユニット 取得失敗: ${s.units.error}`
+            : `ユニット ${Object.entries(s.units)
+                .map(
+                  ([id, u]) =>
+                    `${id}=${u.active}/${u.result} 再起動${u.nRestarts ?? "?"}${Number.isInteger(u.previousNRestarts) && u.previousNRestarts !== u.nRestarts ? `（前回${u.previousNRestarts}）` : ""}`,
+                )
+                .join(" ")}`,
+        ]
+      : []),
     ...Object.entries(s.symphony).map(
       ([name, st]) =>
         `Symphony ${name} ${st === "unreachable" ? "unreachable" : `running=[${st.running.join(", ")}] retrying=${st.counts?.retrying ?? "?"} blocked=${st.counts?.blocked ?? "?"}`}`,
@@ -183,4 +324,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const s = await collect();
   console.log(process.argv.includes("--json") ? JSON.stringify(s, null, 2) : render(s));
   if (problems(s).length) process.exitCode = 1;
+  // Advance the restart baseline only after the rise was printed (the collect function itself never writes).
+  if (!s.units?.error) {
+    try {
+      recordRestartBaseline(s.units);
+    } catch (error) {
+      console.error(`再起動回数の記録に失敗: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
 }
