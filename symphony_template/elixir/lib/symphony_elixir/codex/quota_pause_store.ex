@@ -23,9 +23,11 @@ defmodule SymphonyElixir.Codex.QuotaPauseStore do
   Known limits:
 
     * Blocked issues are held in memory only; a restart forgets the block. Mitigation: a blocked
-      issue keeps its strike count (it is cleared only when the block is released or a launch ends
-      without the quota error), so after a restart its first quota ending blocks it again instead
-      of costing three more launches. An issue the operator moved out of and back into an active
+      issue keeps its strike count, so after a restart its first quota ending blocks it again
+      instead of costing three more launches. The strikes are cleared when the issue leaves the
+      active states (or becomes unroutable or invisible) while Symphony sees it, blocked or
+      running, when a running launch is restarted after a stall, and when a launch ends without
+      the quota error. An issue the operator moved out of and back into an active
       state while Symphony was down keeps its strikes too (Symphony never saw the move).
     * The Watcher's `pausedUntil` (watcher/src/domain/ops-alerts.ts) comes from the journalled
       `resumeAt`; after an early lift it keeps suppressing stall alerts for the task until the old

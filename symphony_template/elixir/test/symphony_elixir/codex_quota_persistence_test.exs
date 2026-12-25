@@ -245,6 +245,57 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
       assert strikes == %{}
     end
 
+    for {label, issue_state} <- [
+          {"moved out of the active states", "Backlog"},
+          {"moved to a terminal state", "Done"}
+        ] do
+      @running_issue_state issue_state
+      test "stopping a running issue #{label} clears its strikes", %{dir: dir, state_file: state_file} do
+        {pid, _} = start_orchestrator(dir, Module.concat(:StopRunning, @running_issue_state))
+        for _ <- 1..2, do: run_into_quota(pid, "issue-run", "MT-RN", @passed_reset)
+        assert :sys.get_state(pid).codex_quota_strikes == %{"issue-run" => 2}
+
+        # The retry launched the issue again and it is running now (the agent stops when killed).
+        agent = spawn(fn -> receive do: (:never -> :ok) end)
+        ref = Process.monitor(agent)
+
+        :sys.replace_state(pid, fn state ->
+          entry = %{
+            pid: agent,
+            ref: ref,
+            identifier: "MT-RN",
+            retry_attempt: 2,
+            issue: %Issue{id: "issue-run", identifier: "MT-RN", state: "In Progress", dispatchable: true},
+            started_at: DateTime.utc_now()
+          }
+
+          %{
+            state
+            | running: Map.put(state.running, "issue-run", entry),
+              claimed: MapSet.put(state.claimed, "issue-run"),
+              retry_attempts: Map.delete(state.retry_attempts, "issue-run")
+          }
+        end)
+
+        moved = %Issue{
+          id: "issue-run",
+          identifier: "MT-RN",
+          title: "Moved",
+          state: @running_issue_state,
+          dispatchable: true
+        }
+
+        :sys.replace_state(pid, fn state -> Orchestrator.reconcile_issue_states_for_test([moved], state) end)
+
+        state = :sys.get_state(pid)
+        refute Map.has_key?(state.running, "issue-run")
+        refute Process.alive?(agent)
+        assert state.codex_quota_strikes == %{}
+        assert %{"strikes" => strikes} = read_state_file!(state_file)
+        assert strikes == %{}
+      end
+    end
+
     test "a non-quota ending still resets the strikes of an issue", %{dir: dir} do
       {pid, _} = start_orchestrator(dir, :StrikeReset)
       run_into_quota(pid, "issue-sr", "MT-S9", @passed_reset)

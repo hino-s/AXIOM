@@ -338,8 +338,10 @@ defmodule SymphonyElixir.Orchestrator do
       Logger.warning("Issue blocked: issue_id=#{issue_id} issue_identifier=#{running_entry.identifier}; #{error}")
 
       # The strikes are kept (not reset) while the issue is blocked: the block lives in memory
-      # only, so after a restart the issue's first quota ending re-blocks it. Releasing the block
-      # (release_issue_claim) or a non-quota ending still clears them.
+      # only, so after a restart the issue's first quota ending re-blocks it. They are cleared when
+      # the issue leaves the active states, becomes unroutable or invisible, whether blocked
+      # (release_issue_claim/2) or running (terminate_running_issue/3, which also covers a stall
+      # restart), and when a launch ends without the quota error (:DOWN handler).
       state
       |> put_codex_quota_strikes(Map.put(state.codex_quota_strikes, issue_id, strikes))
       |> block_issue_from_entry(issue_id, running_entry, error)
@@ -961,6 +963,10 @@ defmodule SymphonyElixir.Orchestrator do
             blocked: Map.delete(state.blocked, issue_id),
             retry_attempts: Map.delete(state.retry_attempts, issue_id)
         }
+        # stop_running_task/3 demonitors with :flush, so the :DOWN handler (which resets the
+        # strikes on a non-quota ending) never runs for this run: a run stopped here (moved out of
+        # the active states, unroutable, missing, stall restart) did not end on the quota.
+        |> put_codex_quota_strikes(Map.delete(state.codex_quota_strikes, issue_id))
 
       _ ->
         release_issue_claim(state, issue_id)
