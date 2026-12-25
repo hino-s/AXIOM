@@ -187,13 +187,13 @@ test("every script that calls collect() from axiom-status awaits it", async () =
   assert.deepEqual(unawaited, []);
 });
 
-// Real `systemctl --user show A B C D -p Id,LoadState,ActiveState,SubState,Result,NRestarts` output:
-// one block per unit in argument order, properties in systemd's own order, blank line between blocks.
+// Real `systemctl --user show A B C D -p Id,LoadState,ActiveState,SubState,Result,NRestarts,ActiveEnterTimestamp`
+// output: one block per unit in argument order, properties in systemd's own order, blank line between blocks.
 const showOutput = [
-  "Result=success\nNRestarts=0\nId=axiom-watcher.service\nLoadState=loaded\nActiveState=active\nSubState=running",
-  "Result=exit-code\nNRestarts=5\nId=axiom-symphonies.service\nLoadState=loaded\nActiveState=failed\nSubState=failed",
-  "Result=success\nNRestarts=1\nId=axiom-dashboard-vm.service\nLoadState=loaded\nActiveState=active\nSubState=running",
-  "Result=success\nNRestarts=0\nId=axiom-gitlab.service\nLoadState=not-found\nActiveState=inactive\nSubState=dead",
+  "Result=success\nNRestarts=0\nId=axiom-watcher.service\nLoadState=loaded\nActiveState=active\nSubState=running\nActiveEnterTimestamp=Fri 2026-12-25 15:08:22 JST",
+  "Result=exit-code\nNRestarts=5\nId=axiom-symphonies.service\nLoadState=loaded\nActiveState=failed\nSubState=failed\nActiveEnterTimestamp=Thu 2026-12-24 22:54:17 JST",
+  "Result=success\nNRestarts=1\nId=axiom-dashboard-vm.service\nLoadState=loaded\nActiveState=active\nSubState=running\nActiveEnterTimestamp=Wed 2026-12-23 14:55:28 JST",
+  "Result=success\nNRestarts=0\nId=axiom-gitlab.service\nLoadState=not-found\nActiveState=inactive\nSubState=dead\nActiveEnterTimestamp=",
 ].join("\n\n");
 
 test("parseUnitShow reads one record per block regardless of property order", () => {
@@ -205,6 +205,7 @@ test("parseUnitShow reads one record per block regardless of property order", ()
       sub: "running",
       result: "success",
       nRestarts: 0,
+      activeEnter: "Fri 2026-12-25 15:08:22 JST",
     },
     {
       id: "axiom-symphonies.service",
@@ -213,6 +214,7 @@ test("parseUnitShow reads one record per block regardless of property order", ()
       sub: "failed",
       result: "exit-code",
       nRestarts: 5,
+      activeEnter: "Thu 2026-12-24 22:54:17 JST",
     },
     {
       id: "axiom-dashboard-vm.service",
@@ -221,6 +223,7 @@ test("parseUnitShow reads one record per block regardless of property order", ()
       sub: "running",
       result: "success",
       nRestarts: 1,
+      activeEnter: "Wed 2026-12-23 14:55:28 JST",
     },
     {
       id: "axiom-gitlab.service",
@@ -229,6 +232,7 @@ test("parseUnitShow reads one record per block regardless of property order", ()
       sub: "dead",
       result: "success",
       nRestarts: 0,
+      activeEnter: null,
     },
   ]);
   assert.equal(parseUnitShow("Id=x.service\nNRestarts=[not set]")[0].nRestarts, null);
@@ -240,6 +244,7 @@ test("collectUnits queries the four H2 units and pairs NRestarts with the record
     calls.push([cmd, ...args]);
     return { ok: true, out: showOutput };
   };
+  // The first baseline format (bare NRestarts numbers) is still read.
   const baseline = { "axiom-watcher.service": 0, "axiom-symphonies.service": 2 };
   const { units } = collectUnits({ exec, readBaseline: () => baseline });
   assert.deepEqual(calls, [
@@ -249,7 +254,7 @@ test("collectUnits queries the four H2 units and pairs NRestarts with the record
       "show",
       ...healthUnits,
       "-p",
-      "Id,LoadState,ActiveState,SubState,Result,NRestarts",
+      "Id,LoadState,ActiveState,SubState,Result,NRestarts,ActiveEnterTimestamp",
     ],
   ]);
   assert.deepEqual(Object.keys(units), healthUnits);
@@ -281,16 +286,39 @@ test("collectUnits reports a failed systemctl call and a unit missing from the o
   );
 });
 
-test("no restart problem without a baseline or after a manual restart reset the counter", () => {
+test("no restart problem without a baseline, after a reset with no restarts since, or when nothing changed", () => {
   for (const over of [
     { nRestarts: 4, previousNRestarts: null },
     { nRestarts: 0, previousNRestarts: 3 },
     { nRestarts: 2, previousNRestarts: 2 },
+    { nRestarts: 2, previousNRestarts: 2, activeEnter: "B", previousActiveEnter: "B" },
+    { nRestarts: 2, previousNRestarts: 2, activeEnter: "B", previousActiveEnter: null },
+    { nRestarts: 0, previousNRestarts: 0, activeEnter: "B", previousActiveEnter: "A" },
     { nRestarts: null, previousNRestarts: 2 },
   ])
     assert.deepEqual(
       problems({ ...healthy, ...withUnit("axiom-watcher.service", over) }),
       [],
+      JSON.stringify(over),
+    );
+});
+
+// A manual restart or reset-failed zeroes NRestarts (measured on systemd 252), so restarts after a reset
+// can leave the counter below, or equal to, the previous value: both are still restarts.
+test("automatic restarts after a counter reset are reported", () => {
+  const cases = [
+    [{ nRestarts: 1, previousNRestarts: 3 }, "前回 3 → 今回 1"],
+    [
+      { nRestarts: 2, previousNRestarts: 2, activeEnter: "B", previousActiveEnter: "A" },
+      "前回 2 → 今回 2",
+    ],
+  ];
+  for (const [over, counts] of cases)
+    assert.deepEqual(
+      problems({ ...healthy, ...withUnit("axiom-watcher.service", over) }),
+      [
+        `axiom-watcher.service はカウンタのリセット（手動再起動または reset-failed）の後に自動再起動している（NRestarts ${counts}）`,
+      ],
       JSON.stringify(over),
     );
 });
@@ -339,15 +367,16 @@ test("recordRestartBaseline writes the counters that the next collectUnits compa
     const file = join(dir, "state", "unit-restarts.json");
     const units = {
       ...healthyUnits,
+      "axiom-watcher.service": unit({ activeEnter: "Fri 2026-12-25 15:08:22 JST" }),
       "axiom-symphonies.service": unit({ nRestarts: 3 }),
       "axiom-gitlab.service": unit({ nRestarts: null }),
     };
     recordRestartBaseline(units, file);
     const saved = JSON.parse(readFileSync(file, "utf8"));
     assert.deepEqual(saved, {
-      "axiom-watcher.service": 0,
-      "axiom-symphonies.service": 3,
-      "axiom-dashboard-vm.service": 0,
+      "axiom-watcher.service": { nRestarts: 0, activeEnter: "Fri 2026-12-25 15:08:22 JST" },
+      "axiom-symphonies.service": { nRestarts: 3, activeEnter: null },
+      "axiom-dashboard-vm.service": { nRestarts: 0, activeEnter: null },
     });
     assert.equal(statSync(file).mode & 0o777, 0o600);
     const { units: next } = collectUnits({
@@ -355,6 +384,8 @@ test("recordRestartBaseline writes the counters that the next collectUnits compa
       baselineFile: file,
     });
     assert.equal(next["axiom-symphonies.service"].previousNRestarts, 3);
+    assert.equal(next["axiom-watcher.service"].previousActiveEnter, "Fri 2026-12-25 15:08:22 JST");
+    assert.equal(next["axiom-symphonies.service"].previousActiveEnter, null);
     // An unreadable baseline means "no baseline", never a crash.
     writeFileSync(file, "{not json");
     const { units: none } = collectUnits({

@@ -42,7 +42,7 @@ export const healthUnits = [
   "axiom-dashboard-vm.service",
   "axiom-gitlab.service",
 ];
-const unitProperties = "Id,LoadState,ActiveState,SubState,Result,NRestarts";
+const unitProperties = "Id,LoadState,ActiveState,SubState,Result,NRestarts,ActiveEnterTimestamp";
 const defaultBaselineFile = `${process.env.HOME}/.config/axiom/state/unit-restarts.json`;
 
 /** Parses `systemctl show <unit>... -p ...`: one block per unit, blank line between blocks. */
@@ -64,6 +64,7 @@ export function parseUnitShow(out) {
         sub: p.SubState,
         result: p.Result,
         nRestarts: /^\d+$/.test(p.NRestarts ?? "") ? Number(p.NRestarts) : null,
+        activeEnter: p.ActiveEnterTimestamp || null,
       };
     });
 }
@@ -77,9 +78,19 @@ const readBaselineFile = (file) => {
   }
 };
 
+// Baseline entry: { nRestarts, activeEnter }; a bare number is the first format (NRestarts only).
+const baselineEntry = (entry) =>
+  Number.isInteger(entry)
+    ? { nRestarts: entry, activeEnter: null }
+    : {
+        nRestarts: Number.isInteger(entry?.nRestarts) ? entry.nRestarts : null,
+        activeEnter: typeof entry?.activeEnter === "string" ? entry.activeEnter : null,
+      };
+
 /**
- * State of the H2 units, each with the NRestarts recorded by the previous CLI run
- * (`previousNRestarts`, null when unknown). `exec` and the baseline source are injectable for tests.
+ * State of the H2 units, each with the NRestarts and ActiveEnterTimestamp recorded by the previous CLI
+ * run (`previousNRestarts` / `previousActiveEnter`, null when unknown). `exec` and the baseline source
+ * are injectable for tests.
  */
 export function collectUnits({
   exec = run,
@@ -101,6 +112,7 @@ export function collectUnits({
               sub: found.sub,
               result: found.result,
               nRestarts: found.nRestarts,
+              activeEnter: found.activeEnter,
             }
           : {
               load: "missing",
@@ -108,21 +120,29 @@ export function collectUnits({
               sub: "unknown",
               result: "unknown",
               nRestarts: null,
+              activeEnter: null,
             };
-        const previous = baseline[id];
-        return [id, { ...state, previousNRestarts: Number.isInteger(previous) ? previous : null }];
+        const previous = baselineEntry(baseline[id]);
+        return [
+          id,
+          {
+            ...state,
+            previousNRestarts: previous.nRestarts,
+            previousActiveEnter: previous.activeEnter,
+          },
+        ];
       }),
     ),
   };
 }
 
-/** Saves the current NRestarts as the next run's baseline (CLI only; atomic, mode 0600). */
+/** Saves the current NRestarts / ActiveEnterTimestamp as the next run's baseline (CLI only; atomic, 0600). */
 export function recordRestartBaseline(units, file = defaultBaselineFile) {
   if (!units || units.error) return;
   const counters = Object.fromEntries(
     Object.entries(units)
       .filter(([, u]) => Number.isInteger(u.nRestarts))
-      .map(([id, u]) => [id, u.nRestarts]),
+      .map(([id, u]) => [id, { nRestarts: u.nRestarts, activeEnter: u.activeEnter ?? null }]),
   );
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -144,14 +164,21 @@ function unitProblems(units) {
           : // A limit hit inside the automatic restart loop keeps the last exit result (systemd 252).
             `${id} が failed（Result=${u.result}、NRestarts=${u.nRestarts}、起動回数制限の可能性あり）。${recover}`,
       );
-    if (
-      Number.isInteger(u.nRestarts) &&
-      Number.isInteger(u.previousNRestarts) &&
-      u.nRestarts > u.previousNRestarts
-    )
-      out.push(
-        `${id} の自動再起動が前回の確認から増えた（NRestarts ${u.previousNRestarts} → ${u.nRestarts}）`,
-      );
+    const n = u.nRestarts;
+    const p = u.previousNRestarts;
+    if (Number.isInteger(n) && Number.isInteger(p)) {
+      if (n > p) out.push(`${id} の自動再起動が前回の確認から増えた（NRestarts ${p} → ${n}）`);
+      // A manual restart or reset-failed zeroes NRestarts, so a lower (or equal, with a new start time)
+      // value above 0 means automatic restarts happened after that reset.
+      else if (
+        n > 0 &&
+        (n < p ||
+          (u.previousActiveEnter && u.activeEnter && u.activeEnter !== u.previousActiveEnter))
+      )
+        out.push(
+          `${id} はカウンタのリセット（手動再起動または reset-failed）の後に自動再起動している（NRestarts 前回 ${p} → 今回 ${n}）`,
+        );
+    }
   }
   return out;
 }
