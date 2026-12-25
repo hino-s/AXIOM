@@ -50,6 +50,10 @@ if (action === "clone") {
 const policy = loadPolicy(join(policyDirectory, identifier + ".json"));
 if (action === "rework") {
   authenticated([
+    "-c",
+    "http.lowSpeedLimit=1000",
+    "-c",
+    "http.lowSpeedTime=30",
     "fetch",
     "--quiet",
     "--no-tags",

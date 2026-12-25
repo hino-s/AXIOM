@@ -1,7 +1,7 @@
 // Launch-slot reservation with automatic release of a provably ended holder (before_run hook logic).
 // The script watcher/scripts/reserve-gitlab-launch.ts only gathers the host facts (/proc, boot id,
 // SYMPHONY_RUN_ID, GitLab heads) and calls reserveLaunchSlot; everything that decides is here.
-import { execFileSync, type ExecFileSyncOptions } from "node:child_process";
+import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { serviceOfTask } from "../config/gitlab-binding.ts";
 import { sep } from "node:path";
@@ -161,13 +161,33 @@ function recordHolder(db: WatcherDatabase, context: LaunchContext) {
   });
 }
 
+// spawnSync exposes the process group leader's pid even when the deadline expires.
+export function runReworkHook(command: string, args: string[], options: SpawnSyncOptions) {
+  const groupOptions = { ...options, detached: true, killSignal: "SIGKILL" as const };
+  const result = spawnSync(command, args, groupOptions);
+  if (result.error) {
+    if (result.pid > 0) {
+      try {
+        process.kill(-result.pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
+    throw result.error;
+  }
+  if (result.status !== 0)
+    throw new Error(`Workspace rework failed (${result.signal ?? result.status})`);
+}
+
 export async function reserveLaunchSlot(
   db: WatcherDatabase,
   context: LaunchContext,
-  runHook: (command: string, args: string[], options: ExecFileSyncOptions) => void = execFileSync,
+  runHook: (command: string, args: string[], options: SpawnSyncOptions) => void = runReworkHook,
 ): Promise<LaunchReservation> {
   const reserve = (recovered?: string): LaunchReservation | undefined => {
-    const attempt = reserveGitLabLaunch(db, context.taskId, (base) =>
+    let prepared = false;
+    const attempt = reserveGitLabLaunch(db, context.taskId, (base) => {
+      prepared = true;
       runHook(
         process.execPath,
         [
@@ -179,9 +199,12 @@ export async function reserveLaunchSlot(
           cwd: context.workspace,
           env: { ...process.env, AXIOM_SERVICE: serviceOfTask(context.taskId) },
           stdio: "inherit",
+          timeout: 120_000,
         },
-      ),
-    );
+      );
+    });
+    if (attempt === undefined && prepared)
+      return { reserved: false, reason: "task changed during workspace reset; retry before_run" };
     if (attempt === undefined) return undefined;
     recordHolder(db, context);
     return recovered ? { reserved: true, attempt, recovered } : { reserved: true, attempt };

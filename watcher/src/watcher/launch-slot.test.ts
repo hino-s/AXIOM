@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,9 +8,11 @@ import { test, type TestContext } from "node:test";
 import { gitLabLaunchHolderEvent } from "../domain/gitlab-launch-holder.ts";
 import { gitLabLaunchRecoveredEvent } from "../domain/gitlab-reconciliation.ts";
 import { createDatabase } from "../persistence/database.ts";
+import { reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
 import { getTaskEventsOfTypes } from "../persistence/task-event-store.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import {
+  runReworkHook,
   reserveLaunchSlot,
   workspaceProcesses,
   type LaunchContext,
@@ -111,7 +114,7 @@ async function fixture(context: TestContext) {
     ...overrides,
   });
   const events = (type: string) => getTaskEventsOfTypes(database.db, taskId, [type]);
-  return { db: database.db, ctx, events };
+  return { db: database.db, ctx, events, directory };
 }
 
 test("the holder of a reservation is recorded with the run identity", async (context) => {
@@ -347,8 +350,9 @@ test("workspace scan: only vanished processes are skipped without a status check
   );
 });
 
-test("before_run retries a transient rework failure without holding or resetting a live slot", async (context) => {
-  const { db, ctx, events } = await fixture(context);
+async function conflictFixture(context: TestContext) {
+  const setup = await fixture(context);
+  const { db, ctx } = setup;
   const store = new WatcherStore(db);
   assert.deepEqual(await reserveLaunchSlot(db, ctx()), { reserved: true, attempt: 1 });
   const head = "b".repeat(40);
@@ -364,6 +368,77 @@ test("before_run retries a transient rework failure without holding or resetting
     actor: "watcher",
     body: JSON.stringify([1, 2, head]),
   });
+  return setup;
+}
+
+test("another connection can write within one second during a sleeping reset", async (context) => {
+  const { db, ctx, directory } = await conflictFixture(context);
+  const other = createDatabase(join(directory, "watcher.db"));
+  context.after(() => other.close());
+  other.client.pragma("busy_timeout = 900");
+  const result = await reserveLaunchSlot(db, ctx(), () => {
+    const start = performance.now();
+    other.client.exec("BEGIN IMMEDIATE; CREATE TABLE probe(id INTEGER); COMMIT");
+    assert.ok(performance.now() - start < 1000);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  });
+  assert.deepEqual(result, { reserved: true, attempt: 2 });
+});
+
+test("a competing reservation during reset wins without recovery", async (context) => {
+  const { db, ctx, events, directory } = await conflictFixture(context);
+  const other = createDatabase(join(directory, "watcher.db"));
+  context.after(() => other.close());
+  other.client.pragma("busy_timeout = 100");
+  const result = await reserveLaunchSlot(db, ctx(), () => {
+    assert.equal(reserveGitLabLaunch(other.db, taskId), 2);
+  });
+  assert.equal(result.reserved, false);
+  assert.equal(events("gitlab_launch_reserved").length, 2);
+});
+
+test("a new conflict event invalidates the reset even with the same slot and base", async (context) => {
+  const { db, ctx, events } = await conflictFixture(context);
+  const type = "gitlab_rebase_conflict_rework";
+  const result = await reserveLaunchSlot(db, ctx(), () => {
+    new WatcherStore(db).addEvent({ taskId, type, actor: "watcher", body: events(type)[0]!.body! });
+  });
+  assert.equal(result.reserved, false);
+  assert.equal(events("gitlab_launch_reserved").length, 1);
+});
+
+test("a timed out reset stops the hook child and leaves the slot free", async (context) => {
+  const { db, ctx, events, directory } = await conflictFixture(context);
+  await assert.rejects(
+    reserveLaunchSlot(db, ctx(), (command, _args, options) => {
+      assert.equal(options.timeout, 120000);
+      runReworkHook(
+        command,
+        [
+          "-e",
+          `
+ const child=require("node:child_process").spawn("sleep",["10"]);
+ require("node:fs").writeFileSync("pid",String(child.pid));
+ `,
+        ],
+        { ...options, cwd: directory, timeout: 500 },
+      );
+    }),
+    /ETIMEDOUT/,
+  );
+  const pid = Number(readFileSync(join(directory, "pid"), "utf8"));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  try {
+    assert.match(readFileSync("/proc/" + pid + "/status", "utf8"), /^State:\s+Z/m);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  assert.equal(events("gitlab_launch_reserved").length, 1);
+  assert.equal(reserveGitLabLaunch(db, taskId), 2);
+});
+
+test("before_run retries a transient rework failure without holding or resetting a live slot", async (context) => {
+  const { db, ctx, events } = await conflictFixture(context);
   let calls = 0;
   const beforeRun = () =>
     reserveLaunchSlot(db, ctx({ runId: run("b") }), (command, args, options) => {

@@ -174,49 +174,64 @@ export function recordGitLabRequirement(db: WatcherDatabase, requirement: GitLab
   );
 }
 
+function availableLaunch(events: TaskEvent[]) {
+  const state = deriveGitLabTaskState(events);
+  if (state?.state !== "awaiting-verification") return undefined;
+  const { generation } = state.requirement;
+  const used = (attempt: number) =>
+    events.some(
+      (event) =>
+        event.type === gitLabLaunchReservedEvent &&
+        event.body === JSON.stringify([generation, attempt]),
+    );
+  // A slot stays held until its reservation is released by a recorded host-crash recovery.
+  const held = (attempt: number) =>
+    countSlotEvents(events, gitLabLaunchReservedEvent, generation, attempt) >
+    countSlotEvents(events, gitLabLaunchRecoveredEvent, generation, attempt);
+  const retry = pendingGitLabRetry(events);
+  let attempt = 1;
+  if (retry) {
+    if (
+      !used(retry.attempt) ||
+      !events.some(
+        (event) => event.type === gitLabRetryReservedEvent && event.body === retry.retryKey,
+      )
+    )
+      return undefined;
+    attempt = retry.attempt + 1;
+  } else if (
+    events.some(
+      (event) =>
+        event.type === gitLabVerificationEvent && jsonReceiptGeneration(event.body) === generation,
+    )
+  )
+    return undefined;
+  if (held(attempt)) return undefined;
+  return { generation, attempt, base: retry?.conflict?.base };
+}
+
 export function reserveGitLabLaunch(
   db: WatcherDatabase,
   taskId: string,
   prepareConflict?: (base: string) => void,
 ): number | undefined {
+  const snapshot = getGitLabTaskEvents(db, taskId);
+  const plan = availableLaunch(snapshot);
+  if (!plan) return undefined;
+  if (plan.base !== undefined) prepareConflict?.(plan.base);
   return db.transaction(
     (tx) => {
       const events = getGitLabTaskEvents(tx, taskId);
-      const state = deriveGitLabTaskState(events);
-      if (state?.state !== "awaiting-verification") return undefined;
-      const { generation } = state.requirement;
-      const used = (attempt: number) =>
-        events.some(
-          (event) =>
-            event.type === gitLabLaunchReservedEvent &&
-            event.body === JSON.stringify([generation, attempt]),
-        );
-      // A slot stays held until its reservation is released by a recorded host-crash recovery.
-      const held = (attempt: number) =>
-        countSlotEvents(events, gitLabLaunchReservedEvent, generation, attempt) >
-        countSlotEvents(events, gitLabLaunchRecoveredEvent, generation, attempt);
-      const retry = pendingGitLabRetry(events);
-      let attempt = 1;
-      if (retry) {
-        if (
-          !used(retry.attempt) ||
-          !events.some(
-            (event) => event.type === gitLabRetryReservedEvent && event.body === retry.retryKey,
-          )
-        )
-          return undefined;
-        attempt = retry.attempt + 1;
-      } else if (
-        events.some(
-          (event) =>
-            event.type === gitLabVerificationEvent &&
-            jsonReceiptGeneration(event.body) === generation,
-        )
+      const current = availableLaunch(events);
+      // The append-only task stream includes the conflict and retry reservation.
+      if (
+        !current ||
+        current.generation !== plan.generation ||
+        current.attempt !== plan.attempt ||
+        events.at(-1)?.id !== snapshot.at(-1)?.id
       )
         return undefined;
-      if (held(attempt)) return undefined;
-      // Serialize workspace preparation with the slot check. A failed hook leaves no reservation.
-      if (retry?.conflict) prepareConflict?.(retry.conflict.base);
+      const { generation, attempt } = current;
       insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchReservedEvent,
