@@ -40,6 +40,10 @@ defmodule SymphonyElixir.Codex.AccountQuota do
   @spec default_pause_ms() :: pos_integer()
   def default_pause_ms, do: @default_pause_ms
 
+  @doc "Longest pause ever taken (also the clamp for a pause restored from disk)."
+  @spec max_pause_ms() :: pos_integer()
+  def max_pause_ms, do: @max_pause_ms
+
   @doc """
   Returns `{:ok, quota}` when a Codex `TurnError` map (`turn.error` of `turn/completed`, or
   `params.error` of the `error` notification) is an account-level quota error, else `:error`.
