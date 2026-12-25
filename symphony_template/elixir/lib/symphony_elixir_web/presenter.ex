@@ -27,6 +27,10 @@ defmodule SymphonyElixirWeb.Presenter do
         # Present only while dispatch is paused on an exhausted Codex account quota; the Watcher
         # journals it once per pause and raises one ops alert.
         |> put_codex_quota_pause(Map.get(snapshot, :codex_quota_pause))
+        # Persistence of that pause across restarts (Codex.QuotaPauseStore): the last store failure
+        # and the last operator lift request, each present only when there is one.
+        |> put_present(:codex_quota_store_error, Map.get(snapshot, :codex_quota_store_error))
+        |> put_present(:codex_quota_last_lift, Map.get(snapshot, :codex_quota_last_lift))
 
       :timeout ->
         %{generated_at: generated_at, error: %{code: "snapshot_timeout", message: "Snapshot timed out"}}
@@ -126,6 +130,9 @@ defmodule SymphonyElixirWeb.Presenter do
 
   defp put_codex_quota_pause(payload, %{} = pause), do: Map.put(payload, :codex_quota_pause, pause)
   defp put_codex_quota_pause(payload, _pause), do: payload
+
+  defp put_present(payload, _key, nil), do: payload
+  defp put_present(payload, key, value), do: Map.put(payload, key, value)
 
   defp retry_entry_payload(entry) do
     %{

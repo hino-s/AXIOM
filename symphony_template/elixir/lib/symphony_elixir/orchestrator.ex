@@ -8,7 +8,7 @@ defmodule SymphonyElixir.Orchestrator do
   import Bitwise, only: [<<<: 2]
 
   alias SymphonyElixir.{AgentRunner, Config, StatusDashboard, Tracker, Workspace}
-  alias SymphonyElixir.Codex.AccountQuota
+  alias SymphonyElixir.Codex.{AccountQuota, QuotaPauseStore}
   alias SymphonyElixir.Tracker.Issue
 
   @continuation_retry_delay_ms 1_000
@@ -16,6 +16,9 @@ defmodule SymphonyElixir.Orchestrator do
   # launches in a row is blocked instead of retried. A correctly announced reset succeeds on the
   # first resume, so three in a row means the reset was misread or the limit outlasts it.
   @max_consecutive_codex_quota_pauses 3
+  # Prefix of the retry error of an issue waiting out the pause (codex_quota_retry_error/1); an
+  # operator lift reschedules exactly those retries.
+  @codex_quota_wait_prefix "codex account quota exhausted ("
   @failure_retry_base_ms 10_000
   # Slightly above the dashboard render interval so "checking now…" can render.
   @poll_transition_render_delay_ms 20
@@ -52,7 +55,15 @@ defmodule SymphonyElixir.Orchestrator do
       # dispatched until resume_at_ms.
       codex_quota_pause: nil,
       # Issue id => consecutive launches that ended on the account quota (stop condition).
-      codex_quota_strikes: %{}
+      codex_quota_strikes: %{},
+      # Where pause and strikes are persisted across restarts (QuotaPauseStore), nil = memory only.
+      codex_quota_store: nil,
+      # Last failure to read or write the store (state API), nil when fine.
+      codex_quota_store_error: nil,
+      # Last operator lift request seen (state API).
+      codex_quota_last_lift: nil,
+      # What was last written to the store, to skip redundant writes.
+      codex_quota_persisted: nil
     ]
   end
 
@@ -81,6 +92,7 @@ defmodule SymphonyElixir.Orchestrator do
           codex_rate_limits: nil
         }
 
+        state = restore_codex_quota(state, opts)
         run_terminal_workspace_cleanup()
         state = schedule_tick(state, 0)
 
@@ -157,7 +169,8 @@ defmodule SymphonyElixir.Orchestrator do
 
             _ ->
               # A launch that did not hit the quota ends the issue's run of consecutive quota pauses.
-              %{state | codex_quota_strikes: Map.delete(state.codex_quota_strikes, issue_id)}
+              state
+              |> put_codex_quota_strikes(Map.delete(state.codex_quota_strikes, issue_id))
               |> then(&handle_agent_down(reason, &1, issue_id, running_entry, session_id))
           end
 
@@ -313,7 +326,7 @@ defmodule SymphonyElixir.Orchestrator do
     )
 
     strikes = Map.get(state.codex_quota_strikes, issue_id, 0) + 1
-    state = %{state | codex_quota_pause: pause}
+    state = put_codex_quota_pause(state, pause)
 
     if strikes >= @max_consecutive_codex_quota_pauses do
       error =
@@ -322,12 +335,14 @@ defmodule SymphonyElixir.Orchestrator do
 
       Logger.warning("Issue blocked: issue_id=#{issue_id} issue_identifier=#{running_entry.identifier}; #{error}")
 
-      %{state | codex_quota_strikes: Map.delete(state.codex_quota_strikes, issue_id)}
+      state
+      |> put_codex_quota_strikes(Map.delete(state.codex_quota_strikes, issue_id))
       |> block_issue_from_entry(issue_id, running_entry, error)
     else
       attempt = max(normalize_retry_attempt(Map.get(running_entry, :retry_attempt)), 1)
 
-      %{state | codex_quota_strikes: Map.put(state.codex_quota_strikes, issue_id, strikes)}
+      state
+      |> put_codex_quota_strikes(Map.put(state.codex_quota_strikes, issue_id, strikes))
       |> schedule_issue_retry(issue_id, attempt, %{
         identifier: running_entry.identifier,
         issue_url: running_entry.issue.url,
@@ -340,7 +355,7 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   defp codex_quota_retry_error(pause) do
-    "codex account quota exhausted (#{pause.code}); dispatch paused until #{DateTime.to_iso8601(pause.resume_at)}"
+    @codex_quota_wait_prefix <> "#{pause.code}); dispatch paused until #{DateTime.to_iso8601(pause.resume_at)}"
   end
 
   defp active_codex_quota_pause(%State{codex_quota_pause: %{resume_at_ms: resume_at_ms} = pause}, now_ms)
@@ -357,7 +372,7 @@ defmodule SymphonyElixir.Orchestrator do
       state
     else
       Logger.info("Codex account quota pause (#{pause.code}) ended at #{DateTime.to_iso8601(pause.resume_at)}; resuming dispatch")
-      %{state | codex_quota_pause: nil}
+      put_codex_quota_pause(state, nil)
     end
   end
 
@@ -380,9 +395,188 @@ defmodule SymphonyElixir.Orchestrator do
     end
   end
 
+  defp codex_quota_last_lift_payload(%{} = lift) do
+    %{
+      lifted_at: lift["lifted_at"],
+      reason: lift["reason"],
+      applied_at: lift["applied_at"],
+      outcome: lift["outcome"]
+    }
+  end
+
+  defp codex_quota_last_lift_payload(_lift), do: nil
+
+  # -- persistence of the pause and the strikes (QuotaPauseStore) --------------------------------
+
+  # Restores the pause and the strikes written by a previous run of this instance. A pause whose
+  # resume_at has passed is dropped (its strikes stay); one further ahead than the longest pause
+  # Symphony ever takes is clamped to it. An unreadable or invalid file starts unpaused.
+  defp restore_codex_quota(%State{} = state, opts) do
+    case QuotaPauseStore.resolve(opts) do
+      {:ok, nil} ->
+        state
+
+      {:ok, store} ->
+        state = %{state | codex_quota_store: store}
+
+        case QuotaPauseStore.load(store) do
+          {:ok, loaded} ->
+            pause = restored_codex_quota_pause(loaded.pause, DateTime.utc_now(), System.monotonic_time(:millisecond))
+
+            %{
+              state
+              | codex_quota_pause: pause,
+                codex_quota_strikes: loaded.strikes,
+                codex_quota_last_lift: loaded.last_lift,
+                codex_quota_persisted: {persisted_codex_quota_pause(pause), loaded.strikes, loaded.last_lift}
+            }
+
+          {:error, reason} ->
+            Logger.warning("Codex quota state could not be restored, starting unpaused with no strikes: #{reason}")
+            %{state | codex_quota_store_error: "restore failed: #{reason}"}
+        end
+
+      {:error, reason} ->
+        Logger.warning("Codex quota state store disabled (pause kept in memory only): #{reason}")
+        %{state | codex_quota_store_error: "store disabled: #{reason}"}
+    end
+  end
+
+  defp restored_codex_quota_pause(nil, _now, _now_ms), do: nil
+
+  defp restored_codex_quota_pause(pause, now, now_ms) do
+    remaining_ms = DateTime.diff(pause.resume_at, now, :millisecond)
+    max_ms = AccountQuota.max_pause_ms()
+
+    cond do
+      remaining_ms <= 0 ->
+        Logger.info("Codex account quota pause (#{pause.code}) restored from disk already ended at #{DateTime.to_iso8601(pause.resume_at)}")
+        nil
+
+      remaining_ms > max_ms ->
+        resume_at = now |> DateTime.add(max_ms, :millisecond) |> DateTime.truncate(:second)
+        remaining_ms = DateTime.diff(resume_at, now, :millisecond)
+
+        Logger.warning(
+          "Codex account quota pause restored from disk ends #{DateTime.to_iso8601(pause.resume_at)}, more than " <>
+            "#{div(max_ms, 86_400_000)} days ahead; clamped to #{DateTime.to_iso8601(resume_at)}"
+        )
+
+        Map.merge(pause, %{resume_at: resume_at, resume_at_ms: now_ms + remaining_ms})
+
+      true ->
+        Logger.warning("Codex account quota pause (#{pause.code}) restored from disk; dispatch paused until #{DateTime.to_iso8601(pause.resume_at)}")
+        Map.put(pause, :resume_at_ms, now_ms + remaining_ms)
+    end
+  end
+
+  defp persisted_codex_quota_pause(nil), do: nil
+  defp persisted_codex_quota_pause(pause), do: Map.take(pause, [:code, :message, :issue_id, :identifier, :paused_at, :resume_at, :resume_source])
+
+  defp codex_quota_view(%State{} = state),
+    do: {persisted_codex_quota_pause(state.codex_quota_pause), state.codex_quota_strikes, state.codex_quota_last_lift}
+
+  defp put_codex_quota_pause(%State{} = state, pause), do: persist_codex_quota(%{state | codex_quota_pause: pause})
+  defp put_codex_quota_strikes(%State{} = state, strikes), do: persist_codex_quota(%{state | codex_quota_strikes: strikes})
+
+  # Writes pause, strikes and last lift whenever they differ from what was last written. A failed
+  # write keeps the in-memory state (enforcement never depends on the disk) and is reported; the
+  # next change retries it.
+  defp persist_codex_quota(%State{codex_quota_store: nil} = state), do: state
+
+  defp persist_codex_quota(%State{codex_quota_store: store} = state) do
+    view = codex_quota_view(state)
+
+    if view == state.codex_quota_persisted do
+      state
+    else
+      {pause, strikes, last_lift} = view
+
+      case QuotaPauseStore.save(store, pause, strikes, last_lift, DateTime.utc_now()) do
+        :ok ->
+          %{state | codex_quota_persisted: view, codex_quota_store_error: nil}
+
+        {:error, reason} ->
+          Logger.warning("Codex quota state could not be persisted (kept in memory): #{reason}")
+          %{state | codex_quota_store_error: "persist failed: #{reason}"}
+      end
+    end
+  end
+
+  # Operator early lift (codex-quota.mjs lift): `<instance>.lift.json` in the store directory, which
+  # neither the agent nor candidate code can write. A lift written after the current pause began
+  # ends it; the strikes stay, so a wrong lift is re-paused by the next quota ending and still
+  # counts toward the block. The file is consumed in every case.
+  defp apply_codex_quota_lift(%State{codex_quota_store: nil} = state), do: state
+
+  defp apply_codex_quota_lift(%State{codex_quota_store: store} = state) do
+    case QuotaPauseStore.take_lift(store) do
+      :none ->
+        state
+
+      {:error, reason} ->
+        Logger.warning("Codex quota lift request ignored: #{reason}")
+        record_codex_quota_lift(state, %{lifted_at: nil, reason: ""}, "invalid")
+
+      {:ok, lift} ->
+        apply_valid_codex_quota_lift(state, lift, active_codex_quota_pause(state, System.monotonic_time(:millisecond)))
+    end
+  end
+
+  defp apply_valid_codex_quota_lift(state, lift, nil) do
+    Logger.info("Codex quota lift request (#{DateTime.to_iso8601(lift.lifted_at)}) consumed; no pause was active")
+    record_codex_quota_lift(state, lift, "no_active_pause")
+  end
+
+  defp apply_valid_codex_quota_lift(state, lift, pause) do
+    if DateTime.compare(lift.lifted_at, pause.paused_at) == :lt do
+      Logger.warning(
+        "Codex quota lift request from #{DateTime.to_iso8601(lift.lifted_at)} predates the pause that began " <>
+          "#{DateTime.to_iso8601(pause.paused_at)}; ignored"
+      )
+
+      record_codex_quota_lift(state, lift, "stale")
+    else
+      Logger.warning(
+        "Codex account quota pause (#{pause.code}, until #{DateTime.to_iso8601(pause.resume_at)}) lifted by the operator " <>
+          "(requested #{DateTime.to_iso8601(lift.lifted_at)}: #{inspect(lift.reason)}); resuming dispatch, strikes kept"
+      )
+
+      state
+      |> Map.put(:codex_quota_pause, nil)
+      |> record_codex_quota_lift(lift, "lifted")
+      |> release_codex_quota_waits()
+    end
+  end
+
+  defp record_codex_quota_lift(%State{} = state, lift, outcome) do
+    last_lift = %{
+      "lifted_at" => if(lift.lifted_at, do: DateTime.to_iso8601(lift.lifted_at), else: nil),
+      "reason" => lift.reason,
+      "applied_at" => DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+      "outcome" => outcome
+    }
+
+    persist_codex_quota(%{state | codex_quota_last_lift: last_lift})
+  end
+
+  # Retries scheduled to wait out the lifted pause come due now instead of at the old resume_at.
+  defp release_codex_quota_waits(%State{} = state) do
+    state.retry_attempts
+    |> Enum.filter(fn {_issue_id, retry} -> is_binary(retry[:error]) and String.starts_with?(retry.error, @codex_quota_wait_prefix) end)
+    |> Enum.reduce(state, fn {issue_id, retry}, acc ->
+      schedule_issue_retry(acc, issue_id, retry.attempt, %{
+        identifier: retry[:identifier],
+        error: "codex account quota pause lifted by the operator; retrying now",
+        delay_ms: 0
+      })
+    end)
+  end
+
   defp maybe_dispatch(%State{} = state) do
     state =
       state
+      |> apply_codex_quota_lift()
       |> expire_codex_quota_pause()
       |> reconcile_running_issues()
       |> reconcile_blocked_issues()
@@ -1444,9 +1638,9 @@ defmodule SymphonyElixir.Orchestrator do
       state
       | claimed: MapSet.delete(state.claimed, issue_id),
         blocked: Map.delete(state.blocked, issue_id),
-        retry_attempts: Map.delete(state.retry_attempts, issue_id),
-        codex_quota_strikes: Map.delete(state.codex_quota_strikes, issue_id)
+        retry_attempts: Map.delete(state.retry_attempts, issue_id)
     }
+    |> put_codex_quota_strikes(Map.delete(state.codex_quota_strikes, issue_id))
   end
 
   defp retry_delay(attempt, metadata) when is_integer(attempt) and attempt > 0 and is_map(metadata) do
@@ -1697,6 +1891,8 @@ defmodule SymphonyElixir.Orchestrator do
        codex_totals: state.codex_totals,
        rate_limits: Map.get(state, :codex_rate_limits),
        codex_quota_pause: codex_quota_pause_payload(state, now_ms),
+       codex_quota_store_error: state.codex_quota_store_error,
+       codex_quota_last_lift: codex_quota_last_lift_payload(state.codex_quota_last_lift),
        polling: %{
          checking?: state.poll_check_in_progress == true,
          next_poll_in_ms: next_poll_in_ms(state.next_poll_due_at_ms, now_ms),
