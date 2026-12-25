@@ -1,9 +1,6 @@
 // Launch-slot reservation with automatic release of a provably ended holder (before_run hook logic).
 // The script watcher/scripts/reserve-gitlab-launch.ts only gathers the host facts (/proc, boot id,
 // SYMPHONY_RUN_ID, GitLab heads) and calls reserveLaunchSlot; everything that decides is here.
-import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { serviceOfTask } from "../config/gitlab-binding.ts";
 import { sep } from "node:path";
 
 import {
@@ -22,7 +19,7 @@ import {
   reserveGitLabLaunch,
 } from "../persistence/gitlab-journal.ts";
 import { getTaskEventsOfTypes } from "../persistence/task-event-store.ts";
-import { WatcherStore } from "../persistence/store.ts";
+
 import type { HeadsRequirement } from "./gitlab-heads.ts";
 
 /** Read access to /proc, injectable for tests. */
@@ -142,80 +139,21 @@ function currentHolder(db: WatcherDatabase, taskId: string): LaunchHolder | unde
   return holder && JSON.stringify(holder.slot) === JSON.stringify(slot) ? holder : undefined;
 }
 
-function recordHolder(db: WatcherDatabase, context: LaunchContext) {
-  const launch = getGitLabTaskEvents(db, context.taskId).findLast(
-    (event) => event.type === gitLabLaunchReservedEvent,
-  );
-  if (!launch || !context.symphony || !validRunId(context.runId)) return;
-  new WatcherStore(db).addEvent({
-    taskId: context.taskId,
-    type: gitLabLaunchHolderEvent,
-    actor: "symphony",
-    body: JSON.stringify({
-      slot: JSON.parse(launch.body ?? "null"),
-      launchEventId: launch.id,
-      bootId: context.bootId,
-      symphony: context.symphony,
-      runId: context.runId,
-    }),
-  });
-}
-
-// spawnSync exposes the process group leader's pid even when the deadline expires.
-export function runReworkHook(command: string, args: string[], options: SpawnSyncOptions) {
-  const groupOptions = { ...options, detached: true, killSignal: "SIGKILL" as const };
-  const result = spawnSync(command, args, groupOptions);
-  if (result.error) {
-    if (result.pid > 0) {
-      try {
-        process.kill(-result.pid, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
-    }
-    throw result.error;
-  }
-  if (result.status !== 0)
-    throw new Error(`Workspace rework failed (${result.signal ?? result.status})`);
-}
-
 export async function reserveLaunchSlot(
   db: WatcherDatabase,
   context: LaunchContext,
-  runHook: (command: string, args: string[], options: SpawnSyncOptions) => void = runReworkHook,
 ): Promise<LaunchReservation> {
+  const { symphony, runId, bootId } = context;
+  if (!symphony || typeof runId !== "string" || !validRunId(runId))
+    return { reserved: false, reason: "missing or invalid Symphony run identity" };
   const reserve = (recovered?: string): LaunchReservation | undefined => {
-    let prepared = false;
-    const attempt = reserveGitLabLaunch(db, context.taskId, (base) => {
-      prepared = true;
-      runHook(
-        process.execPath,
-        [
-          fileURLToPath(new URL("../../../scripts/gitlab-workspace-hook.mjs", import.meta.url)),
-          "rework",
-          base,
-        ],
-        {
-          cwd: context.workspace,
-          env: { ...process.env, AXIOM_SERVICE: serviceOfTask(context.taskId) },
-          stdio: "inherit",
-          timeout: 120_000,
-        },
-      );
-    });
-    if (attempt === undefined && prepared)
-      return { reserved: false, reason: "task changed during workspace reset; retry before_run" };
+    const attempt = reserveGitLabLaunch(db, context.taskId, { symphony, runId, bootId });
     if (attempt === undefined) return undefined;
-    recordHolder(db, context);
+
     return recovered ? { reserved: true, attempt, recovered } : { reserved: true, attempt };
   };
   const first = reserve();
   if (first) return first;
-  if (!context.symphony || !validRunId(context.runId))
-    return {
-      reserved: false,
-      reason: "slot held; no Symphony run identity to prove the holder ended",
-    };
   const holder = currentHolder(db, context.taskId);
   if (!holder)
     return { reserved: false, reason: "slot held by a reservation without a holder record" };
@@ -229,7 +167,7 @@ export async function reserveLaunchSlot(
   );
   const detail = supersededProof(holder, {
     bootId: context.bootId,
-    symphony: context.symphony,
+    symphony,
     runId: context.runId,
     processAlive: (p) => context.proc.status(p.pid)?.startTicks === BigInt(p.startTicks),
     foreignWorkspaceProcesses: foreign.map((f) => f.pid),

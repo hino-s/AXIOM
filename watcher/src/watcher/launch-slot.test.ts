@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,6 @@ import { reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
 import { getTaskEventsOfTypes } from "../persistence/task-event-store.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import {
-  runReworkHook,
   reserveLaunchSlot,
   workspaceProcesses,
   type LaunchContext,
@@ -275,7 +274,9 @@ test("automatic releases stop after the per-attempt budget", async (context) => 
 
 test("without a run identity, a holder record or GitLab heads nothing is released", async (context) => {
   const { db, ctx, events } = await fixture(context);
-  await reserveLaunchSlot(db, ctx({ runId: "" }));
+  for (const runId of ["", "bad"])
+    assert.equal((await reserveLaunchSlot(db, ctx({ runId }))).reserved, false);
+  assert.equal(reserveGitLabLaunch(db, taskId), 1);
   assert.match(
     (await reserveLaunchSlot(db, ctx({ runId: run("b") }))).reserved ? "" : "held",
     /held/,
@@ -371,87 +372,13 @@ async function conflictFixture(context: TestContext) {
   return setup;
 }
 
-test("another connection can write within one second during a sleeping reset", async (context) => {
+test("conflict launch preserves shared files", async (context) => {
   const { db, ctx, directory } = await conflictFixture(context);
-  const other = createDatabase(join(directory, "watcher.db"));
-  context.after(() => other.close());
-  other.client.pragma("busy_timeout = 900");
-  const result = await reserveLaunchSlot(db, ctx(), () => {
-    const start = performance.now();
-    other.client.exec("BEGIN IMMEDIATE; CREATE TABLE probe(id INTEGER); COMMIT");
-    assert.ok(performance.now() - start < 1000);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  const path = join(directory, "unfinished");
+  writeFileSync(path, "agent");
+  assert.deepEqual(await reserveLaunchSlot(db, ctx({ workspace: directory })), {
+    reserved: true,
+    attempt: 2,
   });
-  assert.deepEqual(result, { reserved: true, attempt: 2 });
-});
-
-test("a competing reservation during reset wins without recovery", async (context) => {
-  const { db, ctx, events, directory } = await conflictFixture(context);
-  const other = createDatabase(join(directory, "watcher.db"));
-  context.after(() => other.close());
-  other.client.pragma("busy_timeout = 100");
-  const result = await reserveLaunchSlot(db, ctx(), () => {
-    assert.equal(reserveGitLabLaunch(other.db, taskId), 2);
-  });
-  assert.equal(result.reserved, false);
-  assert.equal(events("gitlab_launch_reserved").length, 2);
-});
-
-test("a new conflict event invalidates the reset even with the same slot and base", async (context) => {
-  const { db, ctx, events } = await conflictFixture(context);
-  const type = "gitlab_rebase_conflict_rework";
-  const result = await reserveLaunchSlot(db, ctx(), () => {
-    new WatcherStore(db).addEvent({ taskId, type, actor: "watcher", body: events(type)[0]!.body! });
-  });
-  assert.equal(result.reserved, false);
-  assert.equal(events("gitlab_launch_reserved").length, 1);
-});
-
-test("a timed out reset stops the hook child and leaves the slot free", async (context) => {
-  const { db, ctx, events, directory } = await conflictFixture(context);
-  await assert.rejects(
-    reserveLaunchSlot(db, ctx(), (command, _args, options) => {
-      assert.equal(options.timeout, 120000);
-      runReworkHook(
-        command,
-        [
-          "-e",
-          `
- const child=require("node:child_process").spawn("sleep",["10"]);
- require("node:fs").writeFileSync("pid",String(child.pid));
- `,
-        ],
-        { ...options, cwd: directory, timeout: 500 },
-      );
-    }),
-    /ETIMEDOUT/,
-  );
-  const pid = Number(readFileSync(join(directory, "pid"), "utf8"));
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  try {
-    assert.match(readFileSync("/proc/" + pid + "/status", "utf8"), /^State:\s+Z/m);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  assert.equal(events("gitlab_launch_reserved").length, 1);
-  assert.equal(reserveGitLabLaunch(db, taskId), 2);
-});
-
-test("before_run retries a transient rework failure without holding or resetting a live slot", async (context) => {
-  const { db, ctx, events } = await conflictFixture(context);
-  let calls = 0;
-  const beforeRun = () =>
-    reserveLaunchSlot(db, ctx({ runId: run("b") }), (command, args, options) => {
-      assert.equal(command, process.execPath);
-      assert.match(args[0]!, /\/scripts\/gitlab-workspace-hook\.mjs$/);
-      assert.deepEqual(args.slice(1), ["rework", main]);
-      assert.equal(options.env?.AXIOM_SERVICE, "service-a");
-      assert.equal(options.cwd, workspace);
-      if (++calls === 1) throw new Error("fetch failed");
-    });
-  await assert.rejects(beforeRun(), /fetch failed/);
-  assert.equal(events("gitlab_launch_reserved").length, 1);
-  assert.deepEqual(await beforeRun(), { reserved: true, attempt: 2 });
-  assert.equal((await beforeRun()).reserved, false);
-  assert.equal(calls, 2);
+  assert.equal(readFileSync(path, "utf8"), "agent");
 });

@@ -16,7 +16,11 @@ import { join } from "node:path";
 //   conflict       the target changed one of the candidate's policy paths since the candidate base
 export function rebaseCandidate({ repository, head, target, paths, message }) {
   const git = (args, options = {}) =>
-    execFileSync("git", ["-C", repository, ...args], { encoding: "utf8", ...options }).trim();
+    execFileSync("git", ["-C", repository, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      ...options,
+    }).trim();
   const parents = git(["rev-list", "--parents", "-n", "1", head]).split(" ").slice(1);
   if (parents.length !== 1) return { status: "unexpected" };
   const [parent] = parents;
@@ -66,18 +70,6 @@ export function rebaseCandidate({ repository, head, target, paths, message }) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-}
-
-export function resetConflictWorkspace({ git, base, target }) {
-  if (!/^[0-9a-f]{40}$/.test(base) || !/^[0-9a-f]{40}$/.test(target))
-    throw new Error("ベース SHA が不正です");
-  git(["merge-base", "--is-ancestor", base, target]);
-  for (const entry of [".agents", ".codex"]) {
-    if (git(["ls-tree", "--name-only", target, "--", entry]).trim())
-      throw new Error("対象ブランチに禁止された設定があります");
-  }
-  git(["reset", "--hard", target]);
-  git(["clean", "-fd"]);
 }
 
 export function rebaseRefusal(result, head, slot) {

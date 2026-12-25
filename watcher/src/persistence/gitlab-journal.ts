@@ -1,3 +1,4 @@
+import { gitLabLaunchHolderEvent, type LaunchHolder } from "../domain/gitlab-launch-holder.ts";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   conflictEvent,
@@ -207,37 +208,36 @@ function availableLaunch(events: TaskEvent[]) {
   )
     return undefined;
   if (held(attempt)) return undefined;
-  return { generation, attempt, base: retry?.conflict?.base };
+  return { generation, attempt };
 }
 
 export function reserveGitLabLaunch(
   db: WatcherDatabase,
   taskId: string,
-  prepareConflict?: (base: string) => void,
+  holder?: Omit<LaunchHolder, "slot">,
 ): number | undefined {
-  const snapshot = getGitLabTaskEvents(db, taskId);
-  const plan = availableLaunch(snapshot);
-  if (!plan) return undefined;
-  if (plan.base !== undefined) prepareConflict?.(plan.base);
   return db.transaction(
     (tx) => {
-      const events = getGitLabTaskEvents(tx, taskId);
-      const current = availableLaunch(events);
-      // The append-only task stream includes the conflict and retry reservation.
-      if (
-        !current ||
-        current.generation !== plan.generation ||
-        current.attempt !== plan.attempt ||
-        events.at(-1)?.id !== snapshot.at(-1)?.id
-      )
-        return undefined;
+      const current = availableLaunch(getGitLabTaskEvents(tx, taskId));
+      if (!current) return undefined;
       const { generation, attempt } = current;
-      insertTaskEvent(tx, {
+      const launch = insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchReservedEvent,
         actor: "symphony",
         body: JSON.stringify([generation, attempt]),
       });
+      if (holder)
+        insertTaskEvent(tx, {
+          taskId,
+          type: gitLabLaunchHolderEvent,
+          actor: "symphony",
+          body: JSON.stringify({
+            ...holder,
+            slot: [generation, attempt],
+            launchEventId: launch.id,
+          }),
+        });
       return attempt;
     },
     { behavior: "immediate" },

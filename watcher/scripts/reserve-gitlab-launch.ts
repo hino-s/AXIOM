@@ -122,9 +122,7 @@ try {
   if (!result.reserved) {
     console.error(`No authorized GitLab launch slot: ${result.reason}`);
     process.exitCode = 1;
-  } else {
-    if (result.recovered) console.error(JSON.stringify({ autoRecovered: result.recovered }));
-  }
+  } else if (result.recovered) console.error(JSON.stringify({ autoRecovered: result.recovered }));
 } finally {
   database.close();
 }

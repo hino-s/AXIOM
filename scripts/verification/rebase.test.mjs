@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  readFileSync,
+  symlinkSync,
+  readdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { rebaseCandidate, rebaseRefusal, resetConflictWorkspace } from "./rebase.mjs";
+import { rebaseCandidate, rebaseRefusal } from "./rebase.mjs";
 
 // 07B: AXL-2 and AXL-3 were prepared on the same main; after AXL-2 merged, the gate refused AXL-3
 // (unexpected-parent) and nothing could re-base it.
@@ -104,37 +113,100 @@ test("競合の拒否理由と対象ファイルを返す", (context) => {
   assert.equal(result.base, target);
 });
 
-test("競合した作業ツリーを新しい main に戻す", (context) => {
-  const { root, seed, commitOn, git } = repository(context);
-  const target = commitOn(seed, { "src/slug.ts": "new main" }, "new");
-  commitOn(seed, { "src/slug.ts": "old branch" }, "old");
-  writeFileSync(join(root, "src/slug.ts"), "dirty");
-  resetConflictWorkspace({ git: (args) => git(...args), base: target, target });
-  assert.equal(git("rev-parse", "HEAD"), target);
-  assert.equal(git("status", "--porcelain"), "");
+test("publish atomically, verify reuse, refuse tampered content and symlinks", async (t) => {
+  const { publishBase } = await import("./conflict.mjs");
+  const { root, seed, git } = repository(t);
+  const bare = join(root, "trusted.git");
+  git("clone", "--bare", root, bare);
+  const workspace = join(root, "ticket");
+  mkdirSync(workspace);
+  writeFileSync(join(workspace, "draft"), "keep");
+  const publish = () => publishBase(bare, seed, workspace);
+  const dir = join(workspace, ".axiom-base-" + seed);
+  symlinkSync(root, dir);
+  assert.throws(publish);
+  assert.equal(readFileSync(join(workspace, "draft"), "utf8"), "keep");
+  rmSync(dir);
+  mkdirSync(dir);
+  assert.throws(publish);
+  assert.deepEqual(readdirSync(dir), []);
+  rmSync(dir, { recursive: true });
+  publish();
+  publish();
+  assert.deepEqual(readdirSync(dir), ["src"]);
+  writeFileSync(join(dir, paths[0]), "edited");
+  assert.throws(publish);
+  assert.equal(readFileSync(join(dir, paths[0]), "utf8"), "edited");
 });
-
-for (const entry of [".agents", ".codex", "diverged"])
-  test("reset refuses " + entry, (context) => {
-    const { seed, git, commitOn } = repository(context);
-    const target = commitOn(seed, { [entry + "/file"]: "x" }, "target");
-    const old = commitOn(seed, { "src/slug.ts": "old" }, "old");
-    assert.throws(() =>
-      resetConflictWorkspace({
-        git: (args) => git(...args),
-        base: entry === "diverged" ? old : seed,
-        target,
-      }),
-    );
-    assert.equal(git("rev-parse", "HEAD"), old);
+test("bounded busy retry", async () => {
+  const { retryBusy } = await import("./conflict.mjs");
+  let count = 0;
+  const busy = () => {
+    count++;
+    throw Object.assign(Error("busy"), { code: "SQLITE_BUSY" });
+  };
+  await assert.rejects(retryBusy(busy), /busy/);
+  assert.equal(count, 3);
+  count = 0;
+  assert.equal(await retryBusy(() => (count ? 42 : busy())), 42);
+});
+test("patch preserves upstream, refuses stale input, wrong paths, old run and reuse", async (t) => {
+  const { submitPatch } = await import("./conflict.mjs");
+  const { root, git, seed, commitOn } = repository(t);
+  const head = commitOn(seed, { [paths[0]]: "old\n" }, "candidate");
+  git("branch", "lab", head);
+  const base = commitOn(seed, { [paths[0]]: "upstream\n" }, "upstream");
+  git("branch", "-f", "main", base);
+  const patch = join(root, "patch");
+  const submit = (current = true) =>
+    submitPatch({
+      remote: root,
+      branch: "lab",
+      target: "main",
+      base,
+      head,
+      paths,
+      patch,
+      current: typeof current === "function" ? current : async () => current,
+    });
+  writeFileSync(patch, "");
+  await assert.rejects(submit(), /空/);
+  for (const [path, line, reason] of [
+    [paths[0], "stub slug", /適用/],
+    ["src/duration.ts", "stub duration", /許可/],
+    [paths[0], "upstream", /実行 ID/],
+  ]) {
+    writeFileSync(patch, `--- a/${path}\n+++ b/${path}\n@@ -1 +1,2 @@\n ${line}\n+new\n`);
+    await assert.rejects(submit(line !== "upstream"), reason);
+    assert.equal(git("rev-parse", "lab"), head);
+  }
+  git("branch", "-f", "main", seed);
+  await assert.rejects(submit(), /移動/);
+  git("branch", "-f", "main", base);
+  const published = ".axiom-base-" + base;
+  const work = "work-g1-a2";
+  const { publishBase } = await import("./conflict.mjs");
+  publishBase(root, base, root);
+  cpSync(join(root, published), join(root, work), { recursive: true });
+  writeFileSync(join(root, work, paths[0]), "upstream\nnew\n");
+  const diff = spawnSync("diff", ["-ruN", published, work], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
   });
-
-test("reset removes untracked files and restores the exact advanced main tree", (context) => {
-  const { root, seed, git, commitOn } = repository(context);
-  const target = commitOn(seed, { "src/new": "new" }, "target");
-  commitOn(seed, { "src/obsolete": "old" }, "old");
-  writeFileSync(join(root, "scratch"), "untracked");
-  resetConflictWorkspace({ git: (args) => git(...args), base: seed, target });
-  assert.equal(git("write-tree"), git("rev-parse", target + "^{tree}"));
-  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(diff.status, 1);
+  writeFileSync(patch, diff.stdout);
+  await assert.rejects(
+    submit(async () => {
+      git("branch", "-f", "lab", seed);
+      return true;
+    }),
+    /更新/,
+  );
+  assert.equal(git("rev-parse", "lab"), seed);
+  git("branch", "-f", "lab", head);
+  await submit();
+  assert.equal(git("show", "lab:" + paths[0]), "upstream\nnew");
+  assert.equal(git("rev-parse", "lab^"), base);
+  await assert.rejects(submit());
+  assert.equal(readFileSync(join(root, paths[0]), "utf8"), "upstream\n");
 });

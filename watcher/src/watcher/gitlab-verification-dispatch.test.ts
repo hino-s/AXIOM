@@ -217,7 +217,13 @@ test("dispatch configuration must name an absolute verifier and the dedicated Li
   );
 });
 
-for (const reason of ["conflict", "unexpected", "out-of-scope", "invalid"])
+for (const reason of [
+  "conflict",
+  "unexpected",
+  "out-of-scope",
+  "invalid",
+  "base publication failed",
+])
   test("再構成の拒否 " + reason, async (context) => {
     const { store, database } = await fixture(context);
     const env = {
@@ -330,6 +336,13 @@ for (const reason of ["conflict", "unexpected", "out-of-scope", "invalid"])
       assert.equal(current, "Rework");
       assert.equal(comments.length, attempt);
       assert.match(comments.at(-1)!, /競合/);
+      assert.ok(
+        comments
+          .at(-1)!
+          .includes(
+            `diff -ruN .axiom-base-${base} work-g1-a${attempt + 1} > .axiom-patch-g1-a${attempt + 1}.diff`,
+          ),
+      );
       assert.ok(comments.at(-1)!.includes(base) && comments.at(-1)!.includes("src/a.ts"));
     }
   });

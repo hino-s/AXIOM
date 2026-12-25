@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
-import { resetConflictWorkspace } from "./verification/rebase.mjs";
+import { retryBusy, submitPatch } from "./verification/conflict.mjs";
 import { injectFirstCandidate } from "./verification/fault-injection.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 import { gitLabEnvFor, readBindingFile } from "../watcher/src/config/gitlab-binding.ts";
@@ -22,7 +22,7 @@ const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const { AXIOM_GITLAB_PROJECT_PATH: projectPath, AXIOM_POLICY_DIR: policyDirectory } = env;
 const tokenFile = env.AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE;
 if (
-  !["clone", "submit", "rework"].includes(action) ||
+  !["clone", "submit"].includes(action) ||
   (instance.protocol !== "https:" && instance.origin !== "http://127.0.0.1:8929") ||
   !/^[\w.-]+\/[\w.-]+$/.test(projectPath ?? "") ||
   !/^[A-Z][A-Z0-9]*-[0-9]+$/.test(identifier) ||
@@ -48,25 +48,6 @@ if (action === "clone") {
 }
 
 const policy = loadPolicy(join(policyDirectory, identifier + ".json"));
-if (action === "rework") {
-  authenticated([
-    "-c",
-    "http.lowSpeedLimit=1000",
-    "-c",
-    "http.lowSpeedTime=30",
-    "fetch",
-    "--quiet",
-    "--no-tags",
-    remote,
-    `+refs/heads/${policy.target}:refs/remotes/origin/${policy.target}`,
-  ]);
-  resetConflictWorkspace({
-    git,
-    base: process.argv[3],
-    target: git(["rev-parse", `origin/${policy.target}`]).trim(),
-  });
-  process.exit(0);
-}
 // A recovered slot can be reserved again with the same generation and attempt.
 // Bind the holder to the reservation event as well as the slot.
 async function currentRunMatches(runId) {
@@ -84,11 +65,13 @@ async function currentRunMatches(runId) {
   const taskId = taskIdFor(env.AXIOM_SERVICE, identifier);
   const database = createDatabase(env.AXIOM_WATCHER_DB, { readonly: true });
   try {
+    database.client.pragma("busy_timeout = 200");
     return database.db.transaction((tx) => {
       const events = getGitLabTaskEvents(tx, taskId);
       const state = deriveGitLabTaskState(events);
       if (state?.state !== "awaiting-verification") return false;
-      const attempt = (pendingGitLabRetry(events)?.attempt ?? 0) + 1;
+      const retry = pendingGitLabRetry(events);
+      const attempt = (retry?.attempt ?? 0) + 1;
       const slot = JSON.stringify([state.requirement.generation, attempt]);
       const launch = events.findLast(
         (event) =>
@@ -100,7 +83,12 @@ async function currentRunMatches(runId) {
       return (
         holder?.runId === runId &&
         JSON.stringify(holder.slot) === slot &&
-        JSON.parse(row.body).launchEventId === launch.id
+        JSON.parse(row.body).launchEventId === launch.id && {
+          slot,
+          launchEventId: launch.id,
+          conflict: retry?.conflict,
+          target: state.requirement.target,
+        }
       );
     });
   } finally {
@@ -109,7 +97,9 @@ async function currentRunMatches(runId) {
 }
 
 if (!env.SYMPHONY_RUN_ID) throw new Error("SYMPHONY_RUN_ID が未設定のため提出を拒否しました");
-if (!(await currentRunMatches(env.SYMPHONY_RUN_ID).catch(() => false)))
+const readRun = () => retryBusy(() => currentRunMatches(env.SYMPHONY_RUN_ID)).catch(() => false);
+const run = await readRun();
+if (!run)
   throw new Error(
     "SYMPHONY_RUN_ID と現在の起動枠の保持者との一致を確認できないため提出を拒否しました",
   );
@@ -126,6 +116,23 @@ if (!isHandedOff(handoffState, env.AXIOM_HANDOFF_STATUS)) {
       state: handoffState ?? null,
     }),
   );
+  process.exit(0);
+}
+if (run.conflict) {
+  const [generation, attempt] = JSON.parse(run.slot);
+  if (run.target !== policy.target) throw Error("対象ブランチが一致しません");
+  const result = await submitPatch({
+    remote,
+    header,
+    branch,
+    target: policy.target,
+    paths: policy.paths,
+    base: run.conflict.base,
+    head: run.conflict.head,
+    patch: join(process.cwd(), `.axiom-patch-g${generation}-a${attempt}.diff`),
+    current: async () => (await readRun())?.launchEventId === run.launchEventId,
+  });
+  console.log(JSON.stringify({ submitted: true, identifier, branch, ...result }));
   process.exit(0);
 }
 authenticated(["fetch", "--quiet", "origin", policy.target, branch]);

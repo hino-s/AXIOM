@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { publishBase } from "./verification/conflict.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -129,6 +131,19 @@ try {
     message: `${identifier}: autonomous candidate\n\nRebased-from: ${head}\nAttempt: ${slot.requirement.generation}/${slot.attempt}`,
   });
   if (result.status === "not-stale") done({ rebased: false, reason: "not stale", head });
+  if (result.status === "conflict") {
+    try {
+      const root =
+        env.AXIOM_TICKET_WORKSPACE_ROOT ??
+        fileURLToPath(
+          new URL("../data/symphony/workspaces/" + serviceOfTask(taskId) + "/", import.meta.url),
+        );
+      if (!root || !isAbsolute(root)) throw Error();
+      publishBase(repository, target, join(root, identifier));
+    } catch {
+      done({ rebased: false, reason: "base publication failed", head }, 5);
+    }
+  }
   if (result.status !== "rebased")
     done(rebaseRefusal(result, head, [slot.requirement.generation, slot.attempt]), 5);
   git([

@@ -135,7 +135,7 @@ export function createGitLabLinearMirror(
       const delivered = await reply(
         identifier,
         failure.conflict
-          ? `候補が main と競合しました。最新の main を基に再実装してください。\n\n競合ファイル: ${failure.conflict.files.join("、")}\n\n新しいベース: \`${failure.conflict.base}\``
+          ? `候補が main と競合しました。公開元を直接編集せず、作業領域内の新しいディレクトリ work-g${failure.generation}-a${failure.attempt + 1} にコピーして再実装・試験してください。作業領域直下で \`diff -ruN .axiom-base-${failure.conflict.base} work-g${failure.generation}-a${failure.attempt + 1} > .axiom-patch-g${failure.generation}-a${failure.attempt + 1}.diff\` を実行し、差分を残してください（終了コード 1 は差分あり）。\n\n競合ファイル: ${failure.conflict.files.join("、")}\n\n新しいベース: \`${failure.conflict.base}\``
           : [
               "Independent verification failed for `" + failure.head + "`.",
               "Expected\n\n" + format(failure.failure.expected),
