@@ -13,7 +13,7 @@
  * app.start() at start-up: apps.connections.open plus the WebSocket hello normally take a few
  * seconds, and the Socket Mode client retries a failed open after 5 s, 10 s, ... so 30 s allows
  * several attempts. Part of the worst-case restart cycle (watcher-poll.test.ts), which must stay
- * within 300 s so that 5 starts fit the unit's 30-minute StartLimit window.
+ * within 360 s so that 5 starts fit the unit's 30-minute StartLimit window.
  */
 export const SLACK_APP_START_DEADLINE_MS = 30_000;
 /** app.stop() on the way out; after it the process exits whatever is still in flight. */
