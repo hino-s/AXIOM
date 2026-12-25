@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,10 +197,24 @@ async function fixture(context: TestContext) {
         new URL("../../scripts/reserve-gitlab-launch.ts", import.meta.url),
       );
       return new Promise<number | null>((resolve, reject) => {
-        const child = spawn(process.execPath, [script, path, "service-a"], {
-          cwd: workspace,
-          stdio: "ignore",
-        });
+        // Model the BEAM ancestor that the reservation script identifies via /proc.
+        const child = spawn(
+          "bash",
+          [
+            "-c",
+            'printf beam.smp > /proc/self/comm && "$@"\nexit $?',
+            "hook",
+            process.execPath,
+            script,
+            path,
+            "service-a",
+          ],
+          {
+            cwd: workspace,
+            env: { ...process.env, SYMPHONY_RUN_ID: randomBytes(16).toString("hex") },
+            stdio: "ignore",
+          },
+        );
         child.once("error", reject);
         child.once("exit", resolve);
       });
