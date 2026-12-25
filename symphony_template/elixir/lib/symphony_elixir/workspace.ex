@@ -216,9 +216,11 @@ defmodule SymphonyElixir.Workspace do
 
   def remove_issue_workspaces(_identifier, _worker_host), do: :ok
 
+  # Legacy callers omit the ID and set it on the calling process. Explicit IDs
+  # take precedence when a delegated hook belongs to a different run.
   @spec run_before_run_hook(Path.t(), map() | String.t() | nil, worker_host(), String.t() | nil) ::
           :ok | {:error, term()}
-  def run_before_run_hook(workspace, issue_or_identifier, worker_host \\ nil, run_id \\ nil) when is_binary(workspace) do
+  def run_before_run_hook(workspace, issue_or_identifier, worker_host \\ nil, run_id \\ Process.get(:symphony_run_id)) when is_binary(workspace) do
     issue_context = issue_context(issue_or_identifier)
     hooks = Config.settings!().hooks
 
@@ -232,7 +234,7 @@ defmodule SymphonyElixir.Workspace do
   end
 
   @spec run_after_run_hook(Path.t(), map() | String.t() | nil, worker_host(), String.t() | nil) :: :ok
-  def run_after_run_hook(workspace, issue_or_identifier, worker_host \\ nil, run_id \\ nil) when is_binary(workspace) do
+  def run_after_run_hook(workspace, issue_or_identifier, worker_host \\ nil, run_id \\ Process.get(:symphony_run_id)) when is_binary(workspace) do
     issue_context = issue_context(issue_or_identifier)
     hooks = Config.settings!().hooks
 
