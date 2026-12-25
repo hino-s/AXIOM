@@ -32,7 +32,11 @@ defmodule SymphonyElixir.RunIdTest do
     )
 
     %{
-      state: %Orchestrator.State{max_concurrent_agents: 1, task_supervisor: start_supervised!(Task.Supervisor), codex_totals: %{input_tokens: 0, output_tokens: 0, total_tokens: 0, seconds_running: 0}}
+      state: %Orchestrator.State{
+        max_concurrent_agents: 1,
+        task_supervisor: start_supervised!(Task.Supervisor),
+        codex_totals: %{input_tokens: 0, output_tokens: 0, total_tokens: 0, seconds_running: 0}
+      }
     }
   end
 
