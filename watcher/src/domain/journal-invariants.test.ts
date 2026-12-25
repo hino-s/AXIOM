@@ -162,3 +162,30 @@ test("re-verifying the same head in a new generation is not a duplicate verdict"
   });
   assert.deepEqual(checkTaskInvariants([g1, g2]), []);
 });
+
+test("integration_health rows neither hide nor add invariant violations", () => {
+  id = 0;
+  const health = (state: "down" | "up") =>
+    ev("integration_health", {
+      name: "GitLab",
+      state,
+      since: "2026-12-21T10:00:00.000Z",
+      at: "2026-12-21T10:00:00.000Z",
+      failures: 3,
+    });
+  const v = verdict(2, h1, "passed");
+  const i = intent(h1);
+  const clean = [health("down"), v, health("up"), i, merged(i.id, h1)];
+  assert.deepEqual(checkTaskInvariants(clean), []);
+  const twice = [...clean, health("down"), merged(i.id, h1)];
+  assert.deepEqual(
+    checkTaskInvariants(twice).map((x) => x.invariant),
+    checkTaskInvariants(twice.filter((e) => e.type !== "integration_health")).map(
+      (x) => x.invariant,
+    ),
+  );
+  assert.deepEqual(
+    checkTaskInvariants(twice).map((x) => x.invariant),
+    ["single-merge"],
+  );
+});
