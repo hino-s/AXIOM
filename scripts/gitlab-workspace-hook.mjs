@@ -67,6 +67,53 @@ if (action === "rework") {
   });
   process.exit(0);
 }
+// A recovered slot can be reserved again with the same generation and attempt.
+// Bind the holder to the reservation event as well as the slot.
+async function currentRunMatches(runId) {
+  if (!env.AXIOM_WATCHER_DB || !env.AXIOM_SERVICE) return false;
+  const { createDatabase } = await import("../watcher/src/persistence/database.ts");
+  const { taskIdFor } = await import("../watcher/src/persistence/store.ts");
+  const { getGitLabTaskEvents } = await import("../watcher/src/persistence/gitlab-journal.ts");
+  const { getTaskEventsOfTypes } = await import("../watcher/src/persistence/task-event-store.ts");
+  const { gitLabLaunchHolderEvent, parseLaunchHolder } =
+    await import("../watcher/src/domain/gitlab-launch-holder.ts");
+  const { gitLabLaunchReservedEvent, gitLabLaunchRecoveredEvent } =
+    await import("../watcher/src/domain/gitlab-reconciliation.ts");
+  const { deriveGitLabTaskState, pendingGitLabRetry } =
+    await import("../watcher/src/domain/gitlab-task-state.ts");
+  const taskId = taskIdFor(env.AXIOM_SERVICE, identifier);
+  const database = createDatabase(env.AXIOM_WATCHER_DB, { readonly: true });
+  try {
+    return database.db.transaction((tx) => {
+      const events = getGitLabTaskEvents(tx, taskId);
+      const state = deriveGitLabTaskState(events);
+      if (state?.state !== "awaiting-verification") return false;
+      const attempt = (pendingGitLabRetry(events)?.attempt ?? 0) + 1;
+      const slot = JSON.stringify([state.requirement.generation, attempt]);
+      const launch = events.findLast(
+        (event) =>
+          event.type === gitLabLaunchReservedEvent || event.type === gitLabLaunchRecoveredEvent,
+      );
+      if (launch?.type !== gitLabLaunchReservedEvent || launch.body !== slot) return false;
+      const row = getTaskEventsOfTypes(tx, taskId, [gitLabLaunchHolderEvent], launch.id).at(-1);
+      const holder = parseLaunchHolder(row?.body);
+      return (
+        holder?.runId === runId &&
+        JSON.stringify(holder.slot) === slot &&
+        JSON.parse(row.body).launchEventId === launch.id
+      );
+    });
+  } finally {
+    database.close();
+  }
+}
+
+if (!env.SYMPHONY_RUN_ID) throw new Error("SYMPHONY_RUN_ID が未設定のため提出を拒否しました");
+if (!(await currentRunMatches(env.SYMPHONY_RUN_ID).catch(() => false)))
+  throw new Error(
+    "SYMPHONY_RUN_ID と現在の起動枠の保持者との一致を確認できないため提出を拒否しました",
+  );
+
 // Publish only a handed-off candidate (see verification/handoff.mjs). Checked before touching git so
 // an interrupted or failed run leaves the workspace exactly as the agent left it.
 const handoffState = await fetchIssueState(identifier, { apiKey: env.LINEAR_API_KEY });

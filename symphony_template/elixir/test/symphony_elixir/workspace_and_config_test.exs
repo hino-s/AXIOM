@@ -872,6 +872,7 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
 
       write_workflow_file!(Workflow.workflow_file_path(),
         workspace_root: workspace_root,
+        hook_after_run: "printf %s $SYMPHONY_RUN_ID > run-id",
         hook_before_run: "printf '%s' \"${SYMPHONY_RUN_ID-unset}\" > run-id"
       )
 
@@ -886,15 +887,13 @@ defmodule SymphonyElixir.WorkspaceAndConfigTest do
       assert first =~ ~r/^[0-9a-f]{32}$/
       refute first == second
 
-      Process.put(:symphony_run_id, first)
-      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID", nil, first)
       assert read.() == first
-
-      Process.put(:symphony_run_id, second)
-      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID")
+      assert :ok = Workspace.run_before_run_hook(workspace, "MT-RUNID", nil, second)
       assert read.() == second
+      assert :ok = Workspace.run_after_run_hook(workspace, "MT-RUNID", nil, first)
+      assert read.() == first
     after
-      Process.delete(:symphony_run_id)
       File.rm_rf(test_root)
     end
   end

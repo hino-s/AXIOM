@@ -554,16 +554,19 @@ defmodule SymphonyElixir.CoreTest do
         workspace_root: test_root,
         tracker_active_states: ["Todo", "In Progress"],
         tracker_terminal_states: ["Closed", "Cancelled", "Canceled", "Duplicate"],
-        hook_after_run: "echo submitted > after_run.txt"
+        hook_after_run: "echo $SYMPHONY_RUN_ID > after_run.txt"
       )
 
       File.mkdir_p!(workspace)
       agent_pid = spawn(fn -> receive do: (:stop -> :ok) end)
 
+      stopped_id = AgentRunner.new_run_id()
+
       state = %Orchestrator.State{
         running: %{
           issue_id => %{
             pid: agent_pid,
+            run_id: stopped_id,
             ref: nil,
             identifier: issue_identifier,
             issue: %Issue{id: issue_id, state: "In Progress", identifier: issue_identifier},
@@ -592,7 +595,7 @@ defmodule SymphonyElixir.CoreTest do
 
       assert [{hook_ref, ^issue_id}] = Map.to_list(updated_state.hand_off_hooks)
       assert_receive {:DOWN, ^hook_ref, :process, hook_pid, :normal}, 2_000
-      assert File.read!(marker) == "submitted\n"
+      assert File.read!(marker) == stopped_id <> "\n"
 
       assert {:noreply, released} =
                Orchestrator.handle_info(
@@ -1815,7 +1818,7 @@ defmodule SymphonyElixir.CoreTest do
     assert prompt == "Retry #2"
   end
 
-  test "agent runner keeps workspace after successful codex run" do
+  test "agent runner keeps workspace and passes one ID to before_run, after_run and submit" do
     test_root =
       Path.join(
         System.tmp_dir!(),
@@ -1866,6 +1869,8 @@ defmodule SymphonyElixir.CoreTest do
       write_workflow_file!(Workflow.workflow_file_path(),
         workspace_root: workspace_root,
         hook_after_create: "cp #{Path.join(template_repo, "README.md")} README.md",
+        hook_before_run: "echo $SYMPHONY_RUN_ID > ids",
+        hook_after_run: "echo $SYMPHONY_RUN_ID >> ids && sh -c 'echo $SYMPHONY_RUN_ID >> ids' submit",
         codex_command: "#{codex_binary} app-server"
       )
 
@@ -1879,7 +1884,9 @@ defmodule SymphonyElixir.CoreTest do
       }
 
       before = MapSet.new(File.ls!(workspace_root))
-      assert :ok = AgentRunner.run(issue)
+      id = AgentRunner.new_run_id()
+      assert :ok = AgentRunner.run(issue, nil, run_id: id)
+      assert File.read!(Path.join(workspace_root, "S-99/ids")) == String.duplicate(id <> "\n", 3)
       entries_after = MapSet.new(File.ls!(workspace_root))
 
       created =
