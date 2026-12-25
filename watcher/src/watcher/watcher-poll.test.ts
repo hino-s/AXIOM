@@ -8,6 +8,7 @@ import {
   skipCallsAfterTransportFailure,
 } from "../config/slack-client-options.ts";
 import { runWatcherPollingLoop } from "./polling-loop.ts";
+import { SLACK_APP_START_DEADLINE_MS, SLACK_APP_STOP_DEADLINE_MS } from "./slack-app-lifecycle.ts";
 import {
   createWatcherPoll,
   PERIODIC_MAINTENANCE_INTERVAL_MS,
@@ -17,6 +18,8 @@ import {
 // One Slack call while Slack hangs: 3 attempts × 10 s timeout + 0.5 s + 1 s backoff, pinned by
 // slackClientOptions() and its tests.
 const HUNG_CALL_MS = 31_500;
+// The slowest call that still succeeds: two timeouts and their backoff, then an answer.
+const SLOW_SUCCESS_MS = 21_500;
 // axiom-watcher.service RestartSec=15; the H2 drop-in sets StartLimitIntervalSec=30min and
 // StartLimitBurst=5, so the 6th start is refused only if 5 whole cycles fit in 30 min.
 const RESTART_SEC_MS = 15_000;
@@ -29,68 +32,79 @@ const NON_SLACK_STARTUP_MS = 10_000;
 const NON_SLACK_MAINTENANCE_MS = 10_000;
 
 /**
- * One Watcher process while Slack hangs, on a fake clock, built from the real poll, polling loop
- * and Slack transport skip, shaped like start-watcher.ts: start-up (auth.test answers, the host
- * boot alert hangs), then polls whose maintenance has `pending` ops alerts/deliveries (each
- * caught, as ops-alert-delivery.ts and the delivery loops do) and whose runOnce must publish an
- * event (a failure fails the poll, as publishWatcherEvent does). Returns the restart cycle time.
+ * One Watcher process while Slack hangs, on a fake clock, from process start to the next start,
+ * built from the real poll, polling loop and Slack transport skip and the real deadlines, shaped
+ * like start-watcher.ts (worst case at each step):
+ *  - start-up: the start-watcher auth.test answers only on its 3rd attempt (it must answer, or
+ *    the process exits at once), the host boot alert hangs (caught);
+ *  - app.start() takes its whole deadline: it either times out (fatal exit) or connects then;
+ *  - polls whose maintenance has `pending` ops alerts/deliveries (each caught, as
+ *    ops-alert-delivery.ts and the delivery loops do) and whose runOnce must publish an event
+ *    (a failure fails the poll, as publishWatcherEvent does), until 3 failures;
+ *  - app.stop() takes its whole deadline, then process.exit(1) (proven at process level by
+ *    slack-app-lifecycle.test.ts), then RestartSec.
+ * The verification child is not waited for (systemd stops it with the unit).
  */
-async function hungSlackCycle(pending: number) {
+async function hungSlackCycle(pending: number, appStart: "times-out" | "connects") {
   let clock = 0;
   const now = () => clock;
-  const sent: string[] = [];
-  let slackAnswers = true;
-  const slack = skipCallsAfterTransportFailure(async (method: string) => {
-    sent.push(method);
-    if (slackAnswers) return { ok: true };
+  const slack = skipCallsAfterTransportFailure(async () => {
     clock += HUNG_CALL_MS;
     throw new WebAPIRequestError(new Error("This operation was aborted"));
   }, now);
   const caught = (method: string) => slack(method).catch(() => undefined);
+  let failures = 0;
 
   clock += NON_SLACK_STARTUP_MS;
-  await slack("auth.test");
-  slackAnswers = false;
+  clock += SLOW_SUCCESS_MS; // auth.test
   await caught("chat.postMessage:host-restart-alert");
-
-  const poll = createWatcherPoll({
-    now,
-    maintenance: async () => {
-      clock += NON_SLACK_MAINTENANCE_MS;
-      for (let index = 0; index < pending; index += 1)
-        await caught(`chat.postMessage:alert-${index}`);
-    },
-    runOnce: async (periodic) => {
-      if (periodic) await caught("chat.update:timeline");
-      await slack("chat.postMessage:task-card");
-    },
-  });
-  let failures = 0;
-  await assert.rejects(
-    runWatcherPollingLoop(poll, POLL_INTERVAL_MS, {
-      failureRetryIntervalMs: POLL_FAILURE_RETRY_INTERVAL_MS,
-      sleep: async (ms) => {
-        clock += ms;
+  clock += SLACK_APP_START_DEADLINE_MS;
+  if (appStart === "connects") {
+    const poll = createWatcherPoll({
+      now,
+      maintenance: async () => {
+        clock += NON_SLACK_MAINTENANCE_MS;
+        for (let index = 0; index < pending; index += 1)
+          await caught(`chat.postMessage:alert-${index}`);
       },
-      reportError: () => {
-        failures += 1;
+      runOnce: async (periodic) => {
+        if (periodic) await caught("chat.update:timeline");
+        await slack("chat.postMessage:task-card");
       },
-    }),
-  );
-  return { cycleMs: clock + RESTART_SEC_MS, failures, sent };
+    });
+    await assert.rejects(
+      runWatcherPollingLoop(poll, POLL_INTERVAL_MS, {
+        failureRetryIntervalMs: POLL_FAILURE_RETRY_INTERVAL_MS,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+        reportError: () => {
+          failures += 1;
+        },
+      }),
+    );
+  }
+  clock += SLACK_APP_STOP_DEADLINE_MS;
+  return { cycleMs: clock + RESTART_SEC_MS, failures };
 }
 
 for (const pending of [0, 2, 5, 50]) {
-  test(`a Slack hang with ${pending} pending alerts ends the process within the restart-cycle budget`, async (t) => {
-    const { cycleMs, failures } = await hungSlackCycle(pending);
-    t.diagnostic(`restart cycle ${cycleMs / 1000} s`);
+  for (const appStart of ["times-out", "connects"] as const) {
+    test(`a Slack hang with ${pending} pending alerts, app.start() ${appStart}: the restart cycle stays within budget`, async (t) => {
+      const { cycleMs, failures } = await hungSlackCycle(pending, appStart);
+      t.diagnostic(`restart cycle ${cycleMs / 1000} s`);
 
-    assert.equal(failures, 3, "the polling loop still exits after 3 failed polls");
-    assert.ok(
-      cycleMs <= CYCLE_BUDGET_MS,
-      `restart cycle ${cycleMs / 1000} s > ${CYCLE_BUDGET_MS / 1000} s budget (5 cycles must fit the ${START_LIMIT_WINDOW_MS / 60_000}-min StartLimit window: ≤ ${START_LIMIT_WINDOW_MS / 5000} s each, with margin)`,
-    );
-  });
+      assert.equal(
+        failures,
+        appStart === "connects" ? 3 : 0,
+        "the polling loop exits after 3 failed polls",
+      );
+      assert.ok(
+        cycleMs <= CYCLE_BUDGET_MS,
+        `restart cycle ${cycleMs / 1000} s > ${CYCLE_BUDGET_MS / 1000} s budget (5 cycles must fit the ${START_LIMIT_WINDOW_MS / 60_000}-min StartLimit window: ≤ ${START_LIMIT_WINDOW_MS / 5000} s each, with margin)`,
+      );
+    });
+  }
 }
 
 test("the transport skip is shorter than the failed-poll retry interval, so every retry sends", () => {

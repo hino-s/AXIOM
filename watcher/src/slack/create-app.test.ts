@@ -30,6 +30,7 @@ function createApp() {
     botToken: "xoxb-test",
     appToken: "xapp-test",
     botUserId: "UBOT",
+    botId: "BBOT",
     store: {},
     updateLinearStatus: async () => {},
     createLinearWorkpadReply: async () => true,
@@ -76,4 +77,40 @@ test("the Socket Mode connection client keeps its own reconnect retry settings",
   assert.deepEqual(options.retryConfig, { retries: 100, factor: 1.3 });
   assert.equal(options.rejectRateLimitedCalls, undefined);
   assert.equal(options.timeout, undefined);
+});
+
+test("the Bolt app makes no auth.test of its own, so a start-up blip cannot reject unhandled", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    urls.push(String(url));
+    throw new TypeError("fetch failed");
+  });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  const app = createApp() as unknown as {
+    authorize(source: { isEnterpriseInstall: boolean }): Promise<Record<string, unknown>>;
+  };
+  // Let a constructor auth.test (3 transport attempts, 0.5 s + 1 s apart) run to its rejection.
+  for (let step = 0; step < 10; step += 1) {
+    await flush();
+    t.mock.timers.tick(500);
+  }
+  await flush();
+
+  assert.deepEqual(
+    urls.filter((url) => url.endsWith("/auth.test")),
+    [],
+    "Bolt called auth.test itself",
+  );
+  assert.deepEqual(unhandled, []);
+  assert.deepEqual(await app.authorize({ isEnterpriseInstall: false }), {
+    isEnterpriseInstall: false,
+    botToken: "xoxb-test",
+    botUserId: "UBOT",
+    botId: "BBOT",
+  });
 });

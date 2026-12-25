@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { resolveWatcherConfig } from "../config/runtime.ts";
-import { requireSlackBotUserId } from "./start-watcher.ts";
+import { requireSlackBotIdentity } from "./start-watcher.ts";
 import {
   resolveLinearWorkflowStatuses,
   resolveSymphonyWorkflowSettings,
@@ -19,20 +19,20 @@ function configWithService(overrides: object) {
   };
 }
 
-describe("requireSlackBotUserId", () => {
+describe("requireSlackBotIdentity", () => {
   it("requires Slack to return the bot identity before message consumption starts", async () => {
-    assert.equal(
-      await requireSlackBotUserId({
+    assert.deepEqual(
+      await requireSlackBotIdentity({
         auth: {
           async test() {
-            return { user_id: "UBOT" };
+            return { user_id: "UBOT", bot_id: "BBOT" };
           },
         },
       } as never),
-      "UBOT",
+      { botUserId: "UBOT", botId: "BBOT" },
     );
     await assert.rejects(
-      requireSlackBotUserId({
+      requireSlackBotIdentity({
         auth: {
           async test() {
             return {};
@@ -40,6 +40,26 @@ describe("requireSlackBotUserId", () => {
         },
       } as never),
       /did not return a bot user ID/,
+    );
+    await assert.rejects(
+      requireSlackBotIdentity({
+        auth: {
+          async test() {
+            return { user_id: "UBOT" };
+          },
+        },
+      } as never),
+      /did not return a bot ID/,
+    );
+    await assert.rejects(
+      requireSlackBotIdentity({
+        auth: {
+          async test() {
+            throw new Error("invalid_auth");
+          },
+        },
+      } as never),
+      /invalid_auth/,
     );
   });
 });

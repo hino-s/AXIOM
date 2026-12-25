@@ -54,7 +54,9 @@ export function skipCallsAfterTransportFailure<A extends unknown[], R>(
   return async (...args) => {
     if (now() < skipUntil) {
       throw new WebAPIRequestError(
-        new Error("Slack request not sent: a request failed in transport less than 20 s ago"),
+        new Error(
+          `Slack request not sent: a request failed in transport less than ${SLACK_TRANSPORT_FAILURE_SKIP_MS / 1000} s ago`,
+        ),
       );
     }
     try {
