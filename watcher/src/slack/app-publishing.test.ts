@@ -840,6 +840,24 @@ describe("Pull requests on event-driven task cards", () => {
     });
   });
 
+  it("keeps the numbered heading on the posted, stored and updated parent", async () => {
+    await withStore(async (store) => {
+      const { start, update, parentCard } = setup(store);
+      const heading = `*<${started.issueUrl}|[service-a] ENG-62: Fix login>*`;
+
+      await start();
+      const posted = parentCard(id, "postMessage");
+      assert.equal(posted.sections[0], heading);
+      assert.equal(posted.text, "[service-a] Fix login");
+      assert.equal(store.getTask(id)?.parentMessageTs, "1.000");
+
+      await update();
+      const updatedCard = parentCard();
+      assert.equal(updatedCard.sections[0], heading);
+      assert.equal(updatedCard.text, posted.text);
+    });
+  });
+
   it("keeps the heading, status, event and assignee alongside the PR", async () => {
     await withStore(async (store) => {
       const { start, update, parentCard } = setup(store);
@@ -849,7 +867,8 @@ describe("Pull requests on event-driven task cards", () => {
 
       const { sections, prs, blocks, text, metadata } = parentCard();
       assert.deepEqual(prs, [expected]);
-      const heading = "*<https://linear.app/example/issue/ENG-62/fix-login|[service-a] Fix login>*";
+      const heading =
+        "*<https://linear.app/example/issue/ENG-62/fix-login|[service-a] ENG-62: Fix login>*";
       assert.ok(sections.includes(heading));
       assert.ok(sections.includes("*Event*\nUpdated"));
       assert.ok(sections.includes("*Assignees*\n@Example User"));
