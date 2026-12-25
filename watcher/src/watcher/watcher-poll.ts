@@ -19,7 +19,8 @@ export const POLL_FAILURE_RETRY_INTERVAL_MS = 30_000;
  * The first failing poll still runs the maintenance; the bot client's transport skip
  * (skipCallsAfterTransportFailure in slack-client-options.ts) keeps that poll to about one Slack
  * timeout. With the app.start()/app.stop() deadlines and the explicit exit
- * (slack-app-lifecycle.ts) a restart cycle while Slack hangs takes at most 277.5 s whatever the
+ * (slack-app-lifecycle.ts), and the unit's stop bounded by the H2b drop-in (TimeoutStopSec=10s plus
+ * a 5 s orphan cleanup), a restart cycle while Slack hangs takes at most 292.5 s whatever the
  * backlog (watcher-poll.test.ts), so 5 cycles fit the 30-minute window and the limit trips.
  */
 export function createWatcherPoll({

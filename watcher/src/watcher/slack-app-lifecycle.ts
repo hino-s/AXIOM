@@ -62,8 +62,9 @@ export async function runSlackAppLifecycle(
  * or the polling loop gave up), log and exit with status 1 at once, so Restart=on-failure applies
  * even while a Socket Mode reconnect or another handle is still open. The cleanup already ran in
  * runSlackAppLifecycle. A verification child (gitlab-verification-dispatch.ts) is not waited for:
- * systemd stops the rest of the unit's cgroup with SIGTERM, and the verification is dispatched
- * again from the journal on the next start.
+ * systemd stops the rest of the unit's cgroup, SIGKILLing a verifier container's podman after
+ * TimeoutStopSec (10 s with the H2b drop-in; the container's PID 1 ignores SIGTERM), and the
+ * verification is dispatched again from the journal on the next start.
  */
 export function exitOnFatal(
   run: Promise<unknown>,

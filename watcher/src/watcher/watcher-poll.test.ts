@@ -23,6 +23,13 @@ const SLOW_SUCCESS_MS = 21_500;
 // axiom-watcher.service RestartSec=15; the H2 drop-in sets StartLimitIntervalSec=30min and
 // StartLimitBurst=5, so the 6th start is refused only if 5 whole cycles fit in 30 min.
 const RESTART_SEC_MS = 15_000;
+// After the process exits, systemd stops the rest of the unit's cgroup. An in-flight verification
+// (`podman run`, container PID 1 node ignores SIGTERM) waits out TimeoutStopSec in full, then is
+// SIGKILLed; the ExecStopPost orphan cleanup then runs under `timeout 5`. Both come from the H2b
+// drop-in axiom-watcher.service.d/stop-timeout.conf (staging/h2b; its test asserts these equal the
+// drop-in's values). Without it the unit default is 90 s and 5 cycles do not fit the window.
+const SYSTEMD_TIMEOUT_STOP_MS = 10_000;
+const EXEC_STOP_POST_TIMEOUT_MS = 5_000;
 const START_LIMIT_WINDOW_MS = 30 * 60_000;
 const CYCLE_BUDGET_MS = 300_000; // START_LIMIT_WINDOW_MS / 5 = 360 s, minus margin
 const POLL_INTERVAL_MS = 3_000; // resolve.ts POLL_INTERVAL_MS
@@ -42,10 +49,17 @@ const NON_SLACK_MAINTENANCE_MS = 10_000;
  *    ops-alert-delivery.ts and the delivery loops do) and whose runOnce must publish an event
  *    (a failure fails the poll, as publishWatcherEvent does), until 3 failures;
  *  - app.stop() takes its whole deadline, then process.exit(1) (proven at process level by
- *    slack-app-lifecycle.test.ts), then RestartSec.
- * The verification child is not waited for (systemd stops it with the unit).
+ *    slack-app-lifecycle.test.ts);
+ *  - systemd's stop of the rest of the cgroup takes TimeoutStopSec in full (an in-flight
+ *    verifier ignores SIGTERM), then the ExecStopPost cleanup its whole timeout (measured with a
+ *    transient unit: staging/h2b/evidence/probe-all-*.log), then RestartSec.
+ * The verification child is not waited for: systemd SIGKILLs it after TimeoutStopSec.
  */
-async function hungSlackCycle(pending: number, appStart: "times-out" | "connects") {
+async function hungSlackCycle(
+  pending: number,
+  appStart: "times-out" | "connects",
+  systemdStopMs = SYSTEMD_TIMEOUT_STOP_MS + EXEC_STOP_POST_TIMEOUT_MS,
+) {
   let clock = 0;
   const now = () => clock;
   const slack = skipCallsAfterTransportFailure(async () => {
@@ -85,8 +99,15 @@ async function hungSlackCycle(pending: number, appStart: "times-out" | "connects
     );
   }
   clock += SLACK_APP_STOP_DEADLINE_MS;
+  clock += systemdStopMs;
   return { cycleMs: clock + RESTART_SEC_MS, failures };
 }
+
+test("without the H2b stop timeout (unit default 90 s) the worst cycle exceeds the 360 s limit", async (t) => {
+  const { cycleMs } = await hungSlackCycle(50, "connects", 90_000);
+  t.diagnostic(`restart cycle ${cycleMs / 1000} s`);
+  assert.ok(cycleMs > START_LIMIT_WINDOW_MS / 5, `${cycleMs / 1000} s`);
+});
 
 for (const pending of [0, 2, 5, 50]) {
   for (const appStart of ["times-out", "connects"] as const) {
