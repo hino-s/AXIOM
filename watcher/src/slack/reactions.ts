@@ -21,17 +21,27 @@ export async function addSuccessReaction(
     } catch (error) {
       if (slackError(error) === "already_reacted") return;
       if (attempt >= 3 || !isTransientSlackError(error)) throw error;
-      await sleep(retryDelayMs(error));
+      const delayMs = retryDelayMs(error);
+      if (delayMs === undefined) throw error;
+      await sleep(delayMs);
     }
   }
 }
 
-function retryDelayMs(error: unknown): number {
+// Longest Retry-After worth waiting for here; a longer one is reported to the caller instead.
+const MAX_RATE_LIMIT_WAIT_SECONDS = 10;
+
+/** Delay before the next attempt, or undefined when the rate limit is too long to wait out. */
+function retryDelayMs(error: unknown): number | undefined {
   if (!error || typeof error !== "object") return 100;
   const details = error as { code?: unknown; retryAfter?: unknown };
-  return details.code === ErrorCode.RateLimitedError && typeof details.retryAfter === "number"
-    ? details.retryAfter * 1000
-    : 100;
+  if (details.code !== ErrorCode.RateLimitedError || typeof details.retryAfter !== "number") {
+    return 100;
+  }
+  // Also refuses NaN and Infinity.
+  return details.retryAfter <= MAX_RATE_LIMIT_WAIT_SECONDS
+    ? Math.max(0, details.retryAfter) * 1000
+    : undefined;
 }
 
 function slackError(error: unknown): string | undefined {

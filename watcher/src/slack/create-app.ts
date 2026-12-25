@@ -1,5 +1,6 @@
 import { App } from "@slack/bolt";
 
+import { slackClientOptions } from "../config/slack-client-options.ts";
 import type { WatcherStore } from "../persistence/store.ts";
 import { handleAppMention } from "./mention-commands.ts";
 import {
@@ -25,6 +26,8 @@ export interface SlackAppOptions {
   createLinearWorkpadReply: LinearWorkpadReplier;
   store: WatcherStore;
   botUserId: string;
+  /** From the caller's verified auth.test; with botUserId it stops Bolt's own auth.test. */
+  botId: string;
   createStatusTransitionEvent?: StatusTransitionEventFactory;
   onStatusTransition?: StatusTransitionHandler;
   takePr: TakePrOptions;
@@ -39,6 +42,7 @@ export function createSlackApp({
   createLinearWorkpadReply,
   store,
   botUserId,
+  botId,
   createStatusTransitionEvent,
   onStatusTransition,
   takePr,
@@ -48,7 +52,17 @@ export function createSlackApp({
   const app = new App({
     token: botToken,
     appToken,
+    // Given both, Bolt skips the auth.test it otherwise starts from its constructor, whose
+    // rejection (a Slack blip at start-up) is unhandled and crashes the process. The token was
+    // already verified by the caller's own auth.test (requireSlackBotIdentity).
+    botId,
+    botUserId,
     socketMode: true,
+    clientOptions: slackClientOptions(),
+    // Bolt hands clientOptions to the Socket Mode client too unless installerOptions names its
+    // own. Its reconnect path lets apps.connections.open request errors reject unhandled, so it
+    // keeps the library's reconnect retries instead of the short bot-call budget.
+    installerOptions: { clientOptions: {} },
   });
   registerStatusAction(
     app,

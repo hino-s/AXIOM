@@ -1,5 +1,6 @@
 export async function runWatcherPollingLoop(
-  poll: () => Promise<unknown>,
+  // retrying: the previous poll failed (createWatcherPoll then skips the periodic maintenance).
+  poll: (context: { retrying: boolean }) => Promise<unknown>,
   pollIntervalMs: number,
   options: {
     maxConsecutiveFailures?: number;
@@ -20,7 +21,7 @@ export async function runWatcherPollingLoop(
   while (shouldContinue()) {
     let nextPollDelayMs = pollIntervalMs;
     try {
-      await poll();
+      await poll({ retrying: consecutiveFailures > 0 });
       consecutiveFailures = 0;
     } catch (error) {
       consecutiveFailures += 1;

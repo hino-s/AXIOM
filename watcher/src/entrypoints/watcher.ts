@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 
 import config from "axiom-config/runtime";
+import { exitOnFatal } from "../watcher/slack-app-lifecycle.ts";
 import { startWatcher } from "../watcher/start-watcher.ts";
 
-startWatcher(config).catch((error: Error) => {
-  console.error(error.stack ?? error.message);
-  process.exitCode = 1;
-});
+// Exits with status 1 once the Watcher gives up, even while Slack handles are still open.
+void exitOnFatal(startWatcher(config));

@@ -1,8 +1,9 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { WebClient } from "@slack/web-api";
+import type { WebClient } from "@slack/web-api";
 import type { OrchestratorConfig } from "axiom-config";
 import { resolveWatcherConfig } from "../config/runtime.ts";
+import { createSlackWebClient } from "../config/slack-client-options.ts";
 import { createDatabase } from "../persistence/database.ts";
 import { DEFAULT_DATABASE_PATH, WatcherStore } from "../persistence/store.ts";
 import { updateLinearIssueStatus } from "../integrations/linear/status.ts";
@@ -20,6 +21,8 @@ import {
 } from "./runtime-config.ts";
 import { reconcileSlackStatusTransition } from "./reconcile-slack-status.ts";
 import { runWatcherPollingLoop } from "./polling-loop.ts";
+import { runSlackAppLifecycle } from "./slack-app-lifecycle.ts";
+import { createWatcherPoll, POLL_FAILURE_RETRY_INTERVAL_MS } from "./watcher-poll.ts";
 import type { PullRequestMonitorState } from "./pull-request-monitors.ts";
 import { runOnce } from "./run-once.ts";
 import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
@@ -30,13 +33,14 @@ import { isUnavailableResponse, trackContact } from "./integration-contact.ts";
 import { createOpsAlertDelivery, opsAlertOptionsFromEnv } from "./ops-alert-delivery.ts";
 
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const PERIODIC_MAINTENANCE_INTERVAL_MS = 30_000;
-const POLL_FAILURE_RETRY_INTERVAL_MS = 30_000;
 
-export async function requireSlackBotUserId(client: Pick<WebClient, "auth">): Promise<string> {
+export async function requireSlackBotIdentity(
+  client: Pick<WebClient, "auth">,
+): Promise<{ botUserId: string; botId: string }> {
   const response = await client.auth.test();
   if (!response.user_id) throw new Error("Slack auth.test did not return a bot user ID.");
-  return response.user_id;
+  if (!response.bot_id) throw new Error("Slack auth.test did not return a bot ID.");
+  return { botUserId: response.user_id, botId: response.bot_id };
 }
 
 export async function startWatcher(config: OrchestratorConfig): Promise<void> {
@@ -59,8 +63,10 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
     await requireGitHubCli();
   }
   const slackConfig = runtimeConfig.slack!;
-  const client = new WebClient(slackConfig.botToken);
-  const botUserId = await requireSlackBotUserId(client);
+  const client = createSlackWebClient(slackConfig.botToken);
+  // Verifies the bot token before anything else; its identity is handed to Bolt so the App
+  // constructor does not run a second auth.test of its own (whose rejection nothing handles).
+  const { botUserId, botId } = await requireSlackBotIdentity(client);
   const databasePath = resolve(rootDirectory, DEFAULT_DATABASE_PATH);
 
   const database = createDatabase(databasePath);
@@ -93,6 +99,7 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
       }),
     store,
     botUserId,
+    botId,
     takePr: {
       authorizedChannelId: slackConfig.channelId,
       services: runtimeConfig.services,
@@ -131,7 +138,6 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
     },
   });
 
-  let nextPeriodicMaintenanceAt = 0;
   const pullRequestMonitorState: PullRequestMonitorState = new Map();
   let pendingPersistedTerminalTaskIds = new Set(
     store
@@ -143,54 +149,61 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
       )
       .map(({ id }) => id),
   );
-  try {
-    // Integration health comes from the real requests each cycle makes (integration-contact.ts):
-    // both cycles catch per-intent/per-task failures internally and resolve normally.
-    const gitLabContact = trackContact(fetch, isUnavailableResponse);
-    const linearContact = trackContact(linearRequest);
-    const reconcileGitLab = createGitLabReconciliation(
-      store,
-      process.env,
-      gitLabContact.request as typeof fetch,
-    );
-    const mirrorGitLab = reconcileGitLab
-      ? createGitLabLinearMirror(store, process.env, linearContact.request as typeof linearRequest)
-      : undefined;
-    const verifyGitLab = reconcileGitLab ? createGitLabVerificationDispatch(store) : undefined;
-    const opsServiceName = process.env.AXIOM_SERVICE ?? runtimeConfig.services[0]?.name;
-    const opsAlertOptions =
-      reconcileGitLab && opsServiceName
-        ? opsAlertOptionsFromEnv(process.env, opsServiceName, slackConfig.channelId)
-        : undefined;
-    const opsAlerts = opsAlertOptions
-      ? createOpsAlertDelivery(store, client, opsAlertOptions)
-      : undefined;
-    const tracked = async (
-      name: string,
-      cycle: () => Promise<void>,
-      contact: { take(): boolean | undefined },
-      failure: string,
-    ) => {
-      const completed = await cycle().then(
-        () => true,
-        () => {
-          console.error(failure);
-          return false;
-        },
+  // app.start() and app.stop() are deadline-bound, and the database is closed after the stop
+  // (slack-app-lifecycle.ts); the entrypoint then exits, whatever is still in flight.
+  await runSlackAppLifecycle(
+    app,
+    async (startApp) => {
+      // Integration health comes from the real requests each cycle makes (integration-contact.ts):
+      // both cycles catch per-intent/per-task failures internally and resolve normally.
+      const gitLabContact = trackContact(fetch, isUnavailableResponse);
+      const linearContact = trackContact(linearRequest);
+      const reconcileGitLab = createGitLabReconciliation(
+        store,
+        process.env,
+        gitLabContact.request as typeof fetch,
       );
-      const health = contact.take();
-      // A cycle that made no request says nothing about the service.
-      if (health !== undefined) await opsAlerts?.integration(name, health && completed);
-    };
-    // Before app.start(): the restart's silent window ends at the last write before this process.
-    await opsAlerts
-      ?.checkHostBoot()
-      .catch(() => console.error("Host boot check for operational alerts failed"));
-    await app.start();
-    await runWatcherPollingLoop(
-      async () => {
-        const runPeriodicMaintenance = performance.now() >= nextPeriodicMaintenanceAt;
-        if (runPeriodicMaintenance && reconcileGitLab) {
+      const mirrorGitLab = reconcileGitLab
+        ? createGitLabLinearMirror(
+            store,
+            process.env,
+            linearContact.request as typeof linearRequest,
+          )
+        : undefined;
+      const verifyGitLab = reconcileGitLab ? createGitLabVerificationDispatch(store) : undefined;
+      const opsServiceName = process.env.AXIOM_SERVICE ?? runtimeConfig.services[0]?.name;
+      const opsAlertOptions =
+        reconcileGitLab && opsServiceName
+          ? opsAlertOptionsFromEnv(process.env, opsServiceName, slackConfig.channelId)
+          : undefined;
+      const opsAlerts = opsAlertOptions
+        ? createOpsAlertDelivery(store, client, opsAlertOptions)
+        : undefined;
+      const tracked = async (
+        name: string,
+        cycle: () => Promise<void>,
+        contact: { take(): boolean | undefined },
+        failure: string,
+      ) => {
+        const completed = await cycle().then(
+          () => true,
+          () => {
+            console.error(failure);
+            return false;
+          },
+        );
+        const health = contact.take();
+        // A cycle that made no request says nothing about the service.
+        if (health !== undefined) await opsAlerts?.integration(name, health && completed);
+      };
+      // Before app.start(): the restart's silent window ends at the last write before this process.
+      await opsAlerts
+        ?.checkHostBoot()
+        .catch(() => console.error("Host boot check for operational alerts failed"));
+      await startApp();
+      const poll = createWatcherPoll({
+        maintenance: async () => {
+          if (!reconcileGitLab) return;
           await tracked(
             "GitLab",
             reconcileGitLab,
@@ -206,26 +219,26 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
             );
           void verifyGitLab?.();
           await opsAlerts?.cycle().catch(() => console.error("Operational alert cycle failed"));
-        }
-        const result = await runOnce({
-          config: runtimeConfig,
-          store,
-          slackClient: client,
-          slackChannelId: slackConfig.channelId,
-          runPeriodicMaintenance,
-          persistedTerminalTaskIds: pendingPersistedTerminalTaskIds,
-          pullRequestMonitorState,
-        });
-        if (runPeriodicMaintenance) {
-          nextPeriodicMaintenanceAt = performance.now() + PERIODIC_MAINTENANCE_INTERVAL_MS;
-          pendingPersistedTerminalTaskIds = result.pendingPersistedTerminalTaskIds;
-        }
-      },
-      runtimeConfig.pollIntervalMs,
-      { failureRetryIntervalMs: POLL_FAILURE_RETRY_INTERVAL_MS },
-    );
-  } finally {
-    await app.stop();
-    database.close();
-  }
+        },
+        runOnce: async (runPeriodicMaintenance) => {
+          const result = await runOnce({
+            config: runtimeConfig,
+            store,
+            slackClient: client,
+            slackChannelId: slackConfig.channelId,
+            runPeriodicMaintenance,
+            persistedTerminalTaskIds: pendingPersistedTerminalTaskIds,
+            pullRequestMonitorState,
+          });
+          if (runPeriodicMaintenance) {
+            pendingPersistedTerminalTaskIds = result.pendingPersistedTerminalTaskIds;
+          }
+        },
+      });
+      await runWatcherPollingLoop(poll, runtimeConfig.pollIntervalMs, {
+        failureRetryIntervalMs: POLL_FAILURE_RETRY_INTERVAL_MS,
+      });
+    },
+    () => database.close(),
+  );
 }
