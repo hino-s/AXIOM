@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
+  containerDeadlineMargin,
+  containerDeadlineSeconds,
   jobWorstCase,
   jobSteps,
   runnerTimeout,
@@ -58,4 +60,24 @@ test("the job and the verifier use these constants, not their own numbers", () =
   // No literal timeouts left in either file.
   assert.doesNotMatch(job, /timeout[:(]\s*\d/);
   assert.doesNotMatch(runner, /timeout[:(]\s*\d|timeout = \d|, \d+_000\)/);
+});
+
+test("every container's own deadline comes after its run's timeout and bounds its life", () => {
+  // The runner's execFileSync timeout must fire first, so a deadline stop never replaces the
+  // runner's own timeout handling; the deadline only matters once the runner itself is gone.
+  assert.equal(containerDeadlineMargin, 5_000);
+  let longest = 0;
+  for (const [key, timeout] of Object.entries(verifierTimeouts)) {
+    if (key === "containerRemoval") continue;
+    const deadline = containerDeadlineSeconds(timeout) * 1_000;
+    assert.ok(deadline >= timeout + containerDeadlineMargin, key);
+    assert.ok(deadline < timeout + containerDeadlineMargin + 1_000, key);
+    longest = Math.max(longest, deadline);
+  }
+  // No verifier container outlives 245 s, whatever happens to the runner, the job or the Watcher.
+  assert.equal(longest, 245_000);
+  assert.equal(containerDeadlineSeconds(1), 6);
+  const runner = source("./run-node-policy.mjs");
+  assert.ok(runner.includes('"--timeout", String(containerDeadlineSeconds(timeout))'));
+  assert.ok(runner.includes('"-t", "0"'));
 });

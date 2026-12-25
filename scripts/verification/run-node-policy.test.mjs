@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { containerDeadlineSeconds, verifierTimeouts } from "./time-budget.mjs";
 
 const runner = fileURLToPath(new URL("./run-node-policy.mjs", import.meta.url));
 
@@ -16,8 +18,12 @@ const { lstatSync, readdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
+if (process.env.FAKE_PODMAN_LOG) require("node:fs").appendFileSync(process.env.FAKE_PODMAN_LOG, JSON.stringify(args) + "\\n");
 if (args[0] !== "run") process.exit(0);
 if (process.env.FAKE_PODMAN_BROKEN) process.exit(1);
+// The container's own deadline (podman run --timeout) stopped it: measured on podman 5.8, the
+// CLI exits 255 with whatever the container printed until then.
+if (process.env.FAKE_PODMAN_DEADLINE) { process.stdout.write("TAP version 13\\nok 1 - doubles\\nok 2 - doubles zero\\n"); process.exit(255); }
 const stage = args[args.indexOf("--volume") + 1].split(":")[0];
 // A run on a stage without the acceptance test (the base tree) that produces nothing.
 if (process.env.FAKE_PODMAN_BASE_BROKEN && !require("node:fs").existsSync(join(stage, ".acceptance"))) process.exit(1);
@@ -73,6 +79,12 @@ function fixture(
   mkdirSync(bin);
   writeFileSync(join(bin, "podman"), fakePodman);
   chmodSync(join(bin, "podman"), 0o755);
+  // Docker only records its arguments and fails: the tests look at the command line alone.
+  writeFileSync(
+    join(bin, "docker"),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$FAKE_DOCKER_LOG"\nexit 1\n`,
+  );
+  chmodSync(join(bin, "docker"), 0o755);
   mkdirSync(join(root, "deps/node_modules/oxfmt/bin"), { recursive: true });
   writeFileSync(join(root, "deps/node_modules/oxfmt/bin/oxfmt"), fakeFormatter);
   const policies = join(root, "policies");
@@ -509,4 +521,74 @@ test("a format run that did not check every changeable file is unusable, never a
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /format check/);
+});
+
+// Orphaned verifier containers (design B): podman puts conmon in its own libpod-conmon scope, so a
+// container whose runner died (job kill, unit stop, OOM) kept running with no time limit. Each run
+// now carries its own deadline, enforced by conmon, a little after the runner's own timeout.
+test("every podman run carries its own deadline after the runner's timeout", (context) => {
+  const { run } = fixture(context);
+  const log = join(mkdtempSync(join(tmpdir(), "axiom-podman-log-")), "args.jsonl");
+  context.after(() => rmSync(dirname(log), { recursive: true, force: true }));
+  const result = run({ FAKE_PODMAN_LOG: log });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const calls = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const runs = calls.filter((args) => args[0] === "run");
+  assert.equal(runs.length, 2);
+  const deadlines = runs.map((args) => {
+    const at = args.indexOf("--timeout");
+    assert.ok(
+      at > 0 && at < args.indexOf(args.find((a) => a.includes("@sha256:"))),
+      args.join(" "),
+    );
+    return args[at + 1];
+  });
+  // Acceptance, then the candidate's own tests.
+  assert.deepEqual(deadlines, [
+    String(containerDeadlineSeconds(verifierTimeouts.acceptance)),
+    String(containerDeadlineSeconds(verifierTimeouts.candidateTests)),
+  ]);
+  assert.deepEqual(deadlines, ["125", "95"]);
+});
+
+test("a container is removed with SIGKILL at once, not after podman's 10 s stop wait", (context) => {
+  // Measured: `podman rm -f` on a container whose PID 1 ignores SIGTERM takes 10.2 s, longer than
+  // its 10 s removal timeout, and left the container "Stopping" (3 of 3); `-t 0` took 0.2 s.
+  const { run } = fixture(context);
+  const log = join(mkdtempSync(join(tmpdir(), "axiom-podman-log-")), "args.jsonl");
+  context.after(() => rmSync(dirname(log), { recursive: true, force: true }));
+  assert.equal(run({ FAKE_PODMAN_LOG: log }).status, 0);
+  const calls = readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const names = calls.filter((a) => a[0] === "run").map((a) => a[a.indexOf("--name") + 1]);
+  const removals = calls.filter((a) => a[0] === "rm");
+  assert.deepEqual(
+    removals,
+    names.map((name) => ["rm", "-f", "-t", "0", name]),
+  );
+});
+
+test("docker runs keep their command line (no podman-only deadline or stop flags)", (context) => {
+  const { run } = fixture(context);
+  const log = join(mkdtempSync(join(tmpdir(), "axiom-docker-log-")), "args.log");
+  context.after(() => rmSync(dirname(log), { recursive: true, force: true }));
+  const result = run({ AXIOM_CONTAINER_CLI: "docker", FAKE_DOCKER_LOG: log });
+  assert.equal(result.status, 2);
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  assert.ok(lines.some((line) => line.startsWith("run --rm --name axiom-verification-")));
+  assert.ok(lines.every((line) => !line.includes("--timeout") && !line.includes(" -t 0")));
+  assert.ok(lines.some((line) => /^rm -f axiom-verification-\S+$/.test(line)));
+});
+
+test("a run its container deadline stopped is unusable, never a pass, even with passing output", (context) => {
+  // A deadline stop exits 255 after a partial run; the results printed so far must not count.
+  const result = fixture(context).run({ FAKE_PODMAN_DEADLINE: "1" });
+  assert.equal(result.status, 2, result.stderr + result.stdout);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /Isolated node command failed/);
 });
