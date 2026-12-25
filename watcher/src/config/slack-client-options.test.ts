@@ -127,3 +127,26 @@ test("transport failures are retried twice within seconds, then reported", async
   assert.equal((state.error as { code?: string }).code, ErrorCode.RequestError);
   assert.equal(calls.length, 3);
 });
+
+test("after a transport failure the bot client fails the next calls at once, unsent", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = stubFetch(t, async () => {
+    throw new TypeError("fetch failed");
+  });
+  const client = createSlackWebClient("xoxb-test");
+  const first = settle(client.chat.postMessage({ channel: "C1", text: "hello" }));
+  await drive(t, first, 500, 10);
+  assert.equal((first.error as { code?: string }).code, ErrorCode.RequestError);
+  assert.equal(calls.length, 3);
+
+  for (const call of [
+    () => client.chat.postMessage({ channel: "C1", text: "again" }),
+    () => client.reactions.add({ channel: "C1", timestamp: "1.0", name: "white_check_mark" }),
+  ]) {
+    const state = settle(call());
+    await flush();
+    assert.equal(state.done, true, "the call waits instead of failing at once");
+    assert.equal((state.error as { code?: string }).code, ErrorCode.RequestError);
+  }
+  assert.equal(calls.length, 3, "a call inside the window reached the transport");
+});

@@ -21,6 +21,7 @@ import {
 } from "./runtime-config.ts";
 import { reconcileSlackStatusTransition } from "./reconcile-slack-status.ts";
 import { runWatcherPollingLoop } from "./polling-loop.ts";
+import { createWatcherPoll, POLL_FAILURE_RETRY_INTERVAL_MS } from "./watcher-poll.ts";
 import type { PullRequestMonitorState } from "./pull-request-monitors.ts";
 import { runOnce } from "./run-once.ts";
 import { createGitLabReconciliation } from "./gitlab-reconciliation.ts";
@@ -31,8 +32,6 @@ import { isUnavailableResponse, trackContact } from "./integration-contact.ts";
 import { createOpsAlertDelivery, opsAlertOptionsFromEnv } from "./ops-alert-delivery.ts";
 
 const rootDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const PERIODIC_MAINTENANCE_INTERVAL_MS = 30_000;
-const POLL_FAILURE_RETRY_INTERVAL_MS = 30_000;
 
 export async function requireSlackBotUserId(client: Pick<WebClient, "auth">): Promise<string> {
   const response = await client.auth.test();
@@ -132,7 +131,6 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
     },
   });
 
-  let nextPeriodicMaintenanceAt = 0;
   const pullRequestMonitorState: PullRequestMonitorState = new Map();
   let pendingPersistedTerminalTaskIds = new Set(
     store
@@ -188,26 +186,21 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
       ?.checkHostBoot()
       .catch(() => console.error("Host boot check for operational alerts failed"));
     await app.start();
-    await runWatcherPollingLoop(
-      async () => {
-        const runPeriodicMaintenance = performance.now() >= nextPeriodicMaintenanceAt;
-        if (runPeriodicMaintenance && reconcileGitLab) {
-          await tracked(
-            "GitLab",
-            reconcileGitLab,
-            gitLabContact,
-            "GitLab reconciliation cycle failed",
-          );
-          if (mirrorGitLab)
-            await tracked(
-              "Linear",
-              mirrorGitLab,
-              linearContact,
-              "GitLab Linear mirror cycle failed",
-            );
-          void verifyGitLab?.();
-          await opsAlerts?.cycle().catch(() => console.error("Operational alert cycle failed"));
-        }
+    const poll = createWatcherPoll({
+      maintenance: async () => {
+        if (!reconcileGitLab) return;
+        await tracked(
+          "GitLab",
+          reconcileGitLab,
+          gitLabContact,
+          "GitLab reconciliation cycle failed",
+        );
+        if (mirrorGitLab)
+          await tracked("Linear", mirrorGitLab, linearContact, "GitLab Linear mirror cycle failed");
+        void verifyGitLab?.();
+        await opsAlerts?.cycle().catch(() => console.error("Operational alert cycle failed"));
+      },
+      runOnce: async (runPeriodicMaintenance) => {
         const result = await runOnce({
           config: runtimeConfig,
           store,
@@ -218,13 +211,13 @@ export async function startWatcher(config: OrchestratorConfig): Promise<void> {
           pullRequestMonitorState,
         });
         if (runPeriodicMaintenance) {
-          nextPeriodicMaintenanceAt = performance.now() + PERIODIC_MAINTENANCE_INTERVAL_MS;
           pendingPersistedTerminalTaskIds = result.pendingPersistedTerminalTaskIds;
         }
       },
-      runtimeConfig.pollIntervalMs,
-      { failureRetryIntervalMs: POLL_FAILURE_RETRY_INTERVAL_MS },
-    );
+    });
+    await runWatcherPollingLoop(poll, runtimeConfig.pollIntervalMs, {
+      failureRetryIntervalMs: POLL_FAILURE_RETRY_INTERVAL_MS,
+    });
   } finally {
     await app.stop();
     database.close();

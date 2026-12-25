@@ -1,4 +1,10 @@
-import { WebClient, type WebClientOptions } from "@slack/web-api";
+import {
+  ErrorCode,
+  WebAPIRequestError,
+  WebClient,
+  type WebAPICallResult,
+  type WebClientOptions,
+} from "@slack/web-api";
 
 /**
  * Options for every Slack Web API client the Watcher builds (the bot client in start-watcher.ts
@@ -26,6 +32,55 @@ export function slackClientOptions(): WebClientOptions {
   };
 }
 
+/**
+ * After a call fails in transport (timeout or connection error, after its own retries), calls
+ * made in the next 20 s are not sent and fail at once with a WebAPIRequestError, so callers treat
+ * them as the transient failure they would most likely have been.
+ *
+ * Why: when Slack hangs, every call costs the full 31.5 s, and one Watcher poll can make many
+ * (one per pending ops alert or delivery), so a poll, and with it the Watcher's restart cycle,
+ * grew with the backlog. With this, a poll pays the timeout about once. Shorter than the 30 s
+ * before a failed poll is retried (watcher-poll.ts), so every retry sends a real request: a single
+ * slow call cannot fail three polls in a row by itself. 429s, HTTP and platform errors are fast
+ * already and do not start the window.
+ */
+export const SLACK_TRANSPORT_FAILURE_SKIP_MS = 20_000;
+
+export function skipCallsAfterTransportFailure<A extends unknown[], R>(
+  call: (...args: A) => Promise<R>,
+  now: () => number = () => performance.now(),
+): (...args: A) => Promise<R> {
+  let skipUntil = Number.NEGATIVE_INFINITY;
+  return async (...args) => {
+    if (now() < skipUntil) {
+      throw new WebAPIRequestError(
+        new Error("Slack request not sent: a request failed in transport less than 20 s ago"),
+      );
+    }
+    try {
+      return await call(...args);
+    } catch (error) {
+      if ((error as { code?: unknown } | undefined)?.code === ErrorCode.RequestError) {
+        skipUntil = now() + SLACK_TRANSPORT_FAILURE_SKIP_MS;
+      }
+      throw error;
+    }
+  };
+}
+
+// Every Web API method (chat.postMessage, ...) is bound to apiCall in the WebClient constructor,
+// so overriding it covers them all.
+class BotWebClient extends WebClient {
+  readonly #apiCall = skipCallsAfterTransportFailure(
+    (method: string, options?: Record<string, unknown>) => super.apiCall(method, options),
+  );
+
+  override apiCall(method: string, options?: Record<string, unknown>): Promise<WebAPICallResult> {
+    return this.#apiCall(method, options);
+  }
+}
+
+/** The Watcher's bot client (start-watcher.ts): the bounded options plus the transport skip. */
 export function createSlackWebClient(token: string): WebClient {
-  return new WebClient(token, slackClientOptions());
+  return new BotWebClient(token, slackClientOptions());
 }
