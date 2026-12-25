@@ -57,7 +57,7 @@ if (checkoutProblem) {
 const { createDatabase } = await import("../watcher/src/persistence/database.ts");
 const { getGitLabTaskEvents } = await import("../watcher/src/persistence/gitlab-journal.ts");
 const { deriveGitLabTaskState } = await import("../watcher/src/domain/gitlab-task-state.ts");
-const { gitLabLaunchReservedEvent, gitLabVerificationEvent } =
+const { conflictEvent, gitLabLaunchReservedEvent, gitLabVerificationEvent } =
   await import("../watcher/src/domain/gitlab-reconciliation.ts");
 
 function currentSlot() {
@@ -75,13 +75,15 @@ function currentSlot() {
     if (!launch) return undefined;
     const attempt = JSON.parse(launch.body)[1];
     const verified = events.some((event) => {
+      if (event.type === conflictEvent)
+        return JSON.stringify(JSON.parse(event.body).slot) === launch.body;
       if (event.type !== gitLabVerificationEvent) return false;
       const receipt = JSON.parse(event.body ?? "null");
       return receipt?.generation === requirement.generation && receipt?.attempt === attempt;
     });
     // A head that already has a verdict is not a new candidate for this attempt.
     const verifiedHeads = events
-      .filter((event) => event.type === gitLabVerificationEvent)
+      .filter((event) => event.type === gitLabVerificationEvent || event.type === conflictEvent)
       .map((event) => JSON.parse(event.body ?? "null")?.head);
     return verified ? undefined : { requirement, attempt, verifiedHeads };
   } finally {

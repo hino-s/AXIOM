@@ -134,12 +134,14 @@ export function createGitLabLinearMirror(
           .join("\n");
       const delivered = await reply(
         identifier,
-        [
-          "Independent verification failed for `" + failure.head + "`.",
-          "Expected\n\n" + format(failure.failure.expected),
-          "Observed\n\n" + format(failure.failure.observed),
-          "Reproduce\n\n" + format(failure.failure.reproduce),
-        ].join("\n\n"),
+        failure.conflict
+          ? `候補が main と競合しました。最新の main を基に再実装してください。\n\n競合ファイル: ${failure.conflict.files.join("、")}\n\n新しいベース: \`${failure.conflict.base}\``
+          : [
+              "候補 `" + failure.head + "` は独立検証で不合格になりました。",
+              "期待値\n\n" + format(failure.failure.expected),
+              "実際の結果\n\n" + format(failure.failure.observed),
+              "再現手順\n\n" + format(failure.failure.reproduce),
+            ].join("\n\n"),
         {
           apiKey: token,
           idempotencyKey: "gitlab-retry:" + JSON.stringify([instance, taskId, key]),

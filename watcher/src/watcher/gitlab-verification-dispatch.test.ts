@@ -1,12 +1,19 @@
+import { createGitLabLinearMirror } from "./gitlab-linear-mirror.ts";
+import { deriveTaskOpsAlerts } from "../domain/ops-alerts.ts";
+import { checkTaskInvariants } from "../domain/journal-invariants.ts";
+
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { gitLabVerificationEvent } from "../domain/gitlab-reconciliation.ts";
+import {
+  gitLabVerificationEvent,
+  parseGitLabRequirement,
+} from "../domain/gitlab-reconciliation.ts";
 import { createDatabase } from "../persistence/database.ts";
-import { reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
+import { gitLabLaunchIsCurrent, reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import {
   createGitLabVerificationDispatch,
@@ -209,3 +216,120 @@ test("dispatch configuration must name an absolute verifier and the dedicated Li
     }),
   );
 });
+
+for (const reason of ["conflict", "unexpected", "out-of-scope", "invalid"])
+  test("再構成の拒否 " + reason, async (context) => {
+    const { store, database } = await fixture(context);
+    const env = {
+      WATCHER_GITLAB_INSTANCE: instance,
+      WATCHER_GITLAB_VERIFIER_SCRIPT: "/verify",
+      WATCHER_GITLAB_REBASE_SCRIPT: "/rebase",
+      WATCHER_GITLAB_LINEAR_VERIFY_STATUS: "Review",
+      WATCHER_GITLAB_LINEAR_RETRY_STATUS: "Rework",
+      WATCHER_GITLAB_LINEAR_MIRROR_TEAM: "T",
+      WATCHER_GITLAB_LINEAR_MIRROR_TOKEN: "token",
+    };
+    let current = "Review";
+    const nodes = ["Review", "Rework"].map((id) => ({ id, name: id, type: "started" }));
+    const request = (async (_token: string, _query: string, variables: { stateId?: string }) => {
+      if (variables.stateId) {
+        current = variables.stateId;
+        return { issueUpdate: { success: true } };
+      }
+      return {
+        issue: {
+          id: "I",
+          identifier: "ENG-1",
+          state: { id: current, name: current, type: "started" },
+          team: { id: "T", states: { nodes } },
+        },
+      };
+    }) as never;
+    const comments: string[] = [];
+    const mirror = createGitLabLinearMirror(
+      store,
+      env,
+      request,
+      () => {},
+      async (_, body) => {
+        comments.push(body);
+        return true;
+      },
+    )!;
+    const base = "a".repeat(40);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      assert.equal(reserveGitLabLaunch(database.db, taskId), attempt);
+      const requirement = parseGitLabRequirement(
+        JSON.parse(store.getGitLabTaskEvents(taskId)[0].body!),
+      );
+      assert.ok(gitLabLaunchIsCurrent(database.db, requirement, attempt, "f".repeat(40)));
+      if (attempt > 1)
+        assert.equal(
+          gitLabLaunchIsCurrent(database.db, requirement, attempt, "1".repeat(40)),
+          false,
+        );
+      current = "Review";
+      const output =
+        reason === "invalid"
+          ? "conflict"
+          : JSON.stringify({
+              taskId,
+              reason,
+              head: String(attempt).repeat(40),
+              base,
+              files: ["src/a.ts"],
+              slot: [1, attempt],
+            });
+      const dispatch = createGitLabVerificationDispatch(
+        store,
+        env,
+        request,
+        async (script) => (script === "/verify" ? 4 : { code: 5, stdout: output }),
+        undefined,
+        () => {},
+      )!;
+      await dispatch();
+      await dispatch();
+      await mirror();
+      await mirror();
+      const events = store.getGitLabTaskEvents(taskId);
+      assert.deepEqual(checkTaskInvariants(events), []);
+      const alerts = deriveTaskOpsAlerts(
+        { id: taskId, issueIdentifier: "ENG-1", terminal: false },
+        store.getEventsOfTypes(taskId, [
+          gitLabCandidateRebasedEvent,
+          "gitlab_rebase_conflict_rework",
+        ]),
+        { now: new Date(), stallAfterMs: 100000, nonConcludingDispatchLimit: 3 },
+      );
+      const retry = reason === "conflict" && attempt < 3;
+      assert.equal(
+        alerts.some((a) => a.kind === "candidate-rebase-refused"),
+        !retry,
+      );
+      assert.equal(
+        events.filter((e) => e.type === "gitlab_rebase_conflict_rework").length,
+        comments.length,
+      );
+      if (!retry) {
+        assert.equal(current, "Review");
+        break;
+      }
+      assert.equal(gitLabLaunchIsCurrent(database.db, requirement, attempt), false);
+      const last = events.findLast((e) => e.type === "gitlab_rebase_conflict_rework")!;
+      assert.deepEqual(JSON.parse(last.body!), {
+        slot: [1, attempt],
+        base,
+        files: ["src/a.ts"],
+        head: String(attempt).repeat(40),
+      });
+      assert.equal(
+        checkTaskInvariants([...events, { ...last, id: last.id + 100 }]).at(-1)?.invariant,
+        "conflict-rework",
+      );
+      assert.equal(current, "Rework");
+      assert.equal(comments.length, attempt);
+      assert.match(comments.at(-1)!, /競合/);
+      assert.ok(comments.at(-1)!.includes(base) && comments.at(-1)!.includes("src/a.ts"));
+    }
+  });

@@ -1,5 +1,6 @@
 import type { TaskEvent } from "./task.ts";
 import {
+  conflictEvent,
   gitLabImplementationBudget,
   gitLabIntentEvent,
   gitLabObservationEvent,
@@ -47,15 +48,43 @@ function latestGitLabEvidence(events: TaskEvent[]) {
   return { requirement, verification };
 }
 
+interface Conflict {
+  slot: [number, number];
+  files: string[];
+  base: string;
+  head: string;
+}
+
+export function conflicts(events: TaskEvent[], generation: number): Conflict[] {
+  return events
+    .filter((e) => e.type === conflictEvent)
+    .map((e) => JSON.parse(e.body!) as Conflict)
+    .filter((c) => c.slot[0] === generation);
+}
+
 export function pendingGitLabRetry(events: TaskEvent[]) {
   const latest = latestGitLabEvidence(events);
-  const receipt = latest?.verification;
+  if (!latest) return undefined;
+  const receipt = latest.verification;
+  const { generation, instance } = latest.requirement;
+  const retries = conflicts(events, generation);
+  const conflict = retries.at(-1);
+  if (conflict && conflict.slot[1] > (receipt?.attempt ?? 0)) {
+    const attempt = conflict.slot[1];
+    return {
+      instance,
+      generation,
+      attempt,
+      conflict,
+      retryKey: JSON.stringify([generation, attempt + 1, conflict.head]),
+    };
+  }
   if (
     receipt?.verification !== "failed" ||
     !receipt.failure ||
     receipt.attempt === undefined ||
     receipt.generation === undefined ||
-    receipt.attempt >= gitLabImplementationBudget
+    receipt.attempt >= gitLabImplementationBudget + retries.length
   )
     return undefined;
   return {
@@ -73,9 +102,13 @@ export function deriveGitLabTaskState(events: TaskEvent[]): GitLabTaskState | un
   const { requirement, verification } = latest;
   if (!verification) return { state: "awaiting-verification", requirement };
   if (verification.verification === "failed") {
+    const attempt = verification.attempt;
+    const priorConflicts = conflicts(events, requirement.generation).filter(
+      (c) => c.slot[1] < (attempt ?? 0),
+    );
     return {
       state:
-        verification.attempt === gitLabImplementationBudget
+        attempt !== undefined && attempt >= gitLabImplementationBudget + priorConflicts.length
           ? "implementation-budget-exhausted"
           : "awaiting-verification",
       requirement,

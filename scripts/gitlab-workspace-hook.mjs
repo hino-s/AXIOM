@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
+import { resetConflictWorkspace } from "./verification/rebase.mjs";
 import { injectFirstCandidate } from "./verification/fault-injection.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 import { gitLabEnvFor, readBindingFile } from "../watcher/src/config/gitlab-binding.ts";
@@ -21,7 +22,7 @@ const instance = new URL(env.AXIOM_GITLAB_INSTANCE ?? "");
 const { AXIOM_GITLAB_PROJECT_PATH: projectPath, AXIOM_POLICY_DIR: policyDirectory } = env;
 const tokenFile = env.AXIOM_GITLAB_IMPLEMENTER_TOKEN_FILE;
 if (
-  !["clone", "submit"].includes(action) ||
+  !["clone", "submit", "rework"].includes(action) ||
   (instance.protocol !== "https:" && instance.origin !== "http://127.0.0.1:8929") ||
   !/^[\w.-]+\/[\w.-]+$/.test(projectPath ?? "") ||
   !/^[A-Z][A-Z0-9]*-[0-9]+$/.test(identifier) ||
@@ -47,6 +48,21 @@ if (action === "clone") {
 }
 
 const policy = loadPolicy(join(policyDirectory, identifier + ".json"));
+if (action === "rework") {
+  authenticated([
+    "fetch",
+    "--quiet",
+    "--no-tags",
+    remote,
+    `+refs/heads/${policy.target}:refs/remotes/origin/${policy.target}`,
+  ]);
+  resetConflictWorkspace({
+    git,
+    base: process.argv[3],
+    target: git(["rev-parse", `origin/${policy.target}`]).trim(),
+  });
+  process.exit(0);
+}
 // Publish only a handed-off candidate (see verification/handoff.mjs). Checked before touching git so
 // an interrupted or failed run leaves the workspace exactly as the agent left it.
 const handoffState = await fetchIssueState(identifier, { apiKey: env.LINEAR_API_KEY });

@@ -1,5 +1,6 @@
 import type { TaskEvent } from "./task.ts";
 import {
+  conflictEvent,
   gitLabLaunchRecoveredEvent,
   gitLabObservationEvent,
   gitLabRequirementEvent,
@@ -170,6 +171,10 @@ export function deriveTaskOpsAlerts(
           `:hourglass: *${id} 検証が判定に至りません* — 判定なしの検証ジョブが ${nonConcluding.length} 回続いています（終了コード ${nonConcluding.map((e) => (parse(e.body) as { exitCode?: number }).exitCode).join(", ")}）。`,
         );
       }
+    } else if (event.type === conflictEvent) {
+      nonConcluding = [];
+      refusedReported = false;
+      unusableReported = false;
     } else if (event.type === candidateRebasedEvent) {
       const exitCode = (parse(event.body) as { exitCode?: unknown } | null)?.exitCode;
       if (exitCode === 0) {

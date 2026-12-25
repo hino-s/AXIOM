@@ -10,7 +10,7 @@ import {
   serviceOfTask,
 } from "../watcher/src/config/gitlab-binding.ts";
 import { loadPolicy } from "./verification/policy.mjs";
-import { rebaseCandidate } from "./verification/rebase.mjs";
+import { rebaseCandidate, rebaseRefusal } from "./verification/rebase.mjs";
 
 // Re-bases the handed-off candidate of one GitLab-bound task after its target branch advanced
 // (the gate reports unexpected-parent and never merges it). Started by the Watcher when the
@@ -39,7 +39,7 @@ if (
 const { createDatabase } = await import("../watcher/src/persistence/database.ts");
 const { getGitLabTaskEvents } = await import("../watcher/src/persistence/gitlab-journal.ts");
 const { deriveGitLabTaskState } = await import("../watcher/src/domain/gitlab-task-state.ts");
-const { gitLabLaunchReservedEvent, gitLabVerificationEvent } =
+const { conflictEvent, gitLabLaunchReservedEvent, gitLabVerificationEvent } =
   await import("../watcher/src/domain/gitlab-reconciliation.ts");
 
 function pendingSlot() {
@@ -57,6 +57,8 @@ function pendingSlot() {
     if (!launch) return undefined;
     const attempt = JSON.parse(launch.body)[1];
     const verified = events.some((event) => {
+      if (event.type === conflictEvent)
+        return JSON.stringify(JSON.parse(event.body).slot) === launch.body;
       if (event.type !== gitLabVerificationEvent) return false;
       const receipt = JSON.parse(event.body ?? "null");
       return receipt?.generation === generation && receipt?.attempt === attempt;
@@ -115,7 +117,8 @@ try {
     message: `${identifier}: autonomous candidate\n\nRebased-from: ${head}\nAttempt: ${slot.requirement.generation}/${slot.attempt}`,
   });
   if (result.status === "not-stale") done({ rebased: false, reason: "not stale", head });
-  if (result.status !== "rebased") done({ rebased: false, reason: result.status, head }, 5);
+  if (result.status !== "rebased")
+    done(rebaseRefusal(result, head, [slot.requirement.generation, slot.attempt]), 5);
   git([
     "-c",
     header,

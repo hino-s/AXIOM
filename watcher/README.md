@@ -262,3 +262,7 @@ and must not conflict with built-in commands.
 
 Put larger command implementations in the gitignored root `commands/` directory and import them
 from `config.ts`.
+
+### 候補のリベース競合
+
+検証ジョブが終了コード 4 を返し、再構成が終了コード 5 と構造化された競合情報を返すと、Watcher はチケットごとに最大 2 回、Linear の通常の再試行経路で Rework に戻します。競合した旧 SHA は検証対象から除外します。次の起動では最新の main に作業ツリーを戻し、未追跡の作業ファイルも削除します。競合回数は journal の `gitlab_rebase_conflict_rework` で確認できます。[設計と手動対応の条件](../docs/design-rebase-conflict-rework.md)

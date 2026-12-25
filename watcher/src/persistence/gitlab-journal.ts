@@ -1,5 +1,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
+  conflictEvent,
+  gitLabImplementationBudget,
   gitLabIntentEvent,
   gitLabLinearMirroredEvent,
   gitLabLaunchReservedEvent,
@@ -14,7 +16,11 @@ import {
   type GitLabReceipt,
   type GitLabRequirement,
 } from "../domain/gitlab-reconciliation.ts";
-import { deriveGitLabTaskState, pendingGitLabRetry } from "../domain/gitlab-task-state.ts";
+import {
+  conflicts,
+  deriveGitLabTaskState,
+  pendingGitLabRetry,
+} from "../domain/gitlab-task-state.ts";
 import type { TaskEvent } from "../domain/task.ts";
 import type { WatcherDatabase } from "./database.ts";
 import { services, taskEvents, tasks } from "./schema.ts";
@@ -42,6 +48,14 @@ export function recordGitLabReceipt(db: WatcherDatabase, receipt: GitLabReceipt)
         ) {
           throw new Error("GitLab receipt does not match the registered requirement");
         }
+        const events = getGitLabTaskEvents(tx, receipt.taskId);
+        const retries = conflicts(events, requirement.generation);
+        if (
+          receipt.attempt !== undefined &&
+          (receipt.attempt > gitLabImplementationBudget + retries.length ||
+            retries.some((c) => c.slot[1] === receipt.attempt || c.head === receipt.head))
+        )
+          throw new Error("Invalid GitLab implementation attempt");
         const conflictingAttempt = tx
           .select({ id: taskEvents.id })
           .from(taskEvents)
@@ -348,6 +362,7 @@ export function gitLabLaunchIsCurrent(
   db: WatcherDatabase,
   requirement: GitLabRequirement,
   attempt: number,
+  head?: string,
 ): boolean {
   const events = getGitLabTaskEvents(db, requirement.taskId);
   const state = deriveGitLabTaskState(events);
@@ -360,6 +375,12 @@ export function gitLabLaunchIsCurrent(
     active.mrIid !== requirement.mrIid ||
     active.policyVersion !== requirement.policyVersion ||
     active.target !== requirement.target
+  )
+    return false;
+  const retries = conflicts(events, active.generation);
+  if (
+    attempt > gitLabImplementationBudget + retries.length ||
+    retries.some((c) => c.slot[1] === attempt || c.head === head)
   )
     return false;
   const latestLaunch = events.findLast(
@@ -400,6 +421,7 @@ export function getGitLabTaskEvents(
         taskId === undefined ? undefined : eq(taskEvents.taskId, taskId),
         inArray(taskEvents.type, [
           gitLabRequirementEvent,
+          conflictEvent,
           gitLabVerificationEvent,
           gitLabIntentEvent,
           gitLabObservationEvent,

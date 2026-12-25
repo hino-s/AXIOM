@@ -38,8 +38,8 @@ export function rebaseCandidate({ repository, head, target, paths, message }) {
       return undefined;
     }
   };
-  if (paths.some((path) => blob(parent, path) !== blob(target, path)))
-    return { status: "conflict" };
+  const files = paths.filter((path) => blob(parent, path) !== blob(target, path));
+  if (files.length) return { status: "conflict", files, base: target };
 
   const scratch = mkdtempSync(join(tmpdir(), "axiom-rebase-"));
   try {
@@ -66,4 +66,26 @@ export function rebaseCandidate({ repository, head, target, paths, message }) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+export function resetConflictWorkspace({ git, base, target }) {
+  if (!/^[0-9a-f]{40}$/.test(base) || !/^[0-9a-f]{40}$/.test(target))
+    throw new Error("ベース SHA が不正です");
+  git(["merge-base", "--is-ancestor", base, target]);
+  for (const entry of [".agents", ".codex"]) {
+    if (git(["ls-tree", "--name-only", target, "--", entry]).trim())
+      throw new Error("対象ブランチに禁止された設定があります");
+  }
+  git(["reset", "--hard", target]);
+  git(["clean", "-fd"]);
+}
+
+export function rebaseRefusal(result, head, slot) {
+  return {
+    rebased: false,
+    reason: result.status,
+    head,
+    slot,
+    ...(result.status === "conflict" ? { files: result.files, base: result.base } : {}),
+  };
 }
