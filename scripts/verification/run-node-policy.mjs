@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { loadPolicy } from "./policy.mjs";
-import { verifierTimeouts } from "./time-budget.mjs";
+import { containerDeadlineSeconds, verifierTimeouts } from "./time-budget.mjs";
 
 // Independent verification for `node-test` policies. The candidate's files are read from Git
 // objects, staged with the verifier's protected acceptance test, and executed in a container
@@ -73,12 +73,17 @@ const limit = (text, size = 900) => (text.length > size ? text.slice(0, size - 1
 
 // `directory` is the staged tree mounted at /trial (the candidate's, or the base's). Every call
 // names its timeout from time-budget.mjs, which keeps their sum under the runner timeout.
+// Podman runs also get their own deadline (`--timeout`, enforced by conmon outside this process
+// tree), so a container never outlives a runner that was killed; the removal skips podman's 10 s
+// SIGTERM wait, which PID-1 node ignores and which exceeded the removal timeout.
 function execute(args, timeout, directory = stage) {
   const name = `axiom-verification-${randomUUID()}`;
   const mount =
     cli === "podman"
       ? ["--volume", `${directory}:/trial:ro,Z`]
       : ["--mount", `type=bind,source=${directory},target=/trial,readonly`];
+  const deadline = cli === "podman" ? ["--timeout", String(containerDeadlineSeconds(timeout))] : [];
+  const stopAtOnce = cli === "podman" ? ["-t", "0"] : [];
   try {
     const stdout = execFileSync(
       cli,
@@ -87,6 +92,7 @@ function execute(args, timeout, directory = stage) {
         "--rm",
         "--name",
         name,
+        ...deadline,
         "--network",
         "none",
         "--read-only",
@@ -132,7 +138,7 @@ function execute(args, timeout, directory = stage) {
     throw new Error("Isolated node command failed");
   } finally {
     try {
-      execFileSync(cli, ["rm", "-f", name], {
+      execFileSync(cli, ["rm", "-f", ...stopAtOnce, name], {
         stdio: "ignore",
         timeout: verifierTimeouts.containerRemoval,
       });

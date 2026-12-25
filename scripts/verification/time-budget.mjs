@@ -12,6 +12,14 @@
 //   job (gitlab-verification-job.mjs): 3 sequential GitLab reads of 10 s (30 s) + fetch 60 s
 //     + runner 620 s + gate 120 s = 830 s, 70 s under the Watcher's 900 s
 // The Watcher suite takes about 30 s inside the verifier container.
+//
+// Container deadlines: each `podman run` also gets `--timeout` = its run's timeout + 5 s
+// (containerDeadlineSeconds). conmon enforces it, and conmon runs in its own libpod-conmon scope,
+// so the container stops and `--rm` removes it even when the runner, the job or the Watcher unit
+// was killed first (measured, design B). It adds nothing to the sums above: the runner's own
+// timeout fires 5 s earlier, the podman CLI exits on that SIGTERM at once, and the removal
+// (`podman rm -f -t 0`, SIGKILL without podman's 10 s stop wait) ends the container. No verifier
+// container outlives 245 s.
 export const watcherJobLimit = 900_000;
 
 export const verifierTimeouts = {
@@ -25,6 +33,13 @@ export const verifierTimeouts = {
 };
 
 export const runnerTimeout = 620_000;
+
+export const containerDeadlineMargin = 5_000;
+
+/** `podman run --timeout` (whole seconds) for a run whose runner timeout is `timeout` ms. */
+export function containerDeadlineSeconds(timeout) {
+  return Math.ceil((timeout + containerDeadlineMargin) / 1_000);
+}
 
 export const jobSteps = {
   gitLabRequest: 10_000,
