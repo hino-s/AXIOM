@@ -211,8 +211,9 @@ export class WatcherStore {
     return hasTaskEventOfType(this.db, type, body);
   }
 
-  getEventsOfTypes(taskId: string, types: string[]): TaskEvent[] {
-    return getTaskEventsOfTypes(this.db, taskId, types);
+  /** Events of the given types in id order; only those with id > `afterId` when given. */
+  getEventsOfTypes(taskId: string, types: string[], afterId = 0): TaskEvent[] {
+    return getTaskEventsOfTypes(this.db, taskId, types, afterId);
   }
 
   getLatestJournalEvent(): { id: number; createdAt: string } | undefined {

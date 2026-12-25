@@ -388,6 +388,13 @@ export interface PendingIntegrationAlerts {
   byName: Map<string, OpsAlert[]>;
   /** Alerts given up because they could not be posted within `maxAgeMs`. */
   expired: OpsAlert[];
+  /**
+   * Highest row id such that this row and every earlier one given will never yield an alert
+   * again: malformed, or older than `maxAgeMs` and posted, superseded or (now) expired. The
+   * caller passes only later rows next time, so the work per cycle does not grow with the
+   * journal's lifetime. 0 when the first row is still live.
+   */
+  retiredThroughId: number;
 }
 
 /**
@@ -399,27 +406,40 @@ export interface PendingIntegrationAlerts {
  */
 export function derivePendingIntegrationAlerts(
   serviceTaskId: string,
-  events: Array<Pick<TaskEvent, "body">>,
+  events: Array<Pick<TaskEvent, "id" | "body">>,
   options: { now: Date; maxAgeMs: number; posted: (key: string) => boolean },
 ): PendingIntegrationAlerts {
-  const changes = events.flatMap((event) => parseIntegrationHealthChange(event) ?? []);
   const byName = new Map<string, OpsAlert[]>();
   const expired: OpsAlert[] = [];
-  for (const change of changes) {
+  let retiredThroughId = 0;
+  let contiguous = true;
+  const settle = (id: number, retired: boolean) => {
+    if (retired && contiguous) retiredThroughId = id;
+    else contiguous = false;
+  };
+  for (const event of events) {
+    const change = parseIntegrationHealthChange(event);
+    if (!change) {
+      settle(event.id, true);
+      continue;
+    }
+    const old = options.now.getTime() - Date.parse(change.at) > options.maxAgeMs;
+    // An old row is posted, superseded, or expired (reported below) for good: retire it.
+    settle(event.id, old);
     const alert = integrationHealthAlert(serviceTaskId, change);
-    if (options.posted(alert.key)) continue;
     if (
-      change.state === "down" &&
-      options.posted(integrationHealthAlert(serviceTaskId, { ...change, state: "up" }).key)
+      options.posted(alert.key) ||
+      (change.state === "down" &&
+        options.posted(integrationHealthAlert(serviceTaskId, { ...change, state: "up" }).key))
     )
       continue;
-    if (options.now.getTime() - Date.parse(change.at) > options.maxAgeMs) {
+    if (old) {
       expired.push(alert);
       continue;
     }
     byName.set(change.name, [...(byName.get(change.name) ?? []), alert]);
   }
-  return { byName, expired };
+  return { byName, expired, retiredThroughId };
 }
 
 export interface BoundaryGateState {

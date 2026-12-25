@@ -339,6 +339,7 @@ test("an outage restored from the journal is not reported down again and its rec
 test("pending integration alerts skip posted ones, superseded downs and expire after the limit", () => {
   const day = 24 * 60 * 60_000;
   const rows = [
+    { ...event(integrationHealthEvent, {}, 0), body: "not json" },
     healthRow({
       name: "GitLab",
       state: "down",
@@ -400,6 +401,19 @@ test("pending integration alerts skip posted ones, superseded downs and expire a
     ],
   );
   assert.match(pending.byName.get("GitLab")![0]!.text, /4 回連続で失敗/);
+  // The malformed row and the three old ones (superseded, posted, expired) before the first live
+  // row are retired; the live rows after them are not.
+  assert.equal(pending.retiredThroughId, rows[3]!.id);
+  const later = derivePendingIntegrationAlerts("svc", rows.slice(4), {
+    now: new Date("2026-12-21T08:45:00.000Z"),
+    maxAgeMs: day,
+    posted: (key) => posted.has(key),
+  });
+  assert.deepEqual(
+    [[...later.byName.keys()], later.expired.length],
+    [["GitLab", "Linear"], 0],
+    "reading only the rows after the retired ones yields the same pending alerts",
+  );
 });
 
 // A journalled Codex account-quota pause (watcher/src/watcher/codex-quota-pause.ts). The type is

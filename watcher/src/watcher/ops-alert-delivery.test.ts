@@ -66,12 +66,15 @@ async function fixture(context: TestContext) {
   store.setParentMessage(taskId, "C-task", "111.1", "{}");
   store.recordGitLabRequirement({ kind: "requirement", ...binding, generation: 1 });
   const posts: Array<Record<string, unknown>> = [];
+  let attempts = 0;
   let failNext = false;
   let slackDown = false;
+  let reject = (_message: Record<string, unknown>) => false;
   const slack = {
     chat: {
       postMessage: async (message: Record<string, unknown>) => {
-        if (slackDown) throw new Error("slack down");
+        attempts++;
+        if (slackDown || reject(message)) throw new Error("slack down");
         if (failNext) {
           failNext = false;
           throw new Error("slack down");
@@ -108,6 +111,10 @@ async function fixture(context: TestContext) {
     reports,
     failSlackOnce: () => (failNext = true),
     setSlackDown: (value: boolean) => (slackDown = value),
+    /** Rejects the posts the predicate matches, until replaced. */
+    setReject: (predicate: (message: Record<string, unknown>) => boolean) => (reject = predicate),
+    /** Every postMessage call, accepted or not. */
+    attempts: () => attempts,
     setNow: (iso: string) => (now = new Date(iso)),
     setBoot: (value: typeof boot) => (boot = value),
     setGate: (value: BoundaryGateState | undefined) => (gate = value),
@@ -287,6 +294,169 @@ test("an integration alert not posted within 24 hours is given up and reported o
   assert.equal(texts.length, 1, "the recovery is fresh and still posted");
   assert.match(texts[0]!, /GitLab への接続が回復しました/);
   assert.equal(expired().length, 1);
+});
+
+test("an integration alert whose journal row cannot be written is posted directly, once", async (t) => {
+  const { store, delivery, posts, reports } = await fixture(t);
+  const addEvent = store.addEvent.bind(store);
+  t.mock.method(store, "addEvent", (event: Parameters<typeof addEvent>[0]) => {
+    if (event.type === "integration_health") throw new Error("disk full");
+    return addEvent(event);
+  });
+  for (let i = 0; i < 3; i++) await delivery.integration("GitLab", false);
+  assert.equal(posts.length, 1);
+  assert.match(String(posts[0]!.text), /GitLab への接続に 3 回連続で失敗/);
+  assert.equal(reports.filter((r) => /could not be journalled: GitLab down/.test(r)).length, 1);
+  await delivery.cycle();
+  await delivery.cycle();
+  await delivery.integration("GitLab", false);
+  assert.equal(posts.length, 1, "no later cycle posts it a second time");
+  assert.equal(store.countEvents(serviceTaskId, "integration_health"), 0);
+  assert.equal(store.countEvents(serviceTaskId, opsAlertEvent), 1);
+});
+
+test("a journal read error while deriving integration alerts is logged and does not stop the loop", async (t) => {
+  const { store, delivery, posts, reports } = await fixture(t);
+  await delivery.cycle();
+  const read = store.getEventsOfTypes.bind(store);
+  const broken = t.mock.method(
+    store,
+    "getEventsOfTypes",
+    (id: string, types: string[], afterId?: number) => {
+      if (types.includes("integration_health")) throw new Error("database is locked");
+      return read(id, types, afterId);
+    },
+  );
+  for (let i = 0; i < 3; i++) await delivery.integration("GitLab", false);
+  store.addEvent({
+    taskId,
+    type: "gitlab_candidate_rebased",
+    actor: "watcher",
+    body: JSON.stringify({ slot: [1, 1], exitCode: 5 }),
+  });
+  await delivery.cycle();
+  const derivationErrors = () =>
+    reports.filter((r) => /Integration alerts could not be derived/.test(r)).length;
+  assert.equal(derivationErrors(), 2, "once from integration(), once from cycle()");
+  assert.deepEqual(
+    integrationTexts(posts).map((text) => /再構成を拒否/.test(text)),
+    [true],
+    "task alerts of the same cycle still go out",
+  );
+  broken.mock.restore();
+  await delivery.cycle();
+  assert.equal(posts.length, 2, "the journalled down alert goes out once reads work again");
+  assert.match(String(posts[1]!.text), /GitLab への接続に 3 回連続で失敗/);
+});
+
+test("a failing post for one integration does not hold back another integration's alerts", async (t) => {
+  const { delivery, posts, setSlackDown, setReject } = await fixture(t);
+  setSlackDown(true);
+  for (let i = 0; i < 3; i++) await delivery.integration("GitLab", false);
+  for (let i = 0; i < 3; i++) await delivery.integration("Linear", false);
+  await delivery.integration("Linear", true);
+  await delivery.cycle();
+  setSlackDown(false);
+  setReject((message) => /GitLab/.test(String(message.text)));
+  await delivery.cycle();
+  const texts = integrationTexts(posts);
+  assert.equal(texts.length, 2, "GitLab (first in the journal) fails, Linear still goes out");
+  assert.match(texts[0]!, /Linear への接続に 3 回連続で失敗/);
+  assert.match(texts[1]!, /Linear への接続が回復しました/);
+  setReject(() => false);
+  await delivery.cycle();
+  await delivery.cycle();
+  assert.equal(posts.length, 3);
+  assert.match(String(posts[2]!.text), /GitLab への接続に 3 回連続で失敗/);
+});
+
+test("a flapping integration (down, up, down, up at 30 s spacing) is reported once per transition", async (t) => {
+  const { store, delivery, posts, setNow } = await fixture(t);
+  let ms = Date.parse("2026-12-21T09:00:00.000Z");
+  for (const ok of [false, false, false, true, false, false, false, true]) {
+    setNow(new Date(ms).toISOString());
+    await delivery.integration("GitLab", ok);
+    await delivery.cycle();
+    ms += 30_000;
+  }
+  await delivery.cycle();
+  const texts = integrationTexts(posts);
+  assert.equal(texts.length, 4);
+  assert.match(texts[0]!, /GitLab への接続に 3 回連続で失敗/);
+  assert.match(texts[1]!, /回復しました\*（2026-12-21T09:01:00\.000Z から停止）/);
+  assert.match(texts[2]!, /GitLab への接続に 3 回連続で失敗/);
+  assert.match(texts[3]!, /回復しました\*（2026-12-21T09:03:00\.000Z から停止）/);
+  assert.equal(store.countEvents(serviceTaskId, "integration_health"), 4);
+  assert.equal(store.countEvents(serviceTaskId, opsAlertEvent), 4, "four distinct keys");
+});
+
+test("a failed integration post is attempted at most once per maintenance window", async (t) => {
+  const { delivery, posts, setSlackDown, attempts } = await fixture(t);
+  setSlackDown(true);
+  // One window: both integration cycles, then the alert cycle (start-watcher.ts order).
+  for (let i = 0; i < 3; i++) await delivery.integration("GitLab", false);
+  assert.equal(attempts(), 1);
+  for (let i = 0; i < 3; i++) await delivery.integration("Linear", false);
+  assert.equal(attempts(), 2, "GitLab already failed in this window and is not retried");
+  await delivery.cycle();
+  assert.equal(attempts(), 2, "the alert cycle retries neither in the same window");
+  // Next window: no transition, so only the alert cycle posts: one attempt per integration.
+  await delivery.integration("GitLab", false);
+  await delivery.integration("Linear", false);
+  await delivery.cycle();
+  assert.equal(attempts(), 4);
+  setSlackDown(false);
+  await delivery.cycle();
+  assert.equal(attempts(), 6);
+  assert.equal(posts.length, 2);
+});
+
+test("integration rows older than 24 hours are read once, then no longer on every cycle", async (t) => {
+  const { store, delivery, posts, reports, setNow } = await fixture(t);
+  const old = "2026-12-19T09:00:00.000Z";
+  for (let i = 0; i < 20; i++) {
+    const since = new Date(Date.parse(old) + i * 60_000).toISOString();
+    for (const state of ["down", "up"] as const)
+      store.addEvent({
+        taskId: serviceTaskId,
+        type: "integration_health",
+        actor: "watcher",
+        body: JSON.stringify({ name: "GitLab", state, since, at: since, failures: 3 }),
+      });
+    // Half of the outages were posted at the time, half never were.
+    if (i % 2 === 0)
+      store.addEvent({
+        taskId: serviceTaskId,
+        type: opsAlertEvent,
+        actor: "watcher",
+        body: `integration-recovered:${serviceTaskId}:GitLab:${since}`,
+      });
+  }
+  const read = store.getEventsOfTypes.bind(store);
+  const rowsRead: number[] = [];
+  t.mock.method(store, "getEventsOfTypes", (id: string, types: string[], afterId?: number) => {
+    const rows = read(id, types, afterId);
+    if (types.includes("integration_health")) rowsRead.push(rows.length);
+    return rows;
+  });
+  const expired = () => reports.filter((r) => /expired/.test(r)).length;
+  await delivery.cycle();
+  await delivery.cycle();
+  assert.deepEqual(rowsRead, [40, 0]);
+  assert.equal(expired(), 20, "the 10 unposted outages: a down and an up each, reported once");
+  assert.equal(posts.length, 0);
+
+  rowsRead.length = 0;
+  for (let i = 0; i < 3; i++) await delivery.integration("GitLab", false);
+  await delivery.cycle();
+  assert.equal(posts.length, 1, "a new outage is still reported");
+  assert.deepEqual(rowsRead, [1, 1], "the live row is still read while it is recent");
+  setNow("2026-12-22T09:00:01Z");
+  rowsRead.length = 0;
+  await delivery.cycle();
+  await delivery.cycle();
+  assert.deepEqual(rowsRead, [1, 0]);
+  assert.equal(expired(), 20, "a posted row retires silently");
 });
 
 test("a failed trust-boundary gate run is broadcast once per run; passing runs are silent", async (t) => {
