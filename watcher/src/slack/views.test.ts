@@ -630,7 +630,7 @@ describe("Slack rendering", () => {
     assert.equal(card.text, "[service-a] Build the Slack control plane");
     assert.equal(
       (card.blocks[0].text as { text: string }).text,
-      "*<https://linear.app/acme/issue/ENG-62/example|[service-a] Build the Slack control plane>*",
+      "*<https://linear.app/acme/issue/ENG-62/example|[service-a] ENG-62: Build the Slack control plane>*",
     );
     assert.deepEqual(
       card.blocks.map(({ type }) => type),
@@ -689,7 +689,7 @@ describe("Slack rendering", () => {
     assert.equal(card.text, "[service-a] Fix &lt;!channel&gt; &amp; &lt;script&gt; handling");
     assert.deepEqual(card.blocks[0].text, {
       type: "mrkdwn",
-      text: `*<${linkUrl}|[service-a] Fix &lt;!channel&gt; &amp; &lt;script&gt; handling>*`,
+      text: `*<${linkUrl}|[service-a] ENG-62: Fix &lt;!channel&gt; &amp; &lt;script&gt; handling>*`,
     });
     const [select] = card.blocks[1].elements as Array<Record<string, unknown>>;
     const options = statuses.map((value) => ({ text: { type: "plain_text", text: value }, value }));
@@ -745,9 +745,71 @@ describe("Slack rendering", () => {
         .filter((text) => text?.startsWith("*PR"));
     }
 
+    it("distinguishes same-title tasks in headings while preserving notification text", () => {
+      const title = "文章を指定幅で折り返す wrapText を実装する";
+      const service = "axiom-lab";
+      for (const issueIdentifier of ["AXL-24", "AXL-25", "AXL-26"]) {
+        const url = `https://linear.app/hino-s/issue/${issueIdentifier}/wraptext`;
+        const event =
+          issueIdentifier === "AXL-26"
+            ? { type: "updated" as const, service, issueIdentifier, issueUrl: url }
+            : undefined;
+        const linked = {
+          ...task,
+          id: `${service}:${issueIdentifier}`,
+          serviceName: service,
+          issueIdentifier,
+          title,
+          linkUrl: event ? `${url}?old=1` : url,
+        };
+        const card = buildTaskCard(linked, [], event);
+        assert.deepEqual(card.blocks[0], {
+          type: "section",
+          block_id: `task_summary:axiom-lab%3A${issueIdentifier}`,
+          text: {
+            type: "mrkdwn",
+            text: `*<${url}|[axiom-lab] ${issueIdentifier}: ${title}>*`,
+          },
+        });
+        assert.equal(card.text, `[axiom-lab] ${title}`);
+        const assigned = buildTaskCard(linked, [], event, ["@Example User"]);
+        assert.equal(assigned.text, `[axiom-lab] ${title}. Assigned to @Example User`);
+      }
+    });
+
+    it("escapes the issue identifier according to whether the heading is linked", () => {
+      const special = { ...task, issueIdentifier: "Q&A|<7>", title: "T" };
+      const linked = buildTaskCard({ ...special, linkUrl: issueUrl }, []);
+      assert.equal(heading(linked), `*<${issueUrl}|[service-a] Q&amp;A｜&lt;7&gt;: T>*`);
+      assert.equal(heading(buildTaskCard(special, [])), "*[service-a] Q&amp;A|&lt;7&gt;: T*");
+    });
+
+    it("shows the identifier only once when it is also the title", () => {
+      const untitled = { ...task, title: task.issueIdentifier };
+      const plain = buildTaskCard(untitled, []);
+      const linked = buildTaskCard({ ...untitled, linkUrl: issueUrl }, []);
+      assert.equal(heading(plain), "*[service-a] ENG-62*");
+      assert.equal(heading(linked), `*<${issueUrl}|[service-a] ENG-62>*`);
+      assert.equal(plain.text, "[service-a]");
+      assert.equal(linked.text, "[service-a]");
+    });
+
+    it("omits the identifier for both kinds of Symphony connection cards", () => {
+      const normal = { ...issue, title: "Example" };
+      assert.equal(heading(buildTaskCard(normal, [])), "*[service-a] ENG-65: Example*");
+      for (const connection of [
+        { ...normal, issueIdentifier: "watcher:service-a", status: "available" },
+        { ...normal, status: "unavailable" },
+      ]) {
+        const card = buildTaskCard(connection, []);
+        assert.equal(heading(card), "*[service-a] Symphony connection*");
+        assert.equal(card.text, "[service-a] Symphony connection");
+      }
+    });
+
     it("replaces pipes in a linked heading and preserves them in notification text", () => {
       const linked = { ...issue, linkUrl: issueUrl };
-      const expected = `*<${issueUrl}|[service-a] Merge ｜ &lt;deploy&gt; &amp; _verify_>*`;
+      const expected = `*<${issueUrl}|[service-a] ENG-65: Merge ｜ &lt;deploy&gt; &amp; _verify_>*`;
       const card = buildTaskCard(linked, []);
       assert.equal(heading(card), expected);
       assert.equal(card.text, "[service-a] Merge | &lt;deploy&gt; &amp; _verify_");
@@ -768,12 +830,12 @@ describe("Slack rendering", () => {
         [],
         { titlePrefix: "Replay|1" },
       );
-      assert.equal(heading(card), `*<${issueUrl}|Replay｜1 [ops｜a] A｜B｜C>*`);
+      assert.equal(heading(card), `*<${issueUrl}|Replay｜1 [ops｜a] ENG-65: A｜B｜C>*`);
     });
 
     it("keeps pipes in an unlinked heading while escaping Slack markup", () => {
       const card = buildTaskCard({ ...issue, title: "A | B & <C>" }, []);
-      assert.equal(heading(card), "*[service-a] A | B &amp; &lt;C&gt;*");
+      assert.equal(heading(card), "*[service-a] ENG-65: A | B &amp; &lt;C&gt;*");
     });
 
     it("escapes the PR title once on the task card", () => {

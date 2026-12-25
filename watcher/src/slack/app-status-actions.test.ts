@@ -491,7 +491,8 @@ describe("Pull requests on manually updated task cards", () => {
 
       const { sections, prs, blocks, text, metadata } = parentCard(id);
       assert.deepEqual(prs, [expected]);
-      const heading = "*<https://linear.app/example/issue/ENG-62/fix-login|[service-a] Fix login>*";
+      const heading =
+        "*<https://linear.app/example/issue/ENG-62/fix-login|[service-a] ENG-62: Fix login>*";
       assert.ok(sections.includes(heading));
       assert.ok(sections.includes("*Event*\nUpdated"));
       assert.ok(sections.includes("*Assignees*\n@Example User"));

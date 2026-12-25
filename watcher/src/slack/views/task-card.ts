@@ -41,12 +41,14 @@ export function buildTaskCard(
     : task.title === task.issueIdentifier
       ? undefined
       : task.title;
-  const displayTitle = [options.titlePrefix, `[${task.serviceName}]`, issueTitle]
-    .filter(isPresent)
-    .join(" ");
+  const prefix = [options.titlePrefix, `[${task.serviceName}]`].filter(isPresent).join(" ");
+  const displayTitle = [prefix, issueTitle].filter(isPresent).join(" ");
+  const heading = watcherErrorTask
+    ? displayTitle
+    : [`${prefix} ${task.issueIdentifier}`, issueTitle].filter(isPresent).join(": ");
   const linkedTitle = issueUrl
-    ? `<${issueUrl}|${escapeSlackLinkLabel(displayTitle)}>`
-    : escapeSlack(displayTitle);
+    ? `<${issueUrl}|${escapeSlackLinkLabel(heading)}>`
+    : escapeSlack(heading);
   const selectOptions = configuredStatuses.map((name) => ({
     text: { type: "plain_text", text: name },
     value: name,
