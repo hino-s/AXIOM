@@ -267,6 +267,23 @@ describe("Slack help replies", () => {
     });
   });
 
+  it("uses the same normalized bot name for issue lookup in help text and blocks", async () => {
+    const store = {} as WatcherStore;
+    const root = await requestHelp(store, event);
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls, { UBOT: "Pro`ject \t  Bot" });
+    await handleAppMention({ event: reply, client, logger }, store, "UBOT");
+
+    const text = String(root.text).replaceAll("@Project Bot", "@Pro'ject Bot");
+    assert.match(text, /• `@Pro'ject Bot status <issue>`\n/);
+    assert.deepEqual(calls[1].args, {
+      channel: reply.channel,
+      thread_ts: reply.thread_ts,
+      text,
+      blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+    });
+  });
+
   for (const text of ["<@UBOT>help", "<@UCOLLEAGUE> hello <@UBOT> HELP"]) {
     it(`replies once in the same thread for ${text}`, async () => {
       await withStore(async (store) => {
@@ -355,6 +372,8 @@ describe("Slack mention commands", () => {
           "*Available commands*",
           "• `@Project Bot status [service]`",
           "  Show tracked Todo, In Progress, and In Review tasks. Add a service name to show only that service.",
+          "• `@Project Bot status <issue>`",
+          "  Show one tracked task by its issue ID (e.g. AXL-51), including finished ones: its status, time in that status, and Slack, Linear, and PR links.",
           "• `@Project Bot assign @user-or-group|username|me`",
           "  Add a user or user group to notifications for a tracked task. Run this in the task thread.",
           "• `@Project Bot unassign @user-or-group|username|me`",
@@ -608,16 +627,17 @@ describe("Slack mention commands", () => {
     });
 
     const usage = "[error] Usage: <@UBOT> `status [service]`";
-    const withServices = usage + ". Services: `axiom-lab`, `axiom-self`, `axiom-docs`";
+    const withIssue = usage + " or `status <issue>`";
+    const withServices = withIssue + ". Services: `axiom-lab`, `axiom-self`, `axiom-docs`";
     for (const [args, names, text, thread_ts] of [
       ["please", serviceNames, withServices, "10.000"],
       ["AXIOM-SELF", serviceNames, withServices],
       ["axiom", serviceNames, withServices],
       ["self", serviceNames, withServices],
       ["axiom-self axiom-lab", serviceNames, withServices],
-      ["unknown", ["a&b"], usage + ". Services: `a&b`"],
+      ["unknown", ["a&b"], withIssue + ". Services: `a&b`"],
       ["axiom-self", undefined, usage],
-      ["please", [], usage],
+      ["please", [], withIssue],
     ] as const) {
       const count = names?.length ?? "unset";
       it(`shows usage for status ${args} (service count: ${count})`, async () => {
@@ -1177,13 +1197,32 @@ describe("Slack status by issue", () => {
       calls: [{ channel: "C999", text: usage }],
       errors: [],
     });
-    const text = usage + ". Services: `axiom-self`, `axiom-lab`";
+    const text = usage + " or `status <issue>`. Services: `axiom-self`, `axiom-lab`";
     for (const args of ["AXL-", "AXL-5x", "-51", "AXL_51", "51-AXL", "AXL-51-2", "AXL-51 now"]) {
       assert.deepEqual(await lookup(args, [merged], thread), {
         reads: [],
         calls: [{ channel: "C999", ...thread, text }],
         errors: [],
       });
+    }
+  });
+
+  it("advertises issue lookup only when the current request has service context", async () => {
+    const usage = "[error] Usage: <@UBOT> `status [service]`";
+    const withIssue = usage + " or `status <issue>`";
+    const withServices = withIssue + ". Services: `axiom-self`, `axiom-lab`";
+    for (const location of [{}, thread]) {
+      for (const [args, services, text] of [
+        ["please", serviceNames, withServices],
+        ["please", null, usage],
+        ["AXL-51", null, usage],
+      ] as const) {
+        assert.deepEqual(await lookup(args, [merged], { ...location, services }), {
+          reads: [],
+          calls: [{ channel: "C999", ...location, text }],
+          errors: [],
+        });
+      }
     }
   });
 

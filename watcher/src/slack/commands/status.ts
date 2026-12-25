@@ -38,12 +38,13 @@ export async function handleStatusCommand(command: MentionCommandContext): Promi
     });
     return;
   } else if (args.length > 0) {
+    const issueUsage = context ? " or `status <issue>`" : "";
     const names = context?.serviceNames.map((name) => `\`${name}\``).join(", ");
     const services = names ? `. Services: ${names}` : "";
     return postSlackOperationError(
       client,
       event,
-      `Usage: ${event.botMention} \`status [service]\`${services}`,
+      `Usage: ${event.botMention} \`status [service]\`${issueUsage}${services}`,
     );
   }
 
