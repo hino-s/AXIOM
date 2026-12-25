@@ -370,7 +370,7 @@ test("a failing post for one integration does not hold back another integration'
   assert.match(String(posts[2]!.text), /GitLab への接続に 3 回連続で失敗/);
 });
 
-test("a flapping integration (down, up, down, up at 30 s spacing) is reported once per transition", async (t) => {
+test("the delivery reports a flapping integration (down, up, down, up; one integration() and cycle() per 30 s) once per transition", async (t) => {
   const { store, delivery, posts, setNow } = await fixture(t);
   let ms = Date.parse("2026-12-21T09:00:00.000Z");
   for (const ok of [false, false, false, true, false, false, false, true]) {
@@ -409,6 +409,68 @@ test("a failed integration post is attempted at most once per maintenance window
   await delivery.cycle();
   assert.equal(attempts(), 6);
   assert.equal(posts.length, 2);
+});
+
+// Rows journalled out of `at` order, as after a backward clock step: an old posted row, a recent
+// GitLab "down", then an old, never-posted Linear "down" (journal order = id order).
+function journalSandwich(store: WatcherStore) {
+  const row = (name: string, state: "down" | "up", since: string, at: string) =>
+    store.addEvent({
+      taskId: serviceTaskId,
+      type: "integration_health",
+      actor: "watcher",
+      body: JSON.stringify({ name, state, since, at, failures: state === "down" ? 3 : 0 }),
+    });
+  row("GitLab", "up", "2026-12-19T09:00:00.000Z", "2026-12-19T09:05:00.000Z");
+  store.addEvent({
+    taskId: serviceTaskId,
+    type: opsAlertEvent,
+    actor: "watcher",
+    body: `integration-recovered:${serviceTaskId}:GitLab:2026-12-19T09:00:00.000Z`,
+  });
+  row("GitLab", "down", "2026-12-21T08:59:00.000Z", "2026-12-21T08:59:00.000Z");
+  row("Linear", "down", "2026-12-19T10:00:00.000Z", "2026-12-19T10:00:00.000Z");
+}
+
+function countIntegrationRowsRead(t: TestContext, store: WatcherStore) {
+  const read = store.getEventsOfTypes.bind(store);
+  const rowsRead: number[] = [];
+  t.mock.method(store, "getEventsOfTypes", (id: string, types: string[], afterId?: number) => {
+    const rows = read(id, types, afterId);
+    if (types.includes("integration_health")) rowsRead.push(rows.length);
+    return rows;
+  });
+  return rowsRead;
+}
+
+test("a live row between old rows is still posted after a failed attempt; the old rows after it are reported once", async (t) => {
+  const { store, delivery, posts, reports, setSlackDown } = await fixture(t);
+  journalSandwich(store);
+  setSlackDown(true);
+  await delivery.cycle();
+  assert.equal(posts.length, 0);
+  setSlackDown(false);
+  await delivery.cycle();
+  await delivery.cycle();
+  const texts = integrationTexts(posts);
+  assert.equal(texts.length, 1, "the live GitLab down is not skipped by the watermark");
+  assert.match(texts[0]!, /GitLab への接続に 3 回連続で失敗/);
+  assert.deepEqual(
+    reports.filter((r) => /expired/.test(r)),
+    [
+      `Operational alert expired unposted after 24h: integration-down:${serviceTaskId}:Linear:2026-12-19T10:00:00.000Z`,
+    ],
+  );
+});
+
+test("an expired row left behind a live row is re-read each cycle but reported once (settled set)", async (t) => {
+  const { store, delivery, posts, reports } = await fixture(t);
+  journalSandwich(store);
+  const rowsRead = countIntegrationRowsRead(t, store);
+  for (let i = 0; i < 3; i++) await delivery.cycle();
+  assert.equal(posts.length, 1);
+  assert.deepEqual(rowsRead, [3, 2, 2], "only the first old row is retired; the rest is re-read");
+  assert.equal(reports.filter((r) => /expired/.test(r)).length, 1);
 });
 
 test("integration rows older than 24 hours are read once, then no longer on every cycle", async (t) => {

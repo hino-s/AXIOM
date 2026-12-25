@@ -416,6 +416,47 @@ test("pending integration alerts skip posted ones, superseded downs and expire a
   );
 });
 
+test("the retired watermark stops at the first live row, even when old rows follow it", () => {
+  // A backward clock step can journal an old `at` after a recent row: [old, live, old].
+  const rows = [
+    healthRow({
+      name: "GitLab",
+      state: "up",
+      since: "2026-12-19T09:00:00.000Z",
+      at: "2026-12-19T09:05:00.000Z",
+      failures: 0,
+    }),
+    healthRow({
+      name: "GitLab",
+      state: "down",
+      since: "2026-12-21T08:59:00.000Z",
+      at: "2026-12-21T08:59:00.000Z",
+      failures: 3,
+    }),
+    healthRow({
+      name: "Linear",
+      state: "down",
+      since: "2026-12-19T10:00:00.000Z",
+      at: "2026-12-19T10:00:00.000Z",
+      failures: 3,
+    }),
+  ];
+  const pending = derivePendingIntegrationAlerts("svc", rows, {
+    now: new Date("2026-12-21T09:00:00.000Z"),
+    maxAgeMs: 24 * 60 * 60_000,
+    posted: (key) => key === "integration-recovered:svc:GitLab:2026-12-19T09:00:00.000Z",
+  });
+  assert.equal(pending.retiredThroughId, rows[0]!.id);
+  assert.deepEqual(
+    [...pending.byName].map(([name, alerts]) => [name, alerts.map((a) => a.key)]),
+    [["GitLab", ["integration-down:svc:GitLab:2026-12-21T08:59:00.000Z"]]],
+  );
+  assert.deepEqual(
+    pending.expired.map((a) => a.key),
+    ["integration-down:svc:Linear:2026-12-19T10:00:00.000Z"],
+  );
+});
+
 // A journalled Codex account-quota pause (watcher/src/watcher/codex-quota-pause.ts). The type is
 // spelled out so this test fails on an assertion, not an import, where pauses are not handled.
 const quotaPause = (minute: number, resumeMinute: number) =>
