@@ -204,6 +204,72 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
       assert error =~ "3 consecutive"
     end
 
+    test "a blocked issue keeps its strikes, so after a restart its first quota ending re-blocks it", %{dir: dir, state_file: state_file} do
+      {pid, _} = start_orchestrator(dir, :BlockKeep)
+      for _ <- 1..3, do: run_into_quota(pid, "issue-bk", "MT-B1", @passed_reset)
+
+      state = :sys.get_state(pid)
+      assert %{error: error} = state.blocked["issue-bk"]
+      assert error =~ "3 consecutive"
+      assert state.codex_quota_strikes == %{"issue-bk" => 3}
+      assert %{"strikes" => %{"issue-bk" => 3}} = read_state_file!(state_file)
+
+      # The block itself is in memory only: a restart forgets it, the strikes come back.
+      stop_orchestrator(pid)
+      {pid2, _} = start_orchestrator(dir, :BlockKeepRestart)
+      restarted = :sys.get_state(pid2)
+      refute Map.has_key?(restarted.blocked, "issue-bk")
+      assert restarted.codex_quota_strikes == %{"issue-bk" => 3}
+
+      state = run_into_quota(pid2, "issue-bk", "MT-B1", @passed_reset)
+      assert %{error: error} = state.blocked["issue-bk"]
+      assert error =~ "4 consecutive"
+      refute Map.has_key?(state.retry_attempts, "issue-bk")
+    end
+
+    test "releasing a block (issue moved out of the active states) still clears its strikes", %{dir: dir, state_file: state_file} do
+      {pid, _} = start_orchestrator(dir, :BlockRelease)
+      for _ <- 1..3, do: run_into_quota(pid, "issue-br", "MT-B2", @passed_reset)
+      assert Map.has_key?(:sys.get_state(pid).blocked, "issue-br")
+
+      moved = %Issue{id: "issue-br", identifier: "MT-B2", title: "Moved", state: "Backlog", dispatchable: true}
+
+      :sys.replace_state(pid, fn state ->
+        Orchestrator.reconcile_blocked_issue_states_for_test([moved], state)
+      end)
+
+      state = :sys.get_state(pid)
+      refute Map.has_key?(state.blocked, "issue-br")
+      assert state.codex_quota_strikes == %{}
+      assert %{"strikes" => strikes} = read_state_file!(state_file)
+      assert strikes == %{}
+    end
+
+    test "a non-quota ending still resets the strikes of an issue", %{dir: dir} do
+      {pid, _} = start_orchestrator(dir, :StrikeReset)
+      run_into_quota(pid, "issue-sr", "MT-S9", @passed_reset)
+      assert :sys.get_state(pid).codex_quota_strikes == %{"issue-sr" => 1}
+
+      ref = make_ref()
+
+      :sys.replace_state(pid, fn state ->
+        entry = %{
+          pid: self(),
+          ref: ref,
+          identifier: "MT-S9",
+          retry_attempt: 1,
+          issue: %Issue{id: "issue-sr", identifier: "MT-S9", state: "In Progress", dispatchable: true},
+          started_at: DateTime.utc_now()
+        }
+
+        %{state | running: Map.put(state.running, "issue-sr", entry), retry_attempts: Map.delete(state.retry_attempts, "issue-sr")}
+      end)
+
+      send(pid, {:DOWN, ref, :process, self(), :boom})
+      Process.sleep(50)
+      assert :sys.get_state(pid).codex_quota_strikes == %{}
+    end
+
     test "an expired resume_at is ignored, but its strikes are kept", %{dir: dir, state_file: state_file} do
       past = DateTime.add(DateTime.utc_now(), -60, :second)
       write_state_file!(state_file, pause_fixture(past, DateTime.add(past, -3_600, :second)), %{"issue-old" => 2})
@@ -214,6 +280,8 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
       assert state.codex_quota_pause == nil
       assert state.codex_quota_strikes == %{"issue-old" => 2}
       assert Orchestrator.snapshot(name, 1_000).codex_quota_pause == nil
+      # The ended pause is removed from the file right away.
+      assert %{"pause" => nil, "strikes" => %{"issue-old" => 2}} = read_state_file!(state_file)
     end
 
     test "a resume_at further than eight days ahead is clamped to eight days", %{dir: dir, state_file: state_file} do
@@ -228,6 +296,38 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
       assert resume_at_ms - System.monotonic_time(:millisecond) > @eight_days_ms - 60_000
       assert DateTime.diff(resume_at, DateTime.utc_now(), :millisecond) <= @eight_days_ms
       assert DateTime.diff(resume_at, DateTime.utc_now(), :millisecond) > @eight_days_ms - 60_000
+
+      # The clamp is written back at once, so it does not slide forward with every restart.
+      assert %{"pause" => %{"resume_at" => persisted}} = read_state_file!(state_file)
+      assert persisted == DateTime.to_iso8601(resume_at)
+
+      stop_orchestrator(pid)
+      Process.sleep(1_100)
+      {pid2, _} = start_orchestrator(dir, :ClampRestart)
+      assert :sys.get_state(pid2).codex_quota_pause.resume_at == resume_at
+    end
+
+    test "a paused_at in the future (wall clock stepped back) is capped at now and written back", %{
+      dir: dir,
+      state_file: state_file,
+      lift_file: lift_file
+    } do
+      future_start = DateTime.add(DateTime.utc_now(), 2 * 3_600, :second)
+      write_state_file!(state_file, pause_fixture(DateTime.add(future_start, 3_600, :second), future_start), %{"issue-restored" => 1})
+
+      {pid, _} = start_orchestrator(dir, :ClockBack)
+      %{paused_at: paused_at} = :sys.get_state(pid).codex_quota_pause
+      assert DateTime.compare(paused_at, DateTime.utc_now()) != :gt
+      assert DateTime.diff(DateTime.utc_now(), paused_at, :second) < 5
+      assert %{"pause" => %{"paused_at" => persisted}} = read_state_file!(state_file)
+      assert persisted == DateTime.to_iso8601(paused_at)
+
+      # A lift written now is no longer judged stale against the future paused_at.
+      Process.sleep(1_100)
+      write_lift_file!(lift_file, DateTime.utc_now())
+      state = tick(pid)
+      assert state.codex_quota_pause == nil
+      assert state.codex_quota_strikes == %{"issue-restored" => 1}
     end
   end
 
@@ -236,7 +336,9 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
           {"corrupt JSON", :corrupt},
           {"a malformed pause", :malformed},
           {"a file without read permission", :unreadable},
-          {"a symlink", :symlink}
+          {"a symlink", :symlink},
+          {"an oversized file", :oversized},
+          {"a FIFO", :fifo}
         ] do
       @setup_fun setup_fun
       test "#{label} starts unpaused with a warning and the store error in the state API", %{dir: dir, state_file: state_file} do
@@ -258,6 +360,15 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
             target = Path.join(dir, "elsewhere.json")
             write_state_file!(target, pause_fixture(DateTime.add(DateTime.utc_now(), 3_600, :second)), %{})
             File.ln_s!(target, state_file)
+
+          :oversized ->
+            # Valid content, padded past the 256 KiB read limit.
+            future = DateTime.add(DateTime.utc_now(), 3_600, :second)
+            write_state_file!(state_file, Map.put(pause_fixture(future), "message", String.duplicate("x", 300 * 1024)), %{})
+
+          :fifo ->
+            # Never opened: reading a FIFO without a writer would block the orchestrator's init.
+            {_, 0} = System.cmd("mkfifo", ["-m", "0600", state_file])
         end
 
         log =
@@ -334,6 +445,56 @@ defmodule SymphonyElixir.CodexQuotaPersistenceTest do
       assert %{identifier: "MT-R1"} = state.codex_quota_pause
       refute File.exists?(lift_file)
       assert %{"last_lift" => %{"outcome" => "stale"}, "pause" => %{"identifier" => "MT-R1"}} = read_state_file!(state_file)
+    end
+
+    test "a lift is not judged stale when the wall clock stepped back after the pause began", %{dir: dir, lift_file: lift_file} do
+      {pid, _} = start_orchestrator(dir, :LiftClockBack)
+      state = run_into_quota(pid, "issue-cb", "MT-C1", local_reset_message(2 * 3_600))
+      assert %{paused_at: paused_at} = state.codex_quota_pause
+
+      # Same pause, but the wall clock has since been stepped back by two hours: paused_at now
+      # lies in the future of every wall-clock time the operator's script can write.
+      :sys.replace_state(pid, fn state ->
+        %{state | codex_quota_pause: %{state.codex_quota_pause | paused_at: DateTime.add(paused_at, 2 * 3_600, :second)}}
+      end)
+
+      Process.sleep(1_100)
+      write_lift_file!(lift_file, DateTime.utc_now())
+      state = tick(pid)
+      assert state.codex_quota_pause == nil
+      assert %{"outcome" => "lifted"} = state.codex_quota_last_lift
+    end
+
+    for {label, kind} <- [{"invalid JSON", :corrupt}, {"a symlink", :symlink}, {"a lift without lifted_at", :no_time}] do
+      @lift_kind kind
+      test "a lift file that is #{label} is rejected, consumed and keeps the pause", %{dir: dir, state_file: state_file, lift_file: lift_file} do
+        write_state_file!(state_file, pause_fixture(DateTime.add(DateTime.utc_now(), 3_600, :second)), %{"issue-restored" => 1})
+        {pid, _} = start_orchestrator(dir, Module.concat(:BadLift, Atom.to_string(@lift_kind)))
+        target = Path.join(dir, "lift-target.json")
+
+        case @lift_kind do
+          :corrupt ->
+            File.write!(lift_file, "{\"lifted_at\": ")
+
+          :symlink ->
+            write_lift_file!(target, DateTime.add(DateTime.utc_now(), 60, :second))
+            File.ln_s!(target, lift_file)
+
+          :no_time ->
+            File.write!(lift_file, Jason.encode!(%{"version" => 1, "reason" => "x"}))
+        end
+
+        log = capture_log(fn -> send(self(), {:state, tick(pid)}) end)
+        assert_received {:state, state}
+
+        assert %{identifier: "MT-R1"} = state.codex_quota_pause
+        assert state.codex_quota_strikes == %{"issue-restored" => 1}
+        assert {:error, :enoent} = File.lstat(lift_file)
+        assert log =~ "Codex quota lift request ignored"
+        assert %{"last_lift" => %{"outcome" => "invalid"}, "pause" => %{"identifier" => "MT-R1"}} = read_state_file!(state_file)
+        # Only the symlink is removed, never what it points to.
+        if @lift_kind == :symlink, do: assert(File.exists?(target))
+      end
     end
 
     test "a lift releases a retry that was waiting for the reset instead of leaving it until resume_at", %{dir: dir, lift_file: lift_file} do

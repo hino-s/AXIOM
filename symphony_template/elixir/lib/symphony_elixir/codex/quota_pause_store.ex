@@ -14,6 +14,28 @@ defmodule SymphonyElixir.Codex.QuotaPauseStore do
 
   Writes go to a temporary file in the same directory (mode 0600, fsynced) that is renamed over
   the state file, so a crash never leaves a half-written state file.
+
+  On restore the orchestrator caps a `paused_at` that lies in the future (wall clock stepped back)
+  at the current time, clamps `resume_at` to eight days and writes the result back at once, so the
+  clamp does not slide forward with every restart. While running, a lift is compared against the
+  earlier of `paused_at` and the pause start derived from the monotonic clock.
+
+  Known limits:
+
+    * Blocked issues are held in memory only; a restart forgets the block. Mitigation: a blocked
+      issue keeps its strike count (it is cleared only when the block is released or a launch ends
+      without the quota error), so after a restart its first quota ending blocks it again instead
+      of costing three more launches. An issue the operator moved out of and back into an active
+      state while Symphony was down keeps its strikes too (Symphony never saw the move).
+    * The Watcher's `pausedUntil` (watcher/src/domain/ops-alerts.ts) comes from the journalled
+      `resumeAt`; after an early lift it keeps suppressing stall alerts for the task until the old
+      resume time. No `codex_quota_lifted` journal event exists yet.
+    * `paused_at` and `lifted_at` have about one second of precision: a lift written in the same
+      second as the pause began counts as newer and lifts it.
+    * `AXIOM_CODEX_QUOTA_STATE_DIR` must be an absolute path (otherwise the store is disabled and
+      the error reported) and must equal the directory `codex-quota.mjs` uses (the same variable,
+      else its default `~/.config/axiom/state/codex-quota`); otherwise `lift` writes where Symphony
+      never looks and always times out.
   """
 
   require Logger

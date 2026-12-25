@@ -314,6 +314,8 @@ defmodule SymphonyElixir.Orchestrator do
             issue_id: issue_id,
             identifier: running_entry.identifier,
             paused_at: DateTime.truncate(now, :second),
+            # Monotonic start, for judging lifts if the wall clock is stepped back meanwhile.
+            paused_at_ms: now_ms,
             resume_at: resume_at,
             resume_at_ms: resume_at_ms,
             resume_source: source
@@ -335,8 +337,11 @@ defmodule SymphonyElixir.Orchestrator do
 
       Logger.warning("Issue blocked: issue_id=#{issue_id} issue_identifier=#{running_entry.identifier}; #{error}")
 
+      # The strikes are kept (not reset) while the issue is blocked: the block lives in memory
+      # only, so after a restart the issue's first quota ending re-blocks it. Releasing the block
+      # (release_issue_claim) or a non-quota ending still clears them.
       state
-      |> put_codex_quota_strikes(Map.delete(state.codex_quota_strikes, issue_id))
+      |> put_codex_quota_strikes(Map.put(state.codex_quota_strikes, issue_id, strikes))
       |> block_issue_from_entry(issue_id, running_entry, error)
     else
       attempt = max(normalize_retry_attempt(Map.get(running_entry, :retry_attempt)), 1)
@@ -423,13 +428,16 @@ defmodule SymphonyElixir.Orchestrator do
           {:ok, loaded} ->
             pause = restored_codex_quota_pause(loaded.pause, DateTime.utc_now(), System.monotonic_time(:millisecond))
 
-            %{
+            # `codex_quota_persisted` mirrors the file as read, so persist_codex_quota/1 writes back
+            # at once whatever the restore changed (expired pause dropped, resume_at clamped,
+            # paused_at capped); otherwise the clamp would slide forward with every restart.
+            persist_codex_quota(%{
               state
               | codex_quota_pause: pause,
                 codex_quota_strikes: loaded.strikes,
                 codex_quota_last_lift: loaded.last_lift,
-                codex_quota_persisted: {persisted_codex_quota_pause(pause), loaded.strikes, loaded.last_lift}
-            }
+                codex_quota_persisted: {loaded.pause, loaded.strikes, loaded.last_lift}
+            })
 
           {:error, reason} ->
             Logger.warning("Codex quota state could not be restored, starting unpaused with no strikes: #{reason}")
@@ -445,6 +453,32 @@ defmodule SymphonyElixir.Orchestrator do
   defp restored_codex_quota_pause(nil, _now, _now_ms), do: nil
 
   defp restored_codex_quota_pause(pause, now, now_ms) do
+    pause
+    |> cap_restored_paused_at(now, now_ms)
+    |> restore_codex_quota_deadline(now, now_ms)
+  end
+
+  # A paused_at in the future means the wall clock was stepped back since the pause began; left as
+  # is, every operator lift (stamped with the current clock) would be judged stale until resume_at.
+  defp cap_restored_paused_at(pause, now, now_ms) do
+    now_s = DateTime.truncate(now, :second)
+
+    paused_at =
+      if DateTime.compare(pause.paused_at, now_s) == :gt do
+        Logger.warning(
+          "Codex account quota pause restored from disk began #{DateTime.to_iso8601(pause.paused_at)}, after the current time " <>
+            "(wall clock stepped back?); treating it as begun now"
+        )
+
+        now_s
+      else
+        pause.paused_at
+      end
+
+    Map.merge(pause, %{paused_at: paused_at, paused_at_ms: now_ms - DateTime.diff(now, paused_at, :millisecond)})
+  end
+
+  defp restore_codex_quota_deadline(pause, now, now_ms) do
     remaining_ms = DateTime.diff(pause.resume_at, now, :millisecond)
     max_ms = AccountQuota.max_pause_ms()
 
@@ -529,10 +563,12 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   defp apply_valid_codex_quota_lift(state, lift, pause) do
-    if DateTime.compare(lift.lifted_at, pause.paused_at) == :lt do
+    began = codex_quota_pause_began(pause, DateTime.utc_now(), System.monotonic_time(:millisecond))
+
+    if DateTime.compare(lift.lifted_at, began) == :lt do
       Logger.warning(
         "Codex quota lift request from #{DateTime.to_iso8601(lift.lifted_at)} predates the pause that began " <>
-          "#{DateTime.to_iso8601(pause.paused_at)}; ignored"
+          "#{DateTime.to_iso8601(began)}; ignored"
       )
 
       record_codex_quota_lift(state, lift, "stale")
@@ -548,6 +584,17 @@ defmodule SymphonyElixir.Orchestrator do
       |> release_codex_quota_waits()
     end
   end
+
+  # When the pause began, on the current wall clock: the earlier of the recorded paused_at and
+  # "now minus the monotonic time elapsed since the pause began". The second term follows a wall
+  # clock stepped back after the pause began, which would otherwise put paused_at in the future of
+  # every lift the operator can write (judged stale until resume_at, up to 8 days).
+  defp codex_quota_pause_began(%{paused_at_ms: paused_at_ms} = pause, now, now_ms) when is_integer(paused_at_ms) do
+    by_monotonic = now |> DateTime.add(paused_at_ms - now_ms, :millisecond) |> DateTime.truncate(:second)
+    if DateTime.compare(by_monotonic, pause.paused_at) == :lt, do: by_monotonic, else: pause.paused_at
+  end
+
+  defp codex_quota_pause_began(pause, _now, _now_ms), do: pause.paused_at
 
   defp record_codex_quota_lift(%State{} = state, lift, outcome) do
     last_lift = %{
