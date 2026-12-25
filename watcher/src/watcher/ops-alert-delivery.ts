@@ -18,8 +18,12 @@ import {
   createIntegrationHealth,
   deriveBoundaryGateAlert,
   deriveHostRestartAlert,
+  derivePendingIntegrationAlerts,
   deriveTaskOpsAlerts,
   hostBootEvent,
+  integrationHealthAlert,
+  integrationHealthEvent,
+  openOutages,
   opsAlertEvent,
   verificationDispatchedEvent,
   type BoundaryGateState,
@@ -32,6 +36,10 @@ import { taskIdFor } from "../persistence/store.ts";
 import type { SlackClient } from "../slack/client-types.ts";
 
 const opsAlertsBaselineEvent = "ops_alerts_baseline";
+
+// An integration alert that Slack has not accepted within this long is given up rather than
+// posted late (a day-old "down" or "recovered" is noise, and retries must not be unbounded).
+const integrationAlertMaxAgeMs = 24 * 60 * 60_000;
 
 const journalTypes = [
   gitLabRequirementEvent,
@@ -101,7 +109,24 @@ export function createOpsAlertDelivery(
   const clock = options.clock ?? (() => new Date());
   const report = options.report ?? ((message: string) => console.error(message));
   const serviceTaskId = taskIdFor(options.serviceName, `watcher:${options.serviceName}`);
-  const health = createIntegrationHealth(options.integrationFailureThreshold);
+  const integrationHealthRows = (afterId = 0) =>
+    store.getEventsOfTypes(serviceTaskId, [integrationHealthEvent], afterId);
+  // Outages still open in the journal survive a restart: no second "down", and a "recovered".
+  // (Read once, over the whole history: an outage may have started any time before.)
+  const health = createIntegrationHealth(
+    options.integrationFailureThreshold,
+    openOutages(integrationHealthRows()),
+  );
+  // Keys known to be posted in this process (an ops_alert never goes away): saves a lookup per
+  // live row on every cycle.
+  const settled = new Set<string>();
+  // Rows up to this id can never yield an alert again (derivePendingIntegrationAlerts); later
+  // cycles read only the rows after it.
+  let integrationRetiredThroughId = 0;
+  // Integrations whose post failed in the current maintenance window (integration() calls, then
+  // cycle(), which ends the window). They are not attempted again until the next window, so a
+  // hanging Slack costs at most one post timeout per integration per window, not one per call.
+  const failedThisWindow = new Set<string>();
 
   function baseline(): number {
     const recorded = store.getLatestEvent(serviceTaskId, opsAlertsBaselineEvent);
@@ -141,11 +166,57 @@ export function createOpsAlertDelivery(
   }
 
   async function deliver(alerts: OpsAlert[]) {
-    for (const alert of alerts) {
-      try {
-        await post(alert);
-      } catch {
-        report(`Operational alert delivery failed: ${alert.key}`);
+    for (const alert of alerts) await deliverOne(alert);
+  }
+
+  async function deliverOne(alert: OpsAlert): Promise<boolean> {
+    try {
+      await post(alert);
+      return true;
+    } catch {
+      report(`Operational alert delivery failed: ${alert.key}`);
+      return false;
+    }
+  }
+
+  /**
+   * Posts the integration alerts derived from the journalled transitions that Slack has not
+   * accepted yet. Called on every cycle, so a failed post is retried until it succeeds or
+   * expires. Per integration the alerts go out oldest first and stop at the first failure, so a
+   * "recovered" is never posted before the "down" it ends; an integration whose post failed is
+   * skipped for the rest of the maintenance window (see failedThisWindow).
+   */
+  async function deliverIntegrationAlerts(): Promise<void> {
+    if (!store.getTask(serviceTaskId)) return;
+    const pending = derivePendingIntegrationAlerts(
+      serviceTaskId,
+      integrationHealthRows(integrationRetiredThroughId),
+      {
+        now: clock(),
+        maxAgeMs: integrationAlertMaxAgeMs,
+        posted: (key) => {
+          if (settled.has(key)) return true;
+          if (!store.hasEventOfType(opsAlertEvent, key)) return false;
+          settled.add(key);
+          return true;
+        },
+      },
+    );
+    // Expired alerts are retired with their rows, so each is reported once per process (the
+    // settled entry covers rows a clock step left behind a live row, which are not retired).
+    integrationRetiredThroughId = Math.max(integrationRetiredThroughId, pending.retiredThroughId);
+    for (const alert of pending.expired) {
+      settled.add(alert.key);
+      report(
+        `Operational alert expired unposted after ${integrationAlertMaxAgeMs / 3_600_000}h: ${alert.key}`,
+      );
+    }
+    for (const [name, alerts] of pending.byName) {
+      if (failedThisWindow.has(name)) continue;
+      for (const alert of alerts) {
+        if (await deliverOne(alert)) continue;
+        failedThisWindow.add(name);
+        break;
       }
     }
   }
@@ -190,55 +261,84 @@ export function createOpsAlertDelivery(
       if (alert) await deliver([alert]);
     },
 
-    /** Reports an integration cycle going down after repeated failures, and its recovery. */
+    /**
+     * Records an integration cycle going down after repeated failures, and its recovery, as an
+     * integration_health journal row, then posts what is pending. Only transitions are recorded.
+     */
     async integration(name: string, ok: boolean): Promise<void> {
-      const alert = health(serviceTaskId, name, ok, clock());
-      if (alert && store.getTask(serviceTaskId)) await deliver([alert]);
+      const change = health(name, ok, clock());
+      if (!change || !store.getTask(serviceTaskId)) return;
+      try {
+        store.addEvent({
+          taskId: serviceTaskId,
+          type: integrationHealthEvent,
+          actor: "watcher",
+          body: JSON.stringify(change),
+        });
+      } catch {
+        // Not durable, but not lost either: post it once directly, as before journalling.
+        report(`Integration health could not be journalled: ${name} ${change.state}`);
+        await deliver([integrationHealthAlert(serviceTaskId, change)]);
+        return;
+      }
+      await deliverIntegrationAlerts().catch(() =>
+        report("Integration alerts could not be derived from the journal"),
+      );
     },
 
-    /** Derives and posts task alerts for every GitLab-bound task. */
+    /**
+     * Derives and posts task alerts for every GitLab-bound task, and pending integration alerts.
+     * Ends the maintenance window: integrations whose post failed may be retried from here on.
+     */
     async cycle(): Promise<void> {
-      const since = baseline();
-      const restart = hostRestartAlert();
-      if (restart) await deliver([restart]);
-      let gateState: BoundaryGateState | undefined;
       try {
-        gateState = options.boundaryGateState?.();
-      } catch {
-        report("Trust-boundary gate state unreadable");
-      }
-      const gate = deriveBoundaryGateAlert(serviceTaskId, gateState);
-      if (gate && store.getTask(serviceTaskId)) await deliver([gate]);
-      const taskIds = new Set(
-        store
-          .getGitLabTaskEvents()
-          .filter((event) => event.type === gitLabRequirementEvent)
-          .map(({ taskId }) => taskId),
-      );
-      for (const taskId of taskIds) {
-        const task = store.getTask(taskId);
-        if (!task) continue;
-        let alerts: OpsAlert[];
+        const since = baseline();
+        const restart = hostRestartAlert();
+        if (restart) await deliver([restart]);
+        await deliverIntegrationAlerts().catch(() =>
+          report("Integration alerts could not be derived from the journal"),
+        );
+        let gateState: BoundaryGateState | undefined;
         try {
-          alerts = deriveTaskOpsAlerts(
-            {
-              id: taskId,
-              issueIdentifier: task.issueIdentifier,
-              terminal: isTerminalLinearStateType(task.linearStateType),
-            },
-            store.getEventsOfTypes(taskId, journalTypes),
-            {
-              now: clock(),
-              stallAfterMs: options.stallAfterMs,
-              nonConcludingDispatchLimit: options.nonConcludingDispatchLimit,
-              mergeRequestUrl: options.mergeRequestUrl,
-            },
-          );
+          gateState = options.boundaryGateState?.();
         } catch {
-          report(`Operational alerts could not be derived for ${taskId}`);
-          continue;
+          report("Trust-boundary gate state unreadable");
         }
-        await deliver(alerts.filter((alert) => (alert.sourceEventId ?? 0) > since));
+        const gate = deriveBoundaryGateAlert(serviceTaskId, gateState);
+        if (gate && store.getTask(serviceTaskId)) await deliver([gate]);
+        const taskIds = new Set(
+          store
+            .getGitLabTaskEvents()
+            .filter((event) => event.type === gitLabRequirementEvent)
+            .map(({ taskId }) => taskId),
+        );
+        for (const taskId of taskIds) {
+          const task = store.getTask(taskId);
+          if (!task) continue;
+          let alerts: OpsAlert[];
+          try {
+            alerts = deriveTaskOpsAlerts(
+              {
+                id: taskId,
+                issueIdentifier: task.issueIdentifier,
+                terminal: isTerminalLinearStateType(task.linearStateType),
+              },
+              store.getEventsOfTypes(taskId, journalTypes),
+              {
+                now: clock(),
+                stallAfterMs: options.stallAfterMs,
+                nonConcludingDispatchLimit: options.nonConcludingDispatchLimit,
+                mergeRequestUrl: options.mergeRequestUrl,
+              },
+            );
+          } catch {
+            report(`Operational alerts could not be derived for ${taskId}`);
+            continue;
+          }
+          await deliver(alerts.filter((alert) => (alert.sourceEventId ?? 0) > since));
+        }
+      } finally {
+        failedThisWindow.clear();
       }
     },
   };

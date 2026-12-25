@@ -273,35 +273,173 @@ export function deriveHostRestartAlert(
   };
 }
 
+/** Journal row (on the service task) recording an integration going down or recovering. */
+export const integrationHealthEvent = "integration_health";
+
+/**
+ * One transition of an integration's health. `since` is the start of the outage in both states,
+ * so a recovery names the outage it ends; `at` is when the transition was observed; `failures`
+ * is the consecutive failure count that made it down (0 for a recovery).
+ */
+export interface IntegrationHealthChange {
+  name: string;
+  state: "down" | "up";
+  since: string;
+  at: string;
+  failures: number;
+}
+
+function parseIntegrationHealthChange(
+  event: Pick<TaskEvent, "body">,
+): IntegrationHealthChange | undefined {
+  const body = parse(event.body) as Partial<IntegrationHealthChange> | null;
+  if (
+    !body ||
+    typeof body.name !== "string" ||
+    (body.state !== "down" && body.state !== "up") ||
+    typeof body.since !== "string" ||
+    Number.isNaN(Date.parse(body.since)) ||
+    typeof body.at !== "string" ||
+    Number.isNaN(Date.parse(body.at)) ||
+    typeof body.failures !== "number"
+  )
+    return undefined;
+  return {
+    name: body.name,
+    state: body.state,
+    since: body.since,
+    at: body.at,
+    failures: body.failures,
+  };
+}
+
+/** Start of each outage still open in the journal (latest transition per name is "down"). */
+export function openOutages(events: Array<Pick<TaskEvent, "body">>): Map<string, string> {
+  const open = new Map<string, string>();
+  for (const event of events) {
+    const change = parseIntegrationHealthChange(event);
+    if (!change) continue;
+    if (change.state === "down") open.set(change.name, change.since);
+    else open.delete(change.name);
+  }
+  return open;
+}
+
 /**
  * Tracks consecutive failures of a periodic integration cycle (GitLab reconciliation, Linear
- * mirror). Returns an alert on the transition to down after `threshold` failures, and on recovery.
+ * mirror). Returns a change on the transition to down after `threshold` failures, and on
+ * recovery; nothing while the state stays the same. `restored` holds the outages still open in
+ * the journal, so a restart during an outage neither forgets it nor reports it down again.
+ * Failures below the threshold are kept in memory only: losing them only delays a down report.
  */
-export function createIntegrationHealth(threshold: number) {
-  const state = new Map<string, { failures: number; downSince?: string }>();
-  return (serviceTaskId: string, name: string, ok: boolean, now: Date): OpsAlert | undefined => {
+export function createIntegrationHealth(
+  threshold: number,
+  restored: ReadonlyMap<string, string> = new Map(),
+) {
+  const state = new Map<string, { failures: number; downSince?: string }>(
+    [...restored].map(([name, downSince]) => [name, { failures: 0, downSince }]),
+  );
+  return (name: string, ok: boolean, now: Date): IntegrationHealthChange | undefined => {
     const current = state.get(name) ?? { failures: 0 };
     if (ok) {
       state.set(name, { failures: 0 });
       if (!current.downSince) return undefined;
       return {
-        kind: "integration-recovered",
-        key: `integration-recovered:${serviceTaskId}:${name}:${current.downSince}`,
-        taskId: serviceTaskId,
-        text: `:large_green_circle: *${name} への接続が回復しました*（${current.downSince} から停止）。`,
+        name,
+        state: "up",
+        since: current.downSince,
+        at: now.toISOString(),
+        failures: 0,
       };
     }
     const failures = current.failures + 1;
-    const downSince = current.downSince ?? (failures >= threshold ? now.toISOString() : undefined);
-    state.set(name, { failures, downSince });
-    if (failures !== threshold) return undefined;
-    return {
-      kind: "integration-down",
-      key: `integration-down:${serviceTaskId}:${name}:${downSince}`,
-      taskId: serviceTaskId,
-      text: `:red_circle: *${name} への接続に ${failures} 回連続で失敗しています*。該当する処理は回復まで進みません（journal と枠の状態は保持されます）。`,
-    };
+    if (current.downSince || failures < threshold) {
+      state.set(name, { ...current, failures });
+      return undefined;
+    }
+    const since = now.toISOString();
+    state.set(name, { failures, downSince: since });
+    return { name, state: "down", since, at: since, failures };
   };
+}
+
+/** The alert for one journalled integration transition; keys are those used before journalling. */
+export function integrationHealthAlert(
+  serviceTaskId: string,
+  change: IntegrationHealthChange,
+): OpsAlert {
+  return change.state === "up"
+    ? {
+        kind: "integration-recovered",
+        key: `integration-recovered:${serviceTaskId}:${change.name}:${change.since}`,
+        taskId: serviceTaskId,
+        text: `:large_green_circle: *${change.name} への接続が回復しました*（${change.since} から停止）。`,
+      }
+    : {
+        kind: "integration-down",
+        key: `integration-down:${serviceTaskId}:${change.name}:${change.since}`,
+        taskId: serviceTaskId,
+        text: `:red_circle: *${change.name} への接続に ${change.failures} 回連続で失敗しています*。該当する処理は回復まで進みません（journal と枠の状態は保持されます）。`,
+      };
+}
+
+export interface PendingIntegrationAlerts {
+  /** Alerts to post now, oldest first; grouped by integration name. */
+  byName: Map<string, OpsAlert[]>;
+  /** Alerts given up because they could not be posted within `maxAgeMs`. */
+  expired: OpsAlert[];
+  /**
+   * Highest row id such that this row and every earlier one given will never yield an alert
+   * again: malformed, or older than `maxAgeMs` and posted, superseded or (now) expired. The
+   * caller passes only later rows next time, so the work per cycle does not grow with the
+   * journal's lifetime. 0 when the first row is still live.
+   */
+  retiredThroughId: number;
+}
+
+/**
+ * Integration alerts from the journalled transitions that Slack has not accepted yet (`posted`
+ * says whether an ops_alert with the key exists). An alert older than `maxAgeMs` (by the time the
+ * transition was observed) is given up, so a long Slack outage does not flood the channel with
+ * stale reports later. A down alert whose recovery was already posted is dropped silently: the
+ * recovery names the outage, and a late "down" after "recovered" would mislead.
+ */
+export function derivePendingIntegrationAlerts(
+  serviceTaskId: string,
+  events: Array<Pick<TaskEvent, "id" | "body">>,
+  options: { now: Date; maxAgeMs: number; posted: (key: string) => boolean },
+): PendingIntegrationAlerts {
+  const byName = new Map<string, OpsAlert[]>();
+  const expired: OpsAlert[] = [];
+  let retiredThroughId = 0;
+  let contiguous = true;
+  const settle = (id: number, retired: boolean) => {
+    if (retired && contiguous) retiredThroughId = id;
+    else contiguous = false;
+  };
+  for (const event of events) {
+    const change = parseIntegrationHealthChange(event);
+    if (!change) {
+      settle(event.id, true);
+      continue;
+    }
+    const old = options.now.getTime() - Date.parse(change.at) > options.maxAgeMs;
+    // An old row is posted, superseded, or expired (reported below) for good: retire it.
+    settle(event.id, old);
+    const alert = integrationHealthAlert(serviceTaskId, change);
+    if (
+      options.posted(alert.key) ||
+      (change.state === "down" &&
+        options.posted(integrationHealthAlert(serviceTaskId, { ...change, state: "up" }).key))
+    )
+      continue;
+    if (old) {
+      expired.push(alert);
+      continue;
+    }
+    byName.set(change.name, [...(byName.get(change.name) ?? []), alert]);
+  }
+  return { byName, expired, retiredThroughId };
 }
 
 export interface BoundaryGateState {

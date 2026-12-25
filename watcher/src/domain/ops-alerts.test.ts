@@ -4,7 +4,12 @@ import { test } from "node:test";
 import {
   createIntegrationHealth,
   deriveHostRestartAlert,
+  derivePendingIntegrationAlerts,
   deriveTaskOpsAlerts,
+  integrationHealthAlert,
+  integrationHealthEvent,
+  openOutages,
+  type IntegrationHealthChange,
   type OpsAlertOptions,
 } from "./ops-alerts.ts";
 import type { TaskEvent } from "./task.ts";
@@ -282,17 +287,174 @@ test("a host restart is reported once per new boot with the silent window", () =
 
 test("an integration is reported down after consecutive failures and recovered once", () => {
   const health = createIntegrationHealth(3);
+  const alert = (change: IntegrationHealthChange | undefined) =>
+    change && integrationHealthAlert("svc", change);
   const t = (s: number) => new Date(Date.UTC(2026, 11, 21, 9, 0, s));
-  assert.equal(health("svc", "GitLab", false, t(0)), undefined);
-  assert.equal(health("svc", "GitLab", false, t(1)), undefined);
-  const down = health("svc", "GitLab", false, t(2));
+  assert.equal(health("GitLab", false, t(0)), undefined);
+  assert.equal(health("GitLab", false, t(1)), undefined);
+  const down = alert(health("GitLab", false, t(2)));
   assert.equal(down?.kind, "integration-down");
   assert.equal(down?.key, `integration-down:svc:GitLab:${t(2).toISOString()}`);
-  assert.equal(health("svc", "GitLab", false, t(3)), undefined);
-  assert.equal(health("svc", "Linear", true, t(3)), undefined);
-  const up = health("svc", "GitLab", true, t(4));
+  assert.equal(health("GitLab", false, t(3)), undefined);
+  assert.equal(health("Linear", true, t(3)), undefined);
+  const up = alert(health("GitLab", true, t(4)));
   assert.equal(up?.kind, "integration-recovered");
-  assert.equal(health("svc", "GitLab", true, t(5)), undefined);
+  assert.equal(health("GitLab", true, t(5)), undefined);
+});
+
+// Expiry is judged by the observed time in the body (the Watcher's clock), not by createdAt.
+const healthRow = (change: IntegrationHealthChange) => event(integrationHealthEvent, change, 0);
+
+test("an outage restored from the journal is not reported down again and its recovery names its start", () => {
+  const since = "2026-12-21T09:00:00.000Z";
+  const t = (s: number) => new Date(Date.UTC(2026, 11, 21, 9, 30, s));
+  const rows = [
+    healthRow({
+      name: "Linear",
+      state: "down",
+      since: "2026-12-21T08:00:00.000Z",
+      at: "2026-12-21T08:00:00.000Z",
+      failures: 3,
+    }),
+    healthRow({
+      name: "Linear",
+      state: "up",
+      since: "2026-12-21T08:00:00.000Z",
+      at: "2026-12-21T08:10:00.000Z",
+      failures: 0,
+    }),
+    healthRow({ name: "GitLab", state: "down", since, at: since, failures: 3 }),
+    { ...healthRow({ name: "GitLab", state: "up", since, at: since, failures: 0 }), body: "{oops" },
+  ];
+  const open = openOutages(rows);
+  assert.deepEqual([...open], [["GitLab", since]], "closed outages and malformed rows are ignored");
+  const health = createIntegrationHealth(3, open);
+  for (let s = 0; s < 5; s++) assert.equal(health("GitLab", false, t(s)), undefined);
+  const up = health("GitLab", true, t(5));
+  assert.deepEqual(up, { name: "GitLab", state: "up", since, at: t(5).toISOString(), failures: 0 });
+  assert.equal(integrationHealthAlert("svc", up!).key, `integration-recovered:svc:GitLab:${since}`);
+  assert.equal(health("Linear", true, t(6)), undefined);
+});
+
+test("pending integration alerts skip posted ones, superseded downs and expire after the limit", () => {
+  const day = 24 * 60 * 60_000;
+  const rows = [
+    { ...event(integrationHealthEvent, {}, 0), body: "not json" },
+    healthRow({
+      name: "GitLab",
+      state: "down",
+      since: "2026-12-20T08:00:00.000Z",
+      at: "2026-12-20T08:00:00.000Z",
+      failures: 3,
+    }),
+    healthRow({
+      name: "GitLab",
+      state: "up",
+      since: "2026-12-20T08:00:00.000Z",
+      at: "2026-12-20T08:05:00.000Z",
+      failures: 0,
+    }),
+    healthRow({
+      name: "Linear",
+      state: "down",
+      since: "2026-12-20T07:00:00.000Z",
+      at: "2026-12-20T07:00:00.000Z",
+      failures: 3,
+    }),
+    healthRow({
+      name: "GitLab",
+      state: "down",
+      since: "2026-12-21T08:00:00.000Z",
+      at: "2026-12-21T08:00:00.000Z",
+      failures: 4,
+    }),
+    healthRow({
+      name: "GitLab",
+      state: "up",
+      since: "2026-12-21T08:00:00.000Z",
+      at: "2026-12-21T08:30:00.000Z",
+      failures: 0,
+    }),
+    healthRow({
+      name: "Linear",
+      state: "up",
+      since: "2026-12-20T07:00:00.000Z",
+      at: "2026-12-21T08:40:00.000Z",
+      failures: 0,
+    }),
+  ];
+  const posted = new Set(["integration-recovered:svc:GitLab:2026-12-20T08:00:00.000Z"]);
+  const pending = derivePendingIntegrationAlerts("svc", rows, {
+    now: new Date("2026-12-21T08:45:00.000Z"),
+    maxAgeMs: day,
+    posted: (key) => posted.has(key),
+  });
+  assert.deepEqual(
+    pending.expired.map((a) => a.key),
+    ["integration-down:svc:Linear:2026-12-20T07:00:00.000Z"],
+  );
+  assert.deepEqual(
+    [...pending.byName].map(([name, alerts]) => [name, alerts.map((a) => a.kind)]),
+    [
+      ["GitLab", ["integration-down", "integration-recovered"]],
+      ["Linear", ["integration-recovered"]],
+    ],
+  );
+  assert.match(pending.byName.get("GitLab")![0]!.text, /4 回連続で失敗/);
+  // The malformed row and the three old ones (superseded, posted, expired) before the first live
+  // row are retired; the live rows after them are not.
+  assert.equal(pending.retiredThroughId, rows[3]!.id);
+  const later = derivePendingIntegrationAlerts("svc", rows.slice(4), {
+    now: new Date("2026-12-21T08:45:00.000Z"),
+    maxAgeMs: day,
+    posted: (key) => posted.has(key),
+  });
+  assert.deepEqual(
+    [[...later.byName.keys()], later.expired.length],
+    [["GitLab", "Linear"], 0],
+    "reading only the rows after the retired ones yields the same pending alerts",
+  );
+});
+
+test("the retired watermark stops at the first live row, even when old rows follow it", () => {
+  // A backward clock step can journal an old `at` after a recent row: [old, live, old].
+  const rows = [
+    healthRow({
+      name: "GitLab",
+      state: "up",
+      since: "2026-12-19T09:00:00.000Z",
+      at: "2026-12-19T09:05:00.000Z",
+      failures: 0,
+    }),
+    healthRow({
+      name: "GitLab",
+      state: "down",
+      since: "2026-12-21T08:59:00.000Z",
+      at: "2026-12-21T08:59:00.000Z",
+      failures: 3,
+    }),
+    healthRow({
+      name: "Linear",
+      state: "down",
+      since: "2026-12-19T10:00:00.000Z",
+      at: "2026-12-19T10:00:00.000Z",
+      failures: 3,
+    }),
+  ];
+  const pending = derivePendingIntegrationAlerts("svc", rows, {
+    now: new Date("2026-12-21T09:00:00.000Z"),
+    maxAgeMs: 24 * 60 * 60_000,
+    posted: (key) => key === "integration-recovered:svc:GitLab:2026-12-19T09:00:00.000Z",
+  });
+  assert.equal(pending.retiredThroughId, rows[0]!.id);
+  assert.deepEqual(
+    [...pending.byName].map(([name, alerts]) => [name, alerts.map((a) => a.key)]),
+    [["GitLab", ["integration-down:svc:GitLab:2026-12-21T08:59:00.000Z"]]],
+  );
+  assert.deepEqual(
+    pending.expired.map((a) => a.key),
+    ["integration-down:svc:Linear:2026-12-19T10:00:00.000Z"],
+  );
 });
 
 // A journalled Codex account-quota pause (watcher/src/watcher/codex-quota-pause.ts). The type is

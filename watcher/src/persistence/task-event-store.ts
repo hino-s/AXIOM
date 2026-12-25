@@ -65,6 +65,7 @@ export function getTaskEventsOfTypes(
   db: WatcherDatabase,
   taskId: string,
   types: string[],
+  afterId = 0,
 ): TaskEvent[] {
   return db
     .select({
@@ -75,7 +76,13 @@ export function getTaskEventsOfTypes(
       createdAt: taskEvents.createdAt,
     })
     .from(taskEvents)
-    .where(and(eq(taskEvents.taskId, taskId), inArray(taskEvents.type, types)))
+    .where(
+      and(
+        eq(taskEvents.taskId, taskId),
+        inArray(taskEvents.type, types),
+        gt(taskEvents.id, afterId),
+      ),
+    )
     .orderBy(asc(taskEvents.id))
     .all()
     .map((event) => ({ ...event, body: event.body ?? undefined }));
