@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 
 import { TASK_STATUS_ACTION_ID, taskIdFromBlockId } from "./interactions.ts";
 import { buildStatusCard } from "./status-timeline.ts";
@@ -1010,6 +1010,104 @@ describe("Slack rendering", () => {
     assert.doesNotMatch(JSON.stringify(blocks), /Running tests/);
     assert.match(JSON.stringify(card.blocks), /\*Error\*\\nTest command failed/);
     assert.match(JSON.stringify(blocks), /\*Error\*\\nTest command failed/);
+  });
+
+  describe("Codex quota resume time", () => {
+    const retry = {
+      type: "retrying" as const,
+      service: task.serviceName,
+      issueIdentifier: task.issueIdentifier,
+    };
+    const prefix = "codex account quota exhausted (usageLimitExceeded); dispatch paused until ";
+    const error = `${prefix}2024-02-29T23:59:59Z`;
+
+    const originalTimeZone = process.env.TZ;
+    afterEach(() => {
+      if (originalTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimeZone;
+    });
+
+    it("appends only the local minute and preserves the original error and card", () => {
+      process.env.TZ = "Asia/Tokyo";
+      const pullRequest = {
+        url: "https://github.com/acme/example/pull/42",
+        number: 42,
+        title: "Improve the Slack card",
+      };
+      const card = buildTaskCard(task, ["In Progress"], { ...retry, error, pullRequest });
+      const original = buildTaskCard(task, ["In Progress"], { ...retry, pullRequest });
+      assert.deepEqual(card, {
+        ...original,
+        blocks: [
+          ...original.blocks.slice(0, -1),
+          { type: "section", text: { type: "mrkdwn", text: `*Error*\n${error}` } },
+          original.blocks.at(-1),
+          {
+            type: "section",
+            text: { type: "mrkdwn", text: "*再開予定（ローカル）*\n2024-03-01 08:59" },
+          },
+        ],
+      });
+    });
+
+    it("uses the offset at the deadline across midnight and daylight saving changes", () => {
+      process.env.TZ = "America/New_York";
+      for (const [utc, attempt, local] of [
+        ["2025-01-01T00:00:00Z", 0, "2024-12-31 19:00"],
+        ["2025-03-09T06:59:59Z", 1, "2025-03-09 01:59"],
+        ["2025-03-09T07:00:00Z", 5, "2025-03-09 03:00"],
+      ] as const) {
+        const card = buildTaskCard(task, [], { ...retry, attempt, error: prefix + utc });
+        assert.deepEqual(card.blocks.at(-1), {
+          type: "section",
+          text: { type: "mrkdwn", text: `*再開予定（ローカル）*\n${local}` },
+        });
+      }
+    });
+
+    it("pads early years without mapping them to the 1900s", () => {
+      process.env.TZ = "UTC";
+      const card = buildTaskCard(task, [], { ...retry, error: prefix + "0099-01-02T03:04:59Z" });
+      assert.deepEqual(card.blocks.at(-1), {
+        type: "section",
+        text: { type: "mrkdwn", text: "*再開予定（ローカル）*\n0099-01-02 03:04" },
+      });
+    });
+
+    it("requires a retry and an exact, valid UTC quota error", () => {
+      const invalid = [
+        "1900-02-29T00:00:00Z",
+        "2024-02-30T00:00:00Z",
+        "2024-04-31T00:00:00Z",
+        "2024-00-01T00:00:00Z",
+        "2024-13-01T00:00:00Z",
+        "2024-01-00T00:00:00Z",
+        "2024-01-01T24:00:00Z",
+        "2024-01-01T00:60:00Z",
+        "2024-01-01T00:00:60Z",
+        "2024-01-01T00:00:00.000Z",
+        "2024-01-01T00:00:00+00:00",
+        "2024-1-01T00:00:00Z",
+        "２０２４-01-01T00:00:00Z",
+      ];
+      const blocked = buildTaskCard(task, [], { ...retry, type: "blocked", error });
+      assert.doesNotMatch(JSON.stringify(blocked), /再開予定/);
+      assert.doesNotMatch(JSON.stringify(buildTaskCard(task, [], retry)), /再開予定/);
+      for (const message of [
+        "",
+        "fetch failed",
+        " " + error,
+        error + " ",
+        error + "\n",
+        error + "\r\n",
+        error.replace("codex", "Codex"),
+        error.replace("paused ", "paused  "),
+        ...invalid.map((utc) => prefix + utc),
+      ]) {
+        const card = buildTaskCard(task, [], { ...retry, error: message });
+        assert.doesNotMatch(JSON.stringify(card), /再開予定/, JSON.stringify(message));
+      }
+    });
   });
 
   it("does not render a status select for watcher fetch errors", () => {

@@ -27,6 +27,24 @@ export interface TaskCardOptions {
   titlePrefix?: string;
 }
 
+const quotaError =
+  /^codex account quota exhausted \(usageLimitExceeded\); dispatch paused until (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$/;
+
+function localQuotaResumeTime(event?: WatcherEvent): string | undefined {
+  if (event?.type !== "retrying" || !event.error) return;
+  const utc = quotaError.exec(event.error)?.[1];
+  if (!utc) return;
+
+  const date = new Date(utc);
+  // Date can normalize invalid days and 24:00 into the following day.
+  if (Number.isNaN(date.getTime()) || date.toISOString() !== utc.replace("Z", ".000Z")) return;
+
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const day = `${year}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function buildTaskCard(
   task: Task,
   configuredStatuses: string[],
@@ -69,6 +87,8 @@ export function buildTaskCard(
     event?.pullRequest ? formatParentPullRequestField(event.pullRequest) : null,
   ].filter(isPresent);
   const overviewBlocks = buildFieldSections(primaryFields, errorFields, pullRequestFields);
+  const resumeTime = localQuotaResumeTime(event);
+  if (resumeTime) overviewBlocks.push(buildTextSection(`*再開予定（ローカル）*\n${resumeTime}`));
   const fallbackText =
     displayedAssignees.length > 0
       ? `${displayTitle}. Assigned to ${displayedAssignees.join(" ")}`
