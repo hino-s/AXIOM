@@ -10,7 +10,7 @@ AXL-83 では古い作業ツリーを最新 main に重ね、AXL-82 が
 1. fetch 後の origin/main を base、HEAD との merge-base を B とする。
    前回候補も旧 main を親に持つので、前回分を含む変更を取り出せる。共通祖先がなければ拒否する。
 2. B を一時 index に読み、従来の障害注入後に許可パスだけを削除込みで登録する。
-   B を親に仮コミットを作り、merge-tree --write-tree --merge-base=B で base と統合する。
+   B を親に仮コミットを作り、merge-tree --write-tree で base と統合する（仮コミットの親は B だけなので git が選ぶ merge-base は B になる。念のため `merge-base --all base 仮コミット` が B と一致することを確かめ、違えば拒否する。検証イメージの git 2.39 は --merge-base を持たないため使わない）。
    B と base が同じなら通常の許可差分になる。
 3. 競合なら stale-base conflict と両 SHA、ファイル一覧を JSON で出し、非ゼロ終了する。
    HEAD と通常 index は維持し、競合結果は push しない。Symphony の再試行・試行数上限に従い、

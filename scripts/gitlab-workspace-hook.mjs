@@ -173,12 +173,16 @@ function agentCommit() {
 }
 
 const agent = agentCommit();
+// The agent commit's only parent is mergeBase, an ancestor of base, so git's own merge-base of
+// (base, agent) is mergeBase. Check it instead of passing --merge-base (git >= 2.40; the pinned
+// verifier image ships git 2.39).
+if (git(["merge-base", "--all", base, agent]).trim() !== mergeBase)
+  throw new Error("統合の基点が作業開始時の main と一致しないため提出を拒否しました");
 let stagedTree;
 try {
   stagedTree = git([
     "merge-tree",
     "--write-tree",
-    "--merge-base=" + mergeBase,
     "--name-only",
     "--no-messages",
     "-z",
