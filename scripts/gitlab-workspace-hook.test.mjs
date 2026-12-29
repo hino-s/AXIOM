@@ -232,3 +232,124 @@ test("failed conflict patch keeps next launch patch-only", (context) => {
   assert.equal(git("-C", remote, "rev-parse", next.head + "^"), base);
   assert.equal(git("-C", remote, "show", "lab-axl-2:" + file), "upstream\nattempt 3");
 });
+
+function submission(context, upstream = "first", paths = ["src/duration.ts", "other"]) {
+  const { root, workspace, git, options, runId } = fixture(context);
+  const file = "src/duration.ts";
+  const write = (name, content) => writeFileSync(join(workspace, name), content);
+  const lines = (first, last) => [first, "middle", "separator", last, ""].join("\n");
+  write(file, lines("first", "last"));
+  write("other", "original");
+  write("outside", "untouched");
+  git("add", ".");
+  git("commit", "-qm", "initial");
+  const mergeBase = git("rev-parse", "HEAD");
+  git("branch", "lab-axl-2");
+  if (upstream !== "first") {
+    write(file, lines(upstream, "last"));
+    git("commit", "-qam", "sibling");
+  }
+  const base = git("rev-parse", "HEAD");
+  const remote = join(root, "remote.git");
+  git("clone", "-q", "--bare", ".", remote);
+  git("remote", "add", "origin", remote);
+  git("checkout", "-q", "--detach", mergeBase);
+  const policy = join(root, "policies/AXL-2.json");
+  writeFileSync(policy, JSON.stringify({ ...JSON.parse(readFileSync(policy, "utf8")), paths }));
+  const opts = options(runId);
+  Object.assign(opts.env, { TMPDIR: root, LINEAR_API_KEY: "fixture" });
+  const mock =
+    'globalThis.fetch=async()=>Response.json({data:{issue:{identifier:"AXL-2",state:{name:"In Review"}}}})';
+  const submit = () =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        ["--import", "data:text/javascript," + encodeURIComponent(mock), hook, "submit"],
+        opts,
+      ),
+    );
+  const pushed = () => git("--git-dir", remote, "rev-parse", "lab-axl-2");
+  return { git, file, write, lines, base, mergeBase, submit, pushed, workspace };
+}
+
+test("submit preserves sibling additions alongside two agent edits", (context) => {
+  const { git, file, write, lines, base, submit, pushed } = submission(context, "first\nsibling");
+  write(file, lines("first", "agent"));
+  write("other", "edited");
+  const { head } = submit();
+  assert.equal(pushed(), head);
+  assert.equal(git("rev-parse", "HEAD^"), base);
+  assert.equal(git("show", "HEAD:" + file), lines("first\nsibling", "agent").trim());
+  assert.equal(git("show", "HEAD:other"), "edited");
+  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(submit().reason, "unchanged");
+});
+
+test("overlapping changes fail without publication or index changes", (context) => {
+  const { git, file, write, lines, base, mergeBase, submit, pushed } = submission(
+    context,
+    "sibling",
+  );
+  write(file, lines("agent", "last"));
+  git("add", file);
+  const index = git("write-tree");
+  assert.throws(submit, (error) => {
+    assert.equal(error.status, 1);
+    assert.deepEqual(JSON.parse(error.stdout), {
+      submitted: false,
+      identifier: "AXL-2",
+      reason: "stale-base conflict",
+      base,
+      mergeBase,
+      files: [file],
+    });
+    return true;
+  });
+  assert.equal(pushed(), mergeBase);
+  assert.equal(git("rev-parse", "HEAD"), mergeBase);
+  assert.equal(git("write-tree"), index);
+});
+
+test("current base matches direct staging including deletion and ignores outside edits", (context) => {
+  const { git, file, write, workspace, submit } = submission(context);
+  write(file, "replacement");
+  rmSync(join(workspace, "other"));
+  write("outside", "ignored");
+  git("add", "--", file, "other");
+  const expected = git("write-tree");
+  git("add", "outside");
+  submit();
+  assert.equal(git("rev-parse", "HEAD^{tree}"), expected);
+  assert.equal(git("write-tree"), expected);
+});
+
+test("later attempt includes previous candidate and sibling changes", (context) => {
+  const { git, file, write, lines, base, submit } = submission(context, "sibling");
+  write("other", "previous");
+  git("commit", "-qam", "previous candidate");
+  write(file, lines("first", "new"));
+  submit();
+  assert.equal(git("rev-parse", "HEAD^"), base);
+  assert.equal(git("show", "HEAD:other"), "previous");
+  assert.equal(git("show", "HEAD:" + file), lines("sibling", "new").trim());
+});
+
+test("unrelated workspace history cannot publish", (context) => {
+  const { git, submit, pushed, mergeBase } = submission(context);
+  const unrelated = git("commit-tree", "HEAD^{tree}", "-m", "unrelated");
+  git("reset", "--quiet", unrelated);
+  assert.throws(submit, (error) => error.status !== 0 && error.stderr.includes("共通祖先"));
+  assert.equal(pushed(), mergeBase);
+  assert.equal(git("rev-parse", "HEAD"), unrelated);
+});
+
+test("upstream rename cannot redirect edits outside policy", (context) => {
+  const { git, file, write, submit, pushed, mergeBase } = submission(context);
+  git("mv", file, "renamed");
+  git("commit", "-qm", "rename");
+  git("push", "-q", "origin", "HEAD:main");
+  git("checkout", "-q", mergeBase);
+  write(file, "agent\n");
+  assert.throws(submit, (error) => error.status !== 0 && error.stderr.includes("許可範囲外"));
+  assert.equal(pushed(), mergeBase);
+});

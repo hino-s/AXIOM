@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
@@ -135,23 +135,89 @@ if (run.conflict) {
 }
 authenticated(["fetch", "--quiet", "origin", policy.target, branch]);
 const base = git(["rev-parse", `origin/${policy.target}`]).trim();
-// Stage only the files the verification policy allows the candidate to change.
-git(["reset", "--quiet", "--soft", base]);
-git(["reset", "--quiet"]);
+let mergeBase;
+try {
+  mergeBase = git(["merge-base", "HEAD", base]).trim();
+} catch (cause) {
+  throw new Error("共通祖先を確認できないため提出を拒否しました", { cause });
+}
 const fault = injectFirstCandidate({
   faultDir: env.AXIOM_FAULT_INJECTION_DIR,
   identifier,
   workspace: process.cwd(),
   allowedPaths: policy.paths,
 });
-git(["add", "--", ...policy.paths]);
-const staged = git(["diff", "--cached", "--name-only"]).trim();
-if (!staged) {
+function agentCommit() {
+  const dir = mkdtempSync(join(git(["rev-parse", "--absolute-git-dir"]).trim(), "submit-"));
+  const index = (args) =>
+    git(args, { env: { ...process.env, GIT_INDEX_FILE: join(dir, "index") } });
+  try {
+    index(["read-tree", mergeBase]);
+    // A path deleted in a prior submission can now be absent from both sides.
+    const tracked = index(["ls-files", "-z", "--", ...policy.paths]).split("\0");
+    const paths = policy.paths.filter(
+      (path) => tracked.includes(path) || lstatSync(path, { throwIfNoEntry: false }),
+    );
+    if (paths.length) index(["add", "--", ...paths]);
+    return git([
+      "commit-tree",
+      index(["write-tree"]).trim(),
+      "-p",
+      mergeBase,
+      "-m",
+      identifier,
+    ]).trim();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const agent = agentCommit();
+// The agent commit's only parent is mergeBase, an ancestor of base, so git's own merge-base of
+// (base, agent) is mergeBase. Check it instead of passing --merge-base (git >= 2.40; the pinned
+// verifier image ships git 2.39).
+if (git(["merge-base", "--all", base, agent]).trim() !== mergeBase)
+  throw new Error("統合の基点が作業開始時の main と一致しないため提出を拒否しました");
+let stagedTree;
+try {
+  stagedTree = git(
+    ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, agent],
+    { env: { ...process.env, GIT_ATTR_SOURCE: base } },
+  ).split("\0")[0];
+} catch (error) {
+  if (error.status !== 1) throw error;
+  const files = error.stdout.split("\0").slice(1).filter(Boolean);
+  console.log(
+    JSON.stringify({
+      submitted: false,
+      identifier,
+      reason: "stale-base conflict",
+      base,
+      mergeBase,
+      files,
+    }),
+  );
+  process.exit(1);
+}
+const changes = (from) =>
+  git(["diff", "--no-renames", "--name-only", "-z", from, stagedTree, "--"])
+    .split("\0")
+    .filter(Boolean);
+const files = changes(base);
+if (files.some((file) => !policy.paths.includes(file)))
+  throw new Error("統合結果に許可範囲外の変更があります");
+const refresh = changes(agent).filter((file) => policy.paths.includes(file));
+function adopt(head) {
+  if (refresh.length) git(["restore", "--source=" + head, "--worktree", "--", ...refresh]);
+  git(["reset", "--quiet", "--mixed", head]);
+}
+if (!files.length) {
+  adopt(base);
   console.log(JSON.stringify({ submitted: false, identifier, reason: "no allowed changes" }));
   process.exit(0);
 }
 const previous = git(["rev-parse", `origin/${branch}`]).trim();
-const stagedTree = git(["write-tree"]).trim();
+
 if (
   previous !== base &&
   git(["rev-parse", `${previous}^`]).trim() === base &&
@@ -161,7 +227,7 @@ if (
   // The branch already holds this exact candidate, still awaiting its verdict; a new SHA would
   // only re-trigger verification. A head that already has a verdict cannot be verified for the
   // next attempt, so resubmitting the same tree after Rework gets a fresh commit instead.
-  git(["reset", "--quiet", "--soft", previous]);
+  adopt(previous);
   console.log(
     JSON.stringify({ submitted: false, identifier, reason: "unchanged", head: previous }),
   );
@@ -170,7 +236,7 @@ if (
 const message = fault.injected
   ? `${identifier}: fault-injected first candidate (experiment; replaces the agent's files: ${fault.files.join(", ")})`
   : `${identifier}: autonomous candidate`;
-git(["commit", "--quiet", "--no-verify", "-m", message]);
+adopt(git(["commit-tree", stagedTree, "-p", base, "-m", message]).trim());
 const head = git(["rev-parse", "HEAD"]).trim();
 if (git(["rev-parse", "HEAD^"]).trim() !== base)
   throw new Error("Candidate is not a child of main");
@@ -188,7 +254,7 @@ console.log(
     branch,
     base,
     head,
-    files: staged.split("\n"),
+    files,
     faultInjected: fault.injected,
   }),
 );
