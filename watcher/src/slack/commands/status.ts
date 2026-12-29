@@ -16,23 +16,33 @@ export async function handleStatusCommand(command: MentionCommandContext): Promi
   let context = statusSummaryContext;
   if (args.length === 1 && context?.serviceNames.includes(argument)) {
     context = { serviceNames: [argument], startedAt: context.startedAt };
-  } else if (args.length === 1 && context && /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/.test(argument)) {
-    const identifier = argument.toUpperCase();
-    const tasks = context.serviceNames
-      .map((name) => store.getTask(`${name}:${identifier}`))
-      .filter((task) => task !== undefined);
-    if (tasks.length === 0) {
-      return postSlackOperationError(client, event, `No tracked task for ${identifier}.`);
+  } else if (context && isIssueLookup(args, context.serviceNames)) {
+    const identifiers = [...new Set(args.map((arg) => arg.toUpperCase()))];
+    const { serviceNames } = context;
+    const services = args.length === 1 ? serviceNames : [...new Set(serviceNames)];
+    const groups = identifiers.map((identifier) => {
+      const tasks = services
+        .map((name) => store.getTask(`${name}:${identifier}`))
+        .filter((task) => task !== undefined);
+      return { identifier, tasks };
+    });
+    const [first] = groups;
+    if (args.length === 1 && first.tasks.length === 0) {
+      return postSlackOperationError(client, event, `No tracked task for ${first.identifier}.`);
     }
 
-    const slackLinks = await getSlackLinks(command, tasks);
+    const matches = groups.flatMap((group) => group.tasks);
+    const slackLinks = await getSlackLinks(command, matches);
     const now = Date.now();
-    const text = tasks.map((task) => issueText(task, slackLinks.get(task.id), now)).join("\n");
+    const sections = groups.map(({ identifier, tasks }) => {
+      if (tasks.length === 0) return `No tracked task for ${identifier}.`;
+      return tasks.map((task) => issueText(task, slackLinks.get(task.id), now)).join("\n");
+    });
     await client.chat.postMessage({
       channel: event.channel,
       ...(event.threadTs ? { thread_ts: event.threadTs } : {}),
-      text,
-      blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+      text: sections.join("\n\n"),
+      blocks: sections.map((text) => ({ type: "section", text: { type: "mrkdwn", text } })),
       unfurl_links: false,
       unfurl_media: false,
     });
@@ -63,6 +73,12 @@ export async function handleStatusCommand(command: MentionCommandContext): Promi
     unfurl_links: false,
     unfurl_media: false,
   });
+}
+
+function isIssueLookup(args: string[], serviceNames: string[]): boolean {
+  if (args.length < 1 || args.length > 3) return false;
+  const issuePattern = /^[A-Za-z][A-Za-z0-9]*-[0-9]+$/;
+  return args.every((arg) => issuePattern.test(arg) && !serviceNames.includes(arg));
 }
 
 async function getSlackLinks({ client, logger }: MentionCommandContext, tasks: Task[]) {
