@@ -29,21 +29,35 @@ export async function handleAppMention(
 ): Promise<void> {
   const mention = parseMentionCommand(event, botUserId);
   if (!mention) return;
-  let handler = commandHandlers.get(mention.command);
+  let command = mention.command.toLowerCase();
+  let args = mention.args;
+  let handler = commandHandlers.get(command);
   let isSlackCommand = false;
-  if (!handler && mention.event.threadTs) {
+  if (!handler && mention.event.threadTs && slackCommandsForService) {
     const task = store.getTaskBySlackThread(mention.event.channel, mention.event.threadTs);
     const slackCommand = task
-      ? slackCommandsForService?.(task.serviceName).find(
-          ({ command }) => command === mention.command,
-        )
+      ? slackCommandsForService(task.serviceName).find((item) => item.command === command)
       : undefined;
     if (task && slackCommand) {
       handler = (context) => handleSlackCommand(slackCommand, task, context);
       isSlackCommand = true;
     }
   }
-  if (!handler) return;
+  if (!handler) {
+    if (
+      !statusSummaryContext ||
+      args.length > 0 ||
+      !/^[A-Za-z][A-Za-z0-9]*-[0-9]+$/.test(mention.command)
+    ) {
+      return;
+    }
+    const identifier = mention.command.toUpperCase();
+    // An exact service match would make status post a channel summary.
+    if (statusSummaryContext.serviceNames.includes(identifier)) return;
+    command = "status";
+    args = [identifier];
+    handler = handleStatusCommand;
+  }
 
   try {
     await handler({
@@ -51,7 +65,7 @@ export async function handleAppMention(
       client,
       logger,
       store,
-      args: mention.args,
+      args,
       takePrOptions,
       statusSummaryContext,
     });
@@ -62,13 +76,11 @@ export async function handleAppMention(
       {
         channel: mention.event.channel,
         threadTs:
-          mention.command === "take-pr"
+          command === "take-pr"
             ? (mention.event.threadTs ?? mention.event.ts)
             : mention.event.threadTs,
       },
-      isSlackCommand
-        ? `Slack command \`${mention.command}\` failed.`
-        : commandFailureMessage(mention.command),
+      isSlackCommand ? `Slack command \`${command}\` failed.` : commandFailureMessage(command),
       logger,
     );
   }
@@ -138,7 +150,7 @@ function parseMentionCommand(
       ...(typeof value.user === "string" ? { user: value.user } : {}),
       ...(typeof value.thread_ts === "string" ? { threadTs: value.thread_ts } : {}),
     },
-    command: command.toLowerCase(),
+    command,
     args,
   };
 }
