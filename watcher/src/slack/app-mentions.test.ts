@@ -1043,6 +1043,85 @@ describe("Slack status by issue", () => {
     };
   }
 
+  it("keeps issue and service order with an untracked issue in the middle", async () => {
+    const lab = {
+      ...task,
+      id: "axiom-lab:AXL-51",
+      serviceName: "axiom-lab",
+      title: "Copy & <test>",
+      status: "Done",
+    };
+    const other = { ...lab, id: "axiom-lab:E2-7", issueIdentifier: "E2-7", status: "Todo" };
+    const sections = [
+      `${detail}\n• [axiom-lab] AXL-51: Copy &amp; &lt;test&gt;\n  状態: Done`,
+      "No tracked task for AXL-24.",
+      "• [axiom-lab] E2-7: Copy &amp; &lt;test&gt;\n  状態: Todo",
+    ];
+    assert.deepEqual(await lookup("axl-51 AxL-24 e2-7", [other, lab, merged], thread), {
+      reads: [
+        "axiom-self:AXL-51",
+        "axiom-lab:AXL-51",
+        "axiom-self:AXL-24",
+        "axiom-lab:AXL-24",
+        "axiom-self:E2-7",
+        "axiom-lab:E2-7",
+      ],
+      calls: [parent, { ...reply(sections.join("\n\n"), sections), ...thread }],
+      errors: [],
+    });
+  });
+
+  it("posts untracked comparisons even after deduplicating to one issue", async () => {
+    const services = ["web-1"];
+    for (const [args, ids] of [
+      ["WEB-1 WEB-1", ["WEB-1"]],
+      ["WEB-1 a-0 Web-1", ["WEB-1", "A-0"]],
+    ] as const) {
+      const sections = ids.map((id) => `No tracked task for ${id}.`);
+      assert.deepEqual(await lookup(args, [], { services }), {
+        reads: ids.map((id) => `web-1:${id}`),
+        calls: [reply(sections.join("\n\n"), sections)],
+        errors: [],
+      });
+    }
+  });
+
+  it("keeps comparison details when a permalink fails", async () => {
+    const failure = new Error("permalink failed");
+    const sections = ["No tracked task for AXL-24.", `${heading}\n  ${links}`];
+    assert.deepEqual(await lookup("AXL-24 axl-51", [merged], { permalinkResponse: failure }), {
+      reads: ["axiom-self:AXL-24", "axiom-lab:AXL-24", "axiom-self:AXL-51", "axiom-lab:AXL-51"],
+      calls: [parent, reply(sections.join("\n\n"), sections)],
+      errors: [failure],
+    });
+  });
+
+  it("rejects invalid comparisons before any task or permalink lookup", async () => {
+    const usage = "[error] Usage: <@UBOT> `status [service]`";
+    const services = ["axiom-self", "web-1"];
+    const withServices = usage + " or `status <issue>`. Services: `axiom-self`, `web-1`";
+    for (const args of [
+      "AXL-51 axl-51 AXL-51 AXL-51",
+      "AXL-51 web-1",
+      "web-1 AXL-51 AXL-24",
+      "AXL-51 AXL-24 2E-7",
+      "AXL-51 ＡXL-24",
+      "AXL-51 AXL-２４",
+      "AXL-51 AXL–24",
+    ]) {
+      assert.deepEqual(await lookup(args, [merged], { ...thread, services }), {
+        reads: [],
+        calls: [{ channel: "C999", ...thread, text: withServices }],
+        errors: [],
+      });
+    }
+    assert.deepEqual(await lookup("AXL-51 AXL-24", [merged], { services: null }), {
+      reads: [],
+      calls: [{ channel: "C999", text: usage }],
+      errors: [],
+    });
+  });
+
   it("finds a merged issue at the root and normalizes issue keys in threads", async () => {
     const other = {
       ...merged,
