@@ -11,10 +11,15 @@ AXL-83 では古い作業ツリーを最新 main に重ね、AXL-82 が
    前回候補も旧 main を親に持つので、前回分を含む変更を取り出せる。共通祖先がなければ拒否する。
 2. B を一時 index に読み、従来の障害注入後に許可パスだけを削除込みで登録する。
    B を親に仮コミットを作り、merge-tree --write-tree で base と統合する（仮コミットの親は B だけなので git が選ぶ merge-base は B になる。念のため `merge-base --all base 仮コミット` が B と一致することを確かめ、違えば拒否する。検証イメージの git 2.39 は --merge-base を持たないため使わない）。
-   B と base が同じなら通常の許可差分になる。
+   B と base が同じなら通常の許可差分になる。merge-tree は `GIT_ATTR_SOURCE=<base>` で実行し、
+   作業環境の .gitattributes（エージェントが書ける）の merge=union などで競合停止を回避させない
+   （git 2.42 以上で有効。本番ホストは 2.52。2.39 では無視される）。
 3. 競合なら stale-base conflict と両 SHA、ファイル一覧を JSON で出し、非ゼロ終了する。
-   HEAD と通常 index は維持し、競合結果は push しない。Symphony の再試行・試行数上限に従い、
-   更新された作業環境で再試行する。フック自身は再試行も競合解消も行わない。
+   HEAD と通常 index は維持し、競合結果は push しない。Symphony は after_run の失敗を無視し、
+   チケットは In Review（active_states 外）のまま新しい候補なしで止まる。自動の再試行はない。
+   フック自身も再試行や競合解消をせず、Rework へ戻すこともしない（同じ古い作業環境で再実行して
+   同じ競合を繰り返すため）。人間（運用者）が Rework に戻すか起票し直す。並行チケットは変更
+   パスを重ねない運用とし、この停止は例外として扱う。
    [検証後の競合再実装](design-rebase-conflict-rework.md) のイベントは発行せず、
    既存の run.conflict は引き続き専用パッチ経路を通る。
 4. base との差を rename 検出なしで照合し、許可外なら拒否、空なら提出しない。

@@ -180,15 +180,10 @@ if (git(["merge-base", "--all", base, agent]).trim() !== mergeBase)
   throw new Error("統合の基点が作業開始時の main と一致しないため提出を拒否しました");
 let stagedTree;
 try {
-  stagedTree = git([
-    "merge-tree",
-    "--write-tree",
-    "--name-only",
-    "--no-messages",
-    "-z",
-    base,
-    agent,
-  ]).split("\0")[0];
+  stagedTree = git(
+    ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, agent],
+    { env: { ...process.env, GIT_ATTR_SOURCE: base } },
+  ).split("\0")[0];
 } catch (error) {
   if (error.status !== 1) throw error;
   const files = error.stdout.split("\0").slice(1).filter(Boolean);
