@@ -1,5 +1,8 @@
+import { gitLabLaunchHolderEvent, type LaunchHolder } from "../domain/gitlab-launch-holder.ts";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
+  conflictEvent,
+  gitLabImplementationBudget,
   gitLabIntentEvent,
   gitLabLinearMirroredEvent,
   gitLabLaunchReservedEvent,
@@ -14,7 +17,11 @@ import {
   type GitLabReceipt,
   type GitLabRequirement,
 } from "../domain/gitlab-reconciliation.ts";
-import { deriveGitLabTaskState, pendingGitLabRetry } from "../domain/gitlab-task-state.ts";
+import {
+  conflicts,
+  deriveGitLabTaskState,
+  pendingGitLabRetry,
+} from "../domain/gitlab-task-state.ts";
 import type { TaskEvent } from "../domain/task.ts";
 import type { WatcherDatabase } from "./database.ts";
 import { services, taskEvents, tasks } from "./schema.ts";
@@ -42,6 +49,14 @@ export function recordGitLabReceipt(db: WatcherDatabase, receipt: GitLabReceipt)
         ) {
           throw new Error("GitLab receipt does not match the registered requirement");
         }
+        const events = getGitLabTaskEvents(tx, receipt.taskId);
+        const retries = conflicts(events, requirement.generation);
+        if (
+          receipt.attempt !== undefined &&
+          (receipt.attempt > gitLabImplementationBudget + retries.length ||
+            retries.some((c) => c.slot[1] === receipt.attempt || c.head === receipt.head))
+        )
+          throw new Error("Invalid GitLab implementation attempt");
         const conflictingAttempt = tx
           .select({ id: taskEvents.id })
           .from(taskEvents)
@@ -160,49 +175,69 @@ export function recordGitLabRequirement(db: WatcherDatabase, requirement: GitLab
   );
 }
 
-export function reserveGitLabLaunch(db: WatcherDatabase, taskId: string): number | undefined {
+function availableLaunch(events: TaskEvent[]) {
+  const state = deriveGitLabTaskState(events);
+  if (state?.state !== "awaiting-verification") return undefined;
+  const { generation } = state.requirement;
+  const used = (attempt: number) =>
+    events.some(
+      (event) =>
+        event.type === gitLabLaunchReservedEvent &&
+        event.body === JSON.stringify([generation, attempt]),
+    );
+  // A slot stays held until its reservation is released by a recorded host-crash recovery.
+  const held = (attempt: number) =>
+    countSlotEvents(events, gitLabLaunchReservedEvent, generation, attempt) >
+    countSlotEvents(events, gitLabLaunchRecoveredEvent, generation, attempt);
+  const retry = pendingGitLabRetry(events);
+  let attempt = 1;
+  if (retry) {
+    if (
+      !used(retry.attempt) ||
+      !events.some(
+        (event) => event.type === gitLabRetryReservedEvent && event.body === retry.retryKey,
+      )
+    )
+      return undefined;
+    attempt = retry.attempt + 1;
+  } else if (
+    events.some(
+      (event) =>
+        event.type === gitLabVerificationEvent && jsonReceiptGeneration(event.body) === generation,
+    )
+  )
+    return undefined;
+  if (held(attempt)) return undefined;
+  return { generation, attempt };
+}
+
+export function reserveGitLabLaunch(
+  db: WatcherDatabase,
+  taskId: string,
+  holder?: Omit<LaunchHolder, "slot">,
+): number | undefined {
   return db.transaction(
     (tx) => {
-      const events = getGitLabTaskEvents(tx, taskId);
-      const state = deriveGitLabTaskState(events);
-      if (state?.state !== "awaiting-verification") return undefined;
-      const { generation } = state.requirement;
-      const used = (attempt: number) =>
-        events.some(
-          (event) =>
-            event.type === gitLabLaunchReservedEvent &&
-            event.body === JSON.stringify([generation, attempt]),
-        );
-      // A slot stays held until its reservation is released by a recorded host-crash recovery.
-      const held = (attempt: number) =>
-        countSlotEvents(events, gitLabLaunchReservedEvent, generation, attempt) >
-        countSlotEvents(events, gitLabLaunchRecoveredEvent, generation, attempt);
-      const retry = pendingGitLabRetry(events);
-      let attempt = 1;
-      if (retry) {
-        if (
-          !used(retry.attempt) ||
-          !events.some(
-            (event) => event.type === gitLabRetryReservedEvent && event.body === retry.retryKey,
-          )
-        )
-          return undefined;
-        attempt = retry.attempt + 1;
-      } else if (
-        events.some(
-          (event) =>
-            event.type === gitLabVerificationEvent &&
-            jsonReceiptGeneration(event.body) === generation,
-        )
-      )
-        return undefined;
-      if (held(attempt)) return undefined;
-      insertTaskEvent(tx, {
+      const current = availableLaunch(getGitLabTaskEvents(tx, taskId));
+      if (!current) return undefined;
+      const { generation, attempt } = current;
+      const launch = insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchReservedEvent,
         actor: "symphony",
         body: JSON.stringify([generation, attempt]),
       });
+      if (holder)
+        insertTaskEvent(tx, {
+          taskId,
+          type: gitLabLaunchHolderEvent,
+          actor: "symphony",
+          body: JSON.stringify({
+            ...holder,
+            slot: [generation, attempt],
+            launchEventId: launch.id,
+          }),
+        });
       return attempt;
     },
     { behavior: "immediate" },
@@ -348,6 +383,7 @@ export function gitLabLaunchIsCurrent(
   db: WatcherDatabase,
   requirement: GitLabRequirement,
   attempt: number,
+  head?: string,
 ): boolean {
   const events = getGitLabTaskEvents(db, requirement.taskId);
   const state = deriveGitLabTaskState(events);
@@ -360,6 +396,12 @@ export function gitLabLaunchIsCurrent(
     active.mrIid !== requirement.mrIid ||
     active.policyVersion !== requirement.policyVersion ||
     active.target !== requirement.target
+  )
+    return false;
+  const retries = conflicts(events, active.generation);
+  if (
+    attempt > gitLabImplementationBudget + retries.length ||
+    retries.some((c) => c.slot[1] === attempt || c.head === head)
   )
     return false;
   const latestLaunch = events.findLast(
@@ -400,6 +442,7 @@ export function getGitLabTaskEvents(
         taskId === undefined ? undefined : eq(taskEvents.taskId, taskId),
         inArray(taskEvents.type, [
           gitLabRequirementEvent,
+          conflictEvent,
           gitLabVerificationEvent,
           gitLabIntentEvent,
           gitLabObservationEvent,

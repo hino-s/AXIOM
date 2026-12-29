@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
+import { patchPath, retryBusy, submitPatch } from "./verification/conflict.mjs";
 import { injectFirstCandidate } from "./verification/fault-injection.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 import { gitLabEnvFor, readBindingFile } from "../watcher/src/config/gitlab-binding.ts";
@@ -47,6 +48,62 @@ if (action === "clone") {
 }
 
 const policy = loadPolicy(join(policyDirectory, identifier + ".json"));
+// A recovered slot can be reserved again with the same generation and attempt.
+// Bind the holder to the reservation event as well as the slot.
+async function currentRunMatches(runId) {
+  if (!env.AXIOM_WATCHER_DB || !env.AXIOM_SERVICE) return false;
+  const { createDatabase } = await import("../watcher/src/persistence/database.ts");
+  const { taskIdFor } = await import("../watcher/src/persistence/store.ts");
+  const { getGitLabTaskEvents } = await import("../watcher/src/persistence/gitlab-journal.ts");
+  const { getTaskEventsOfTypes } = await import("../watcher/src/persistence/task-event-store.ts");
+  const { gitLabLaunchHolderEvent, parseLaunchHolder } =
+    await import("../watcher/src/domain/gitlab-launch-holder.ts");
+  const { gitLabLaunchReservedEvent, gitLabLaunchRecoveredEvent } =
+    await import("../watcher/src/domain/gitlab-reconciliation.ts");
+  const { deriveGitLabTaskState, pendingGitLabRetry, patchSubmission } =
+    await import("../watcher/src/domain/gitlab-task-state.ts");
+  const taskId = taskIdFor(env.AXIOM_SERVICE, identifier);
+  const database = createDatabase(env.AXIOM_WATCHER_DB, { readonly: true });
+  try {
+    database.client.pragma("busy_timeout = 200");
+    return database.db.transaction((tx) => {
+      const events = getGitLabTaskEvents(tx, taskId);
+      const state = deriveGitLabTaskState(events);
+      if (state?.state !== "awaiting-verification") return false;
+      const retry = pendingGitLabRetry(events);
+      const attempt = (retry?.attempt ?? 0) + 1;
+      const slot = JSON.stringify([state.requirement.generation, attempt]);
+      const launch = events.findLast(
+        (event) =>
+          event.type === gitLabLaunchReservedEvent || event.type === gitLabLaunchRecoveredEvent,
+      );
+      if (launch?.type !== gitLabLaunchReservedEvent || launch.body !== slot) return false;
+      const row = getTaskEventsOfTypes(tx, taskId, [gitLabLaunchHolderEvent], launch.id).at(-1);
+      const holder = parseLaunchHolder(row?.body);
+      return (
+        holder?.runId === runId &&
+        JSON.stringify(holder.slot) === slot &&
+        JSON.parse(row.body).launchEventId === launch.id && {
+          slot,
+          launchEventId: launch.id,
+          conflict: patchSubmission(events, state.requirement.generation),
+          target: state.requirement.target,
+        }
+      );
+    });
+  } finally {
+    database.close();
+  }
+}
+
+if (!env.SYMPHONY_RUN_ID) throw new Error("SYMPHONY_RUN_ID が未設定のため提出を拒否しました");
+const readRun = () => retryBusy(() => currentRunMatches(env.SYMPHONY_RUN_ID)).catch(() => false);
+const run = await readRun();
+if (!run)
+  throw new Error(
+    "SYMPHONY_RUN_ID と現在の起動枠の保持者との一致を確認できないため提出を拒否しました",
+  );
+
 // Publish only a handed-off candidate (see verification/handoff.mjs). Checked before touching git so
 // an interrupted or failed run leaves the workspace exactly as the agent left it.
 const handoffState = await fetchIssueState(identifier, { apiKey: env.LINEAR_API_KEY });
@@ -59,6 +116,21 @@ if (!isHandedOff(handoffState, env.AXIOM_HANDOFF_STATUS)) {
       state: handoffState ?? null,
     }),
   );
+  process.exit(0);
+}
+if (run.conflict) {
+  const result = await submitPatch({
+    remote,
+    header,
+    branch,
+    target: policy.target,
+    paths: policy.paths,
+    base: run.conflict.base,
+    head: run.conflict.head,
+    patch: patchPath(run, policy.target),
+    current: async () => (await readRun())?.launchEventId === run.launchEventId,
+  });
+  console.log(JSON.stringify({ submitted: true, identifier, branch, ...result }));
   process.exit(0);
 }
 authenticated(["fetch", "--quiet", "origin", policy.target, branch]);

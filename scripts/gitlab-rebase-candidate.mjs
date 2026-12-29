@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { publishBase } from "./verification/conflict.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +12,7 @@ import {
   serviceOfTask,
 } from "../watcher/src/config/gitlab-binding.ts";
 import { loadPolicy } from "./verification/policy.mjs";
-import { rebaseCandidate } from "./verification/rebase.mjs";
+import { rebaseCandidate, rebaseRefusal } from "./verification/rebase.mjs";
 
 // Re-bases the handed-off candidate of one GitLab-bound task after its target branch advanced
 // (the gate reports unexpected-parent and never merges it). Started by the Watcher when the
@@ -39,7 +41,7 @@ if (
 const { createDatabase } = await import("../watcher/src/persistence/database.ts");
 const { getGitLabTaskEvents } = await import("../watcher/src/persistence/gitlab-journal.ts");
 const { deriveGitLabTaskState } = await import("../watcher/src/domain/gitlab-task-state.ts");
-const { gitLabLaunchReservedEvent, gitLabVerificationEvent } =
+const { conflictEvent, gitLabLaunchReservedEvent, gitLabVerificationEvent } =
   await import("../watcher/src/domain/gitlab-reconciliation.ts");
 
 function pendingSlot() {
@@ -56,12 +58,23 @@ function pendingSlot() {
     );
     if (!launch) return undefined;
     const attempt = JSON.parse(launch.body)[1];
+    const sendBacks = events
+      .filter((event) => event.type === conflictEvent)
+      .map((event) => JSON.parse(event.body));
+    if (sendBacks.some((conflict) => JSON.stringify(conflict.slot) === launch.body))
+      return "conflicted";
     const verified = events.some((event) => {
       if (event.type !== gitLabVerificationEvent) return false;
       const receipt = JSON.parse(event.body ?? "null");
       return receipt?.generation === generation && receipt?.attempt === attempt;
     });
-    return verified ? undefined : { requirement: state.requirement, attempt };
+    return verified
+      ? undefined
+      : {
+          requirement: state.requirement,
+          attempt,
+          conflictHeads: sendBacks.map((conflict) => conflict.head),
+        };
   } finally {
     database.close();
   }
@@ -74,6 +87,7 @@ const done = (result, code = 0) => {
   process.exit(code);
 };
 const slot = pendingSlot();
+if (slot === "conflicted") done({ rebased: false, reason: "conflicted slot" }, 3);
 if (!slot) done({ rebased: false, reason: "no pending launch slot" });
 const policy = loadPolicy(join(paths.policies, identifier + ".json"));
 if (slot.requirement.target !== policy.target) throw new Error("Policy target mismatch");
@@ -105,6 +119,8 @@ try {
   ]);
   const target = git(["rev-parse", `refs/remotes/origin/${policy.target}`]);
   const head = git(["rev-parse", `refs/remotes/origin/${branch}`]);
+  if (slot.conflictHeads.includes(head))
+    done({ rebased: false, reason: "conflicted head", head }, 3);
   if (await headHasVerdict(paths.watcherDb, head))
     done({ rebased: false, reason: "the candidate already has a verdict", head });
   const result = rebaseCandidate({
@@ -115,7 +131,21 @@ try {
     message: `${identifier}: autonomous candidate\n\nRebased-from: ${head}\nAttempt: ${slot.requirement.generation}/${slot.attempt}`,
   });
   if (result.status === "not-stale") done({ rebased: false, reason: "not stale", head });
-  if (result.status !== "rebased") done({ rebased: false, reason: result.status, head }, 5);
+  if (result.status === "conflict") {
+    try {
+      const root =
+        env.AXIOM_TICKET_WORKSPACE_ROOT ??
+        fileURLToPath(
+          new URL("../data/symphony/workspaces/" + serviceOfTask(taskId) + "/", import.meta.url),
+        );
+      if (!root || !isAbsolute(root)) throw Error();
+      publishBase(repository, target, join(root, identifier));
+    } catch {
+      done({ rebased: false, reason: "base publication failed", head }, 5);
+    }
+  }
+  if (result.status !== "rebased")
+    done(rebaseRefusal(result, head, [slot.requirement.generation, slot.attempt]), 5);
   git([
     "-c",
     header,

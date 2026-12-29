@@ -4,6 +4,7 @@ import { listGitLabBindings } from "../config/gitlab-binding.ts";
 import { codexQuotaPausedEvent } from "../domain/codex-quota-pause.ts";
 import { isTerminalLinearStateType } from "../domain/linear.ts";
 import {
+  conflictEvent,
   gitLabIntentEvent,
   gitLabLaunchRecoveredEvent,
   gitLabLaunchReservedEvent,
@@ -42,6 +43,7 @@ const opsAlertsBaselineEvent = "ops_alerts_baseline";
 const integrationAlertMaxAgeMs = 24 * 60 * 60_000;
 
 const journalTypes = [
+  conflictEvent,
   gitLabRequirementEvent,
   gitLabVerificationEvent,
   gitLabIntentEvent,

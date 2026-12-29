@@ -216,9 +216,11 @@ defmodule SymphonyElixir.Workspace do
 
   def remove_issue_workspaces(_identifier, _worker_host), do: :ok
 
-  @spec run_before_run_hook(Path.t(), map() | String.t() | nil, worker_host()) ::
+  # Legacy callers omit the ID and set it on the calling process. Explicit IDs
+  # take precedence when a delegated hook belongs to a different run.
+  @spec run_before_run_hook(Path.t(), map() | String.t() | nil, worker_host(), String.t() | nil) ::
           :ok | {:error, term()}
-  def run_before_run_hook(workspace, issue_or_identifier, worker_host \\ nil) when is_binary(workspace) do
+  def run_before_run_hook(workspace, issue_or_identifier, worker_host \\ nil, run_id \\ Process.get(:symphony_run_id)) when is_binary(workspace) do
     issue_context = issue_context(issue_or_identifier)
     hooks = Config.settings!().hooks
 
@@ -227,12 +229,12 @@ defmodule SymphonyElixir.Workspace do
         :ok
 
       command ->
-        run_hook(command, workspace, issue_context, "before_run", worker_host)
+        run_hook(command, workspace, issue_context, "before_run", worker_host, run_id)
     end
   end
 
-  @spec run_after_run_hook(Path.t(), map() | String.t() | nil, worker_host()) :: :ok
-  def run_after_run_hook(workspace, issue_or_identifier, worker_host \\ nil) when is_binary(workspace) do
+  @spec run_after_run_hook(Path.t(), map() | String.t() | nil, worker_host(), String.t() | nil) :: :ok
+  def run_after_run_hook(workspace, issue_or_identifier, worker_host \\ nil, run_id \\ Process.get(:symphony_run_id)) when is_binary(workspace) do
     issue_context = issue_context(issue_or_identifier)
     hooks = Config.settings!().hooks
 
@@ -241,7 +243,7 @@ defmodule SymphonyElixir.Workspace do
         :ok
 
       command ->
-        run_hook(command, workspace, issue_context, "after_run", worker_host)
+        run_hook(command, workspace, issue_context, "after_run", worker_host, run_id)
         |> ignore_hook_failure()
     end
   end
@@ -394,18 +396,14 @@ defmodule SymphonyElixir.Workspace do
   defp ignore_hook_failure(:ok), do: :ok
   defp ignore_hook_failure({:error, _reason}), do: :ok
 
-  defp run_hook(command, workspace, issue_context, hook_name, nil) do
+  defp run_hook(command, workspace, issue_context, hook_name, worker_host, run_id \\ nil)
+
+  defp run_hook(command, workspace, issue_context, hook_name, nil, run_id) do
     timeout_ms = Config.settings!().hooks.timeout_ms
 
     Logger.info("Running workspace hook hook=#{hook_name} #{issue_log_context(issue_context)} workspace=#{workspace} worker_host=local")
 
-    # Read in the calling (agent run) process, before the hook task is spawned. Without a run id
-    # the variable is removed, so one inherited from Symphony's own environment never leaks in.
-    env =
-      case Process.get(:symphony_run_id) do
-        run_id when is_binary(run_id) -> [{"SYMPHONY_RUN_ID", run_id}]
-        _ -> [{"SYMPHONY_RUN_ID", nil}]
-      end
+    env = [{"SYMPHONY_RUN_ID", run_id}]
 
     task =
       Task.async(fn ->
@@ -425,12 +423,14 @@ defmodule SymphonyElixir.Workspace do
     end
   end
 
-  defp run_hook(command, workspace, issue_context, hook_name, worker_host) when is_binary(worker_host) do
+  defp run_hook(command, workspace, issue_context, hook_name, worker_host, run_id) when is_binary(worker_host) do
     timeout_ms = Config.settings!().hooks.timeout_ms
 
     Logger.info("Running workspace hook hook=#{hook_name} #{issue_log_context(issue_context)} workspace=#{workspace} worker_host=#{worker_host}")
 
-    case run_remote_command(worker_host, "cd #{shell_escape(workspace)} && #{command}", timeout_ms) do
+    env = if run_id, do: "export SYMPHONY_RUN_ID=#{shell_escape(run_id)}", else: "unset SYMPHONY_RUN_ID"
+
+    case run_remote_command(worker_host, "cd #{shell_escape(workspace)} && #{env} && #{command}", timeout_ms) do
       {:ok, cmd_result} ->
         handle_hook_command_result(cmd_result, workspace, issue_context, hook_name)
 

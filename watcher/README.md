@@ -262,3 +262,7 @@ and must not conflict with built-in commands.
 
 Put larger command implementations in the gitignored root `commands/` directory and import them
 from `config.ts`.
+
+### 候補のリベース競合
+
+検証ジョブが終了コード 4 を返し、再構成が終了コード 5 と構造化された競合情報を返すと、Watcher はチケットごとに最大 2 回、Linear の通常の再試行経路で Rework に戻します。競合した旧 SHA は検証対象から除外します。再構成プロセスは競合を返す前に、対象 main をチケット直下の `.axiom-base-<SHA>` に公開します。公開に失敗すると Review に留め、担当者に通知します。共有作業ツリーは初期化しません。実装者は Linear の指示に従いコピーで作業し、`.axiom-patch-g<世代>-a<次の試行>.diff` を残します。submit は競合由来の枠に限り一時 clone でパッチを検査・適用し、旧 head を指定して push します。競合回数は journal の `gitlab_rebase_conflict_rework` で確認できます。[設計と手動対応の条件](../docs/design-rebase-conflict-rework.md)

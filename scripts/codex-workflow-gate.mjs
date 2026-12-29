@@ -1,3 +1,7 @@
+import {
+  conflictLimit,
+  gitLabImplementationBudget,
+} from "../watcher/src/domain/gitlab-reconciliation.ts";
 import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +35,9 @@ if (
   !/^[\w-]+:[A-Z][A-Z0-9]*-[0-9]+$/.test(taskId) ||
   !Number.isSafeInteger(generation) ||
   generation < 1 ||
-  (attempt !== 1 && attempt !== 2) ||
+  !Number.isSafeInteger(attempt) ||
+  attempt < 1 ||
+  attempt > gitLabImplementationBudget + conflictLimit ||
   (input.binding &&
     (typeof input.binding.watcherDb !== "string" || !isAbsolute(input.binding.watcherDb))) ||
   typeof token !== "string" ||
@@ -106,7 +112,7 @@ async function requireCurrentLaunch() {
   const { gitLabLaunchIsCurrent } = await import("../watcher/src/persistence/gitlab-journal.ts");
   const database = createDatabase(input.binding.watcherDb, { readonly: true });
   try {
-    if (!gitLabLaunchIsCurrent(database.db, requirement, attempt))
+    if (!gitLabLaunchIsCurrent(database.db, requirement, attempt, report.sha))
       throw new Error("No current trusted Symphony launch for this candidate");
   } finally {
     database.close();

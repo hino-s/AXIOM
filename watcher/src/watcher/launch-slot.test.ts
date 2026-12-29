@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { gitLabLaunchHolderEvent } from "../domain/gitlab-launch-holder.ts";
 import { gitLabLaunchRecoveredEvent } from "../domain/gitlab-reconciliation.ts";
 import { createDatabase } from "../persistence/database.ts";
+import { reserveGitLabLaunch } from "../persistence/gitlab-journal.ts";
 import { getTaskEventsOfTypes } from "../persistence/task-event-store.ts";
 import { WatcherStore } from "../persistence/store.ts";
 import {
@@ -111,7 +113,7 @@ async function fixture(context: TestContext) {
     ...overrides,
   });
   const events = (type: string) => getTaskEventsOfTypes(database.db, taskId, [type]);
-  return { db: database.db, ctx, events };
+  return { db: database.db, ctx, events, directory };
 }
 
 test("the holder of a reservation is recorded with the run identity", async (context) => {
@@ -272,7 +274,9 @@ test("automatic releases stop after the per-attempt budget", async (context) => 
 
 test("without a run identity, a holder record or GitLab heads nothing is released", async (context) => {
   const { db, ctx, events } = await fixture(context);
-  await reserveLaunchSlot(db, ctx({ runId: "" }));
+  for (const runId of ["", "bad"])
+    assert.equal((await reserveLaunchSlot(db, ctx({ runId }))).reserved, false);
+  assert.equal(reserveGitLabLaunch(db, taskId), 1);
   assert.match(
     (await reserveLaunchSlot(db, ctx({ runId: run("b") }))).reserved ? "" : "held",
     /held/,
@@ -345,4 +349,36 @@ test("workspace scan: only vanished processes are skipped without a status check
     workspaceProcesses(proc, workspace, new Set(), 0n, delegated, 1000).map((p) => p.pid),
     [11, 12],
   );
+});
+
+async function conflictFixture(context: TestContext) {
+  const setup = await fixture(context);
+  const { db, ctx } = setup;
+  const store = new WatcherStore(db);
+  assert.deepEqual(await reserveLaunchSlot(db, ctx()), { reserved: true, attempt: 1 });
+  const head = "b".repeat(40);
+  store.addEvent({
+    taskId,
+    type: "gitlab_rebase_conflict_rework",
+    actor: "watcher",
+    body: JSON.stringify({ slot: [1, 1], head, base: main, files: ["src/a.ts"] }),
+  });
+  store.addEvent({
+    taskId,
+    type: "gitlab_retry_reserved",
+    actor: "watcher",
+    body: JSON.stringify([1, 2, head]),
+  });
+  return setup;
+}
+
+test("conflict launch preserves shared files", async (context) => {
+  const { db, ctx, directory } = await conflictFixture(context);
+  const path = join(directory, "unfinished");
+  writeFileSync(path, "agent");
+  assert.deepEqual(await reserveLaunchSlot(db, ctx({ workspace: directory })), {
+    reserved: true,
+    attempt: 2,
+  });
+  assert.equal(readFileSync(path, "utf8"), "agent");
 });

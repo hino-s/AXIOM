@@ -16,7 +16,11 @@ import { join } from "node:path";
 //   conflict       the target changed one of the candidate's policy paths since the candidate base
 export function rebaseCandidate({ repository, head, target, paths, message }) {
   const git = (args, options = {}) =>
-    execFileSync("git", ["-C", repository, ...args], { encoding: "utf8", ...options }).trim();
+    execFileSync("git", ["-C", repository, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      ...options,
+    }).trim();
   const parents = git(["rev-list", "--parents", "-n", "1", head]).split(" ").slice(1);
   if (parents.length !== 1) return { status: "unexpected" };
   const [parent] = parents;
@@ -38,8 +42,8 @@ export function rebaseCandidate({ repository, head, target, paths, message }) {
       return undefined;
     }
   };
-  if (paths.some((path) => blob(parent, path) !== blob(target, path)))
-    return { status: "conflict" };
+  const files = paths.filter((path) => blob(parent, path) !== blob(target, path));
+  if (files.length) return { status: "conflict", files, base: target };
 
   const scratch = mkdtempSync(join(tmpdir(), "axiom-rebase-"));
   try {
@@ -66,4 +70,14 @@ export function rebaseCandidate({ repository, head, target, paths, message }) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+export function rebaseRefusal(result, head, slot) {
+  return {
+    rebased: false,
+    reason: result.status,
+    head,
+    slot,
+    ...(result.status === "conflict" ? { files: result.files, base: result.base } : {}),
+  };
 }

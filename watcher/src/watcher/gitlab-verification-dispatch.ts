@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 
 import {
+  conflictEvent,
+  conflictLimit,
   gitLabLaunchReservedEvent,
   gitLabRequirementEvent,
   gitLabVerificationEvent,
@@ -24,11 +26,39 @@ const ISSUE_STATE_QUERY = `
 // Child processes get only what verification needs; Watcher's Linear and Slack secrets stay here.
 const CHILD_ENV_KEYS = ["PATH", "HOME", "LANG", "TMPDIR", "XDG_RUNTIME_DIR", "USER", "LOGNAME"];
 
-type RunVerifier = (script: string, taskId: string, env: NodeJS.ProcessEnv) => Promise<number>;
+type Result = number | { code: number; stdout: string };
+function conflictOutput(stdout: string, taskId: string, slot: string) {
+  try {
+    const value = JSON.parse(stdout);
+    const sha = (v: unknown) => typeof v === "string" && /^[0-9a-f]{40}$/.test(v);
+    if (
+      value?.taskId === taskId &&
+      value.reason === "conflict" &&
+      JSON.stringify(value.slot) === slot &&
+      sha(value.base) &&
+      sha(value.head) &&
+      Array.isArray(value.files) &&
+      value.files.length &&
+      value.files.every((f: unknown) => typeof f === "string" && f.trim())
+    )
+      return { slot: value.slot, base: value.base, head: value.head, files: value.files };
+  } catch {
+    return undefined;
+  }
+}
 
-function runNodeScript(script: string, taskId: string, env: NodeJS.ProcessEnv): Promise<number> {
+type RunVerifier = (script: string, taskId: string, env: NodeJS.ProcessEnv) => Promise<Result>;
+
+function runNodeScript(script: string, taskId: string, env: NodeJS.ProcessEnv): Promise<Result> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [script, taskId], { env, stdio: "ignore" });
+    const child = spawn(process.execPath, [script, taskId], {
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let stdout = "";
+    child.stdout.setEncoding("utf8").on("data", (data: string) => {
+      if (stdout.length <= 65536) stdout += data;
+    });
     const timer = setTimeout(() => child.kill("SIGTERM"), 15 * 60 * 1_000);
     child.once("error", () => {
       clearTimeout(timer);
@@ -36,7 +66,7 @@ function runNodeScript(script: string, taskId: string, env: NodeJS.ProcessEnv): 
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      resolve(code ?? -1);
+      resolve({ code: code ?? -1, stdout: stdout.length <= 65536 ? stdout : "" });
     });
   });
 }
@@ -94,6 +124,8 @@ export function createGitLabVerificationDispatch(
     if (!launch) return undefined;
     const attempt = (JSON.parse(launch.body ?? "null") as [number, number])[1];
     const verified = events.some((event) => {
+      if (event.type === conflictEvent)
+        return JSON.stringify(JSON.parse(event.body!).slot) === launch.body;
       if (event.type !== gitLabVerificationEvent) return false;
       const receipt = JSON.parse(event.body ?? "null") as {
         generation?: number;
@@ -135,7 +167,8 @@ export function createGitLabVerificationDispatch(
         report(`GitLab verification readiness pending for ${taskId}`);
         continue;
       }
-      const code = await runVerifier(script!, taskId, childEnv);
+      const result = await runVerifier(script!, taskId, childEnv);
+      const code = typeof result === "number" ? result : result.code;
       store.addEvent({
         taskId,
         type: gitLabVerificationDispatchedEvent,
@@ -145,7 +178,27 @@ export function createGitLabVerificationDispatch(
       if (code === staleCandidateExit && rebaseScript) {
         // The target advanced under a handed-off candidate; rebuild it on the new target. The
         // rebased head is verified from scratch on the next cycle.
-        const rebaseCode = await runVerifier(rebaseScript, taskId, childEnv);
+        const rebase = await runVerifier(rebaseScript, taskId, childEnv);
+        const rebaseCode = typeof rebase === "number" ? rebase : rebase.code;
+        const conflict =
+          rebaseCode === 5 &&
+          typeof rebase !== "number" &&
+          conflictOutput(rebase.stdout, taskId, slot);
+        if (
+          conflict &&
+          env.WATCHER_GITLAB_LINEAR_RETRY_STATUS?.trim() &&
+          env.WATCHER_GITLAB_INSTANCE &&
+          pendingAttempt(taskId) === slot &&
+          store.countEvents(taskId, conflictEvent) < conflictLimit
+        ) {
+          store.addEvent({
+            taskId,
+            type: conflictEvent,
+            actor: "watcher",
+            body: JSON.stringify(conflict),
+          });
+          return;
+        }
         store.addEvent({
           taskId,
           type: gitLabCandidateRebasedEvent,

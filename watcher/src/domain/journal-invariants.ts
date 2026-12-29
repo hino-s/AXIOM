@@ -1,5 +1,7 @@
 import type { TaskEvent } from "./task.ts";
 import {
+  conflictEvent,
+  conflictLimit,
   gitLabIntentEvent,
   gitLabLaunchRecoveredEvent,
   gitLabLaunchReservedEvent,
@@ -20,6 +22,7 @@ export interface InvariantViolation {
     | "merged-head-verified"
     | "intent-head-verified"
     | "one-verdict-per-head"
+    | "conflict-rework"
     | "launch-slot-unique";
   detail: string;
   eventIds: number[];
@@ -123,6 +126,7 @@ export function checkTaskInvariants(events: TaskEvent[]): InvariantViolation[] {
 
   // A launch slot [generation, attempt] is held after a reservation and released only by a
   // recorded recovery: reserving a held slot, or recovering a free one, is a violation.
+  const returned = new Set<string>();
   const held = new Map<string, number>();
   for (const event of ordered) {
     if (event.type === gitLabLaunchReservedEvent) {
@@ -134,6 +138,15 @@ export function checkTaskInvariants(events: TaskEvent[]): InvariantViolation[] {
           eventIds: [event.id],
         });
       held.set(key, (held.get(key) ?? 0) + 1);
+    } else if (event.type === conflictEvent) {
+      const key = JSON.stringify((parse(event.body) as { slot?: unknown } | null)?.slot ?? null);
+      if (!held.get(key) || returned.has(key) || returned.size >= conflictLimit)
+        violations.push({
+          invariant: "conflict-rework",
+          detail: `起動枠 ${key} の競合差し戻しが未予約、重複、または上限超過です`,
+          eventIds: [event.id],
+        });
+      returned.add(key);
     } else if (event.type === gitLabLaunchRecoveredEvent) {
       const key = JSON.stringify((parse(event.body) as { slot?: unknown } | null)?.slot ?? null);
       if ((held.get(key) ?? 0) === 0)

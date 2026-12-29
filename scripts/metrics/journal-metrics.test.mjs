@@ -159,3 +159,23 @@ test("unparseable bodies and unknown verdicts are skipped, not counted", () => {
   ];
   assert.equal(computeMetrics(rows).verifications, 0);
 });
+
+test("a conflict send-back counts once as a retry without changing completion or failure counts", () => {
+  const at = "2026-12-22T00:00:03Z";
+  const before = computeMetrics(journal);
+  const after = computeMetrics([
+    ...journal.slice(0, 3),
+    row("A", "gitlab_rebase_conflict_rework", { slot: [1, 1], head: "old" }, at),
+    row("A", "gitlab_retry_reserved", [1, 2, "old"], at),
+    verdict("A", 2, "passed", "a1", "2026-12-22T00:09:00Z"),
+    ...journal.slice(4),
+  ]);
+  assert.equal(after.retries, before.retries + 1);
+  for (const key of [
+    "humanInterventions",
+    "tasksWithFailedVerification",
+    "autonomouslyMergedTasks",
+    "autonomousCompletionRate",
+  ])
+    assert.equal(after[key], before[key]);
+});

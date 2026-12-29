@@ -983,7 +983,7 @@ defmodule SymphonyElixir.Orchestrator do
         worker_host = Map.get(running_entry, :worker_host)
 
         case Task.Supervisor.start_child(task_supervisor, fn ->
-               Workspace.run_after_run_hook(workspace, issue, worker_host)
+               Workspace.run_after_run_hook(workspace, issue, worker_host, Map.get(running_entry, :run_id))
              end) do
           {:ok, pid} ->
             Process.monitor(pid)
@@ -1393,8 +1393,10 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   defp spawn_issue_on_worker_host(%State{} = state, issue, attempt, recipient, worker_host) do
+    run_id = AgentRunner.new_run_id()
+
     case Task.Supervisor.start_child(state.task_supervisor, fn ->
-           AgentRunner.run(issue, recipient, attempt: attempt, worker_host: worker_host)
+           AgentRunner.run(issue, recipient, run_id: run_id, attempt: attempt, worker_host: worker_host)
          end) do
       {:ok, pid} ->
         ref = Process.monitor(pid)
@@ -1404,6 +1406,7 @@ defmodule SymphonyElixir.Orchestrator do
         running =
           Map.put(state.running, issue.id, %{
             pid: pid,
+            run_id: run_id,
             ref: ref,
             identifier: issue.identifier,
             issue: issue,

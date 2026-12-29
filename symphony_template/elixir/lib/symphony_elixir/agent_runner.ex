@@ -42,20 +42,18 @@ defmodule SymphonyElixir.AgentRunner do
   defp run_on_worker_host(issue, codex_update_recipient, opts, worker_host) do
     Logger.info("Starting worker attempt for #{issue_context(issue)} worker_host=#{worker_host_for_log(worker_host)}")
 
-    # Hooks of this agent run see SYMPHONY_RUN_ID (Workspace.run_hook): an external launch-slot
-    # holder can tell that a later run of the same issue superseded this one.
-    Process.put(:symphony_run_id, new_run_id())
+    run_id = Keyword.get_lazy(opts, :run_id, &new_run_id/0)
 
     case Workspace.create_for_issue(issue, worker_host) do
       {:ok, workspace} ->
         send_worker_runtime_info(codex_update_recipient, issue, worker_host, workspace)
 
         try do
-          with :ok <- Workspace.run_before_run_hook(workspace, issue, worker_host) do
+          with :ok <- Workspace.run_before_run_hook(workspace, issue, worker_host, run_id) do
             run_codex_turns(workspace, issue, codex_update_recipient, opts, worker_host)
           end
         after
-          Workspace.run_after_run_hook(workspace, issue, worker_host)
+          Workspace.run_after_run_hook(workspace, issue, worker_host, run_id)
         end
 
       {:error, reason} ->
