@@ -44,7 +44,11 @@ with tempfile.TemporaryDirectory(dir=os.path.dirname(workspace)) as stage:
     git = ["git", "-C", repository]
     subprocess.run(git + ["read-tree", base], env=env, check=True)
     subprocess.run(git + ["checkout-index", "--all", "--prefix=" + source + "/"], env=env, check=True)
-    expected = manifest(os.open(source, flags))
+    source_fd = os.open(source, flags)
+    try:
+        expected = manifest(source_fd)
+    finally:
+        os.close(source_fd)
     with open(os.path.join(stage, "manifest.json"), "w+") as trusted:
         json.dump(expected, trusted)
         trusted.seek(0)

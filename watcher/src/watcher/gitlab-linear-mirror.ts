@@ -6,7 +6,11 @@ import {
   gitLabRetryDispatchedEvent,
   gitLabRetryReservedEvent,
 } from "../domain/gitlab-reconciliation.ts";
-import { deriveGitLabTaskState, pendingGitLabRetry } from "../domain/gitlab-task-state.ts";
+import {
+  conflicts,
+  deriveGitLabTaskState,
+  pendingGitLabRetry,
+} from "../domain/gitlab-task-state.ts";
 import { linearRequest } from "../integrations/linear/client.ts";
 import { ISSUE_STATUS_UPDATE_MUTATION } from "../integrations/linear/queries.ts";
 import { createLinearWorkpadReply } from "../integrations/linear/workpad.ts";
@@ -106,7 +110,8 @@ export function createGitLabLinearMirror(
 
   async function requeue(taskId: string, identifier: string) {
     if (!verifyStatus || !retryStatus) return;
-    const failure = pendingGitLabRetry(store.getGitLabTaskEvents(taskId));
+    const events = store.getGitLabTaskEvents(taskId);
+    const failure = pendingGitLabRetry(events);
     if (!failure || failure.instance !== instance) return;
     if (
       !store.hasEvent(
@@ -132,22 +137,24 @@ export function createGitLabLinearMirror(
           .split(/\r?\n/)
           .map((line) => "    " + line)
           .join("\n");
-      const delivered = await reply(
-        identifier,
-        failure.conflict
-          ? `候補が main と競合しました。公開元を直接編集せず、作業領域内の新しいディレクトリ work-g${failure.generation}-a${failure.attempt + 1} にコピーして再実装・試験してください。作業領域直下で \`diff -ruN .axiom-base-${failure.conflict.base} work-g${failure.generation}-a${failure.attempt + 1} > .axiom-patch-g${failure.generation}-a${failure.attempt + 1}.diff\` を実行し、差分を残してください（終了コード 1 は差分あり）。\n\n競合ファイル: ${failure.conflict.files.join("、")}\n\n新しいベース: \`${failure.conflict.base}\``
-          : [
-              "Independent verification failed for `" + failure.head + "`.",
-              "Expected\n\n" + format(failure.failure.expected),
-              "Observed\n\n" + format(failure.failure.observed),
-              "Reproduce\n\n" + format(failure.failure.reproduce),
-            ].join("\n\n"),
-        {
-          apiKey: token,
-          idempotencyKey: "gitlab-retry:" + JSON.stringify([instance, taskId, key]),
-          maxAttempts: 1,
-        },
-      );
+      let message = failure.conflict
+        ? `候補が main と競合しました。公開元を直接編集せず、作業領域内の新しいディレクトリ work-g${failure.generation}-a${failure.attempt + 1} にコピーして再実装・試験してください。作業領域直下で \`diff -ruN .axiom-base-${failure.conflict.base} work-g${failure.generation}-a${failure.attempt + 1} > .axiom-patch-g${failure.generation}-a${failure.attempt + 1}.diff\` を実行し、差分を残してください（終了コード 1 は差分あり）。\n\n競合ファイル: ${failure.conflict.files.join("、")}\n\n新しいベース: \`${failure.conflict.base}\``
+        : [
+            "Independent verification failed for `" + failure.head + "`.",
+            "Expected\n\n" + format(failure.failure.expected),
+            "Observed\n\n" + format(failure.failure.observed),
+            "Reproduce\n\n" + format(failure.failure.reproduce),
+          ].join("\n\n");
+      const previous = conflicts(events, failure.generation).at(-1);
+      if (!failure.conflict && previous) {
+        const generation = failure.generation;
+        message += `\n\n公開済みのベースに対し、同じ作業コピーで修正を続けてください。作業領域直下で \`diff -ruN .axiom-base-${previous.base} work-g${generation}-a${previous.slot[1] + 1} > .axiom-patch-g${generation}-a${failure.attempt + 1}.diff\` を実行し、今回のパッチを残してください。`;
+      }
+      const delivered = await reply(identifier, message, {
+        apiKey: token,
+        idempotencyKey: "gitlab-retry:" + JSON.stringify([instance, taskId, key]),
+        maxAttempts: 1,
+      });
       if (!delivered) return;
       const refreshed = await readIssue(identifier);
       if (

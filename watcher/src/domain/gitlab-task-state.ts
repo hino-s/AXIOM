@@ -62,6 +62,18 @@ export function conflicts(events: TaskEvent[], generation: number): Conflict[] {
     .filter((c) => c.slot[0] === generation);
 }
 
+export function patchSubmission(events: TaskEvent[], generation: number) {
+  const conflict = conflicts(events, generation).at(-1);
+  if (!conflict) return undefined;
+  // A failed patch advances the branch lease, but the work copy still uses the published base.
+  const receipt = latestGitLabEvidence(events)?.verification;
+  const head =
+    receipt?.generation === generation && (receipt.attempt ?? 0) > conflict.slot[1]
+      ? receipt.head
+      : conflict.head;
+  return { base: conflict.base, head };
+}
+
 export function pendingGitLabRetry(events: TaskEvent[]) {
   const latest = latestGitLabEvidence(events);
   if (!latest) return undefined;

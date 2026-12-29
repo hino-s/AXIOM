@@ -55,7 +55,7 @@ export async function submitPatch({
 }) {
   const scratch = mkdtempSync(join(tmpdir(), "axiom-patch-"));
   const repo = join(scratch, "repo");
-  let reason = "パッチを読み取れません";
+  let reason = "競合後は作業領域直下から提出できません。今回のパッチを読み取れません";
   try {
     const fd = openSync(patch, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -101,7 +101,10 @@ export async function submitPatch({
       "user.name=AXIOM Symphony",
       "-c",
       "user.email=symphony@axiom.invalid",
+      "-c",
+      "core.hooksPath=/dev/null",
       "commit",
+      "--no-verify",
       "--quiet",
       "-m",
       branch + ": conflict rework",
@@ -134,4 +137,10 @@ export async function submitPatch({
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+export function patchPath(run, target) {
+  const [generation, attempt] = JSON.parse(run.slot);
+  if (run.target !== target) throw Error("対象ブランチが一致しません");
+  return join(process.cwd(), `.axiom-patch-g${generation}-a${attempt}.diff`);
 }

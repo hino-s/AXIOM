@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 
 import { fetchIssueState, headHasVerdict, isHandedOff } from "./verification/handoff.mjs";
-import { retryBusy, submitPatch } from "./verification/conflict.mjs";
+import { patchPath, retryBusy, submitPatch } from "./verification/conflict.mjs";
 import { injectFirstCandidate } from "./verification/fault-injection.mjs";
 import { loadPolicy } from "./verification/policy.mjs";
 import { gitLabEnvFor, readBindingFile } from "../watcher/src/config/gitlab-binding.ts";
@@ -60,7 +60,7 @@ async function currentRunMatches(runId) {
     await import("../watcher/src/domain/gitlab-launch-holder.ts");
   const { gitLabLaunchReservedEvent, gitLabLaunchRecoveredEvent } =
     await import("../watcher/src/domain/gitlab-reconciliation.ts");
-  const { deriveGitLabTaskState, pendingGitLabRetry } =
+  const { deriveGitLabTaskState, pendingGitLabRetry, patchSubmission } =
     await import("../watcher/src/domain/gitlab-task-state.ts");
   const taskId = taskIdFor(env.AXIOM_SERVICE, identifier);
   const database = createDatabase(env.AXIOM_WATCHER_DB, { readonly: true });
@@ -86,7 +86,7 @@ async function currentRunMatches(runId) {
         JSON.parse(row.body).launchEventId === launch.id && {
           slot,
           launchEventId: launch.id,
-          conflict: retry?.conflict,
+          conflict: patchSubmission(events, state.requirement.generation),
           target: state.requirement.target,
         }
       );
@@ -119,8 +119,6 @@ if (!isHandedOff(handoffState, env.AXIOM_HANDOFF_STATUS)) {
   process.exit(0);
 }
 if (run.conflict) {
-  const [generation, attempt] = JSON.parse(run.slot);
-  if (run.target !== policy.target) throw Error("対象ブランチが一致しません");
   const result = await submitPatch({
     remote,
     header,
@@ -129,7 +127,7 @@ if (run.conflict) {
     paths: policy.paths,
     base: run.conflict.base,
     head: run.conflict.head,
-    patch: join(process.cwd(), `.axiom-patch-g${generation}-a${attempt}.diff`),
+    patch: patchPath(run, policy.target),
     current: async () => (await readRun())?.launchEventId === run.launchEventId,
   });
   console.log(JSON.stringify({ submitted: true, identifier, branch, ...result }));
