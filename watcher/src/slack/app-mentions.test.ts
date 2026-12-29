@@ -971,21 +971,16 @@ describe("Slack status by issue", () => {
   const detail = `${heading}\n  <https://slack.example/archives/CSELF/p51000|Slack> | ${links}`;
   const parent = { channel: "CSELF", message_ts: "51.000" };
 
-  interface LookupOptions {
-    thread_ts?: string;
-    bot_id?: string;
-    services?: string[] | null;
-    permalinkResponse?: { ok?: boolean; permalink?: unknown } | Error;
-    postFailure?: Error;
-    readFailure?: Error;
-    slackCommandsForService?: Parameters<typeof handleAppMention>[5];
-  }
-
-  function lookup(args: string, tasks: Task[], options?: LookupOptions) {
-    return mention(`<@UBOT> status ${args}`, tasks, options);
-  }
-
-  async function mention(text: string, tasks: Task[], options: LookupOptions = {}) {
+  async function lookup(
+    args: string,
+    tasks: Task[],
+    options: {
+      thread_ts?: string;
+      services?: string[] | null;
+      permalinkResponse?: { ok?: boolean; permalink?: unknown } | Error;
+      postFailure?: Error;
+    } = {},
+  ) {
     const calls: unknown[] = [];
     const errors: unknown[] = [];
     const reads: string[] = [];
@@ -1016,21 +1011,14 @@ describe("Slack status by issue", () => {
           ts: "30.000",
           user: "U123",
           thread_ts: options.thread_ts,
-          bot_id: options.bot_id,
-          text,
+          text: `<@UBOT> status ${args}`,
         },
         client: { chat } as never,
         logger: { error: (error) => errors.push(error) },
       },
       {
-        getTaskBySlackThread(channel: string, threadTs: string) {
-          return tasks.find(
-            (item) => item.parentChannelId === channel && item.parentMessageTs === threadTs,
-          );
-        },
         getTask(id: string) {
           reads.push(id);
-          if (options.readFailure) throw options.readFailure;
           return tasks.find((item) => item.id === id);
         },
         getTasksForLinearSync() {
@@ -1041,7 +1029,6 @@ describe("Slack status by issue", () => {
       "UBOT",
       undefined,
       services ? { serviceNames: services, startedAt } : undefined,
-      options.slackCommandsForService,
     );
     return { calls, errors, reads };
   }
@@ -1055,6 +1042,85 @@ describe("Slack status by issue", () => {
       unfurl_media: false,
     };
   }
+
+  it("keeps issue and service order with an untracked issue in the middle", async () => {
+    const lab = {
+      ...task,
+      id: "axiom-lab:AXL-51",
+      serviceName: "axiom-lab",
+      title: "Copy & <test>",
+      status: "Done",
+    };
+    const other = { ...lab, id: "axiom-lab:E2-7", issueIdentifier: "E2-7", status: "Todo" };
+    const sections = [
+      `${detail}\n• [axiom-lab] AXL-51: Copy &amp; &lt;test&gt;\n  状態: Done`,
+      "No tracked task for AXL-24.",
+      "• [axiom-lab] E2-7: Copy &amp; &lt;test&gt;\n  状態: Todo",
+    ];
+    assert.deepEqual(await lookup("axl-51 AxL-24 e2-7", [other, lab, merged], thread), {
+      reads: [
+        "axiom-self:AXL-51",
+        "axiom-lab:AXL-51",
+        "axiom-self:AXL-24",
+        "axiom-lab:AXL-24",
+        "axiom-self:E2-7",
+        "axiom-lab:E2-7",
+      ],
+      calls: [parent, { ...reply(sections.join("\n\n"), sections), ...thread }],
+      errors: [],
+    });
+  });
+
+  it("posts untracked comparisons even after deduplicating to one issue", async () => {
+    const services = ["web-1"];
+    for (const [args, ids] of [
+      ["WEB-1 WEB-1", ["WEB-1"]],
+      ["WEB-1 a-0 Web-1", ["WEB-1", "A-0"]],
+    ] as const) {
+      const sections = ids.map((id) => `No tracked task for ${id}.`);
+      assert.deepEqual(await lookup(args, [], { services }), {
+        reads: ids.map((id) => `web-1:${id}`),
+        calls: [reply(sections.join("\n\n"), sections)],
+        errors: [],
+      });
+    }
+  });
+
+  it("keeps comparison details when a permalink fails", async () => {
+    const failure = new Error("permalink failed");
+    const sections = ["No tracked task for AXL-24.", `${heading}\n  ${links}`];
+    assert.deepEqual(await lookup("AXL-24 axl-51", [merged], { permalinkResponse: failure }), {
+      reads: ["axiom-self:AXL-24", "axiom-lab:AXL-24", "axiom-self:AXL-51", "axiom-lab:AXL-51"],
+      calls: [parent, reply(sections.join("\n\n"), sections)],
+      errors: [failure],
+    });
+  });
+
+  it("rejects invalid comparisons before any task or permalink lookup", async () => {
+    const usage = "[error] Usage: <@UBOT> `status [service]`";
+    const services = ["axiom-self", "web-1"];
+    const withServices = usage + " or `status <issue>`. Services: `axiom-self`, `web-1`";
+    for (const args of [
+      "AXL-51 axl-51 AXL-51 AXL-51",
+      "AXL-51 web-1",
+      "web-1 AXL-51 AXL-24",
+      "AXL-51 AXL-24 2E-7",
+      "AXL-51 ＡXL-24",
+      "AXL-51 AXL-２４",
+      "AXL-51 AXL–24",
+    ]) {
+      assert.deepEqual(await lookup(args, [merged], { ...thread, services }), {
+        reads: [],
+        calls: [{ channel: "C999", ...thread, text: withServices }],
+        errors: [],
+      });
+    }
+    assert.deepEqual(await lookup("AXL-51 AXL-24", [merged], { services: null }), {
+      reads: [],
+      calls: [{ channel: "C999", text: usage }],
+      errors: [],
+    });
+  });
 
   it("finds a merged issue at the root and normalizes issue keys in threads", async () => {
     const other = {
@@ -1247,106 +1313,5 @@ describe("Slack status by issue", () => {
       { ...reply(label), ...thread },
       { channel: "C999", ...thread, text: "[error] Failed to load the current task status." },
     ]);
-  });
-
-  describe("bare issue mentions", () => {
-    it("posts Done details once at the root with escaped text and status links", async () => {
-      const done = {
-        ...merged,
-        statusChangedAt: undefined,
-        title: "Fix <a> & b",
-        status: "Done",
-      };
-      const text =
-        "• [axiom-self] AXL-51: Fix &lt;a&gt; &amp; b\n  状態: Done\n" +
-        `  <https://slack.example/archives/CSELF/p51000|Slack> | ${links}`;
-      assert.deepEqual(await mention("<@UBOT> AXL-51", [done]), {
-        reads: ["axiom-self:AXL-51", "axiom-lab:AXL-51"],
-        calls: [parent, reply(text)],
-        errors: [],
-      });
-    });
-
-    it("preserves digits and combines copies in service order in the original thread", async () => {
-      const issueIdentifier = "A2B-00081";
-      const tasks = ["axiom-lab", "other", "axiom-self"].map((serviceName) => ({
-        ...task,
-        serviceName,
-        issueIdentifier,
-        id: `${serviceName}:${issueIdentifier}`,
-      }));
-      const text = [
-        "• [axiom-self] A2B-00081: Status lookup\n  状態: GitLab Merged",
-        "• [axiom-lab] A2B-00081: Status lookup\n  状態: GitLab Merged",
-      ].join("\n");
-      assert.deepEqual(await mention("<@U123> <@UBOT> \t a2B-00081 \n", tasks, thread), {
-        reads: ["axiom-self:A2B-00081", "axiom-lab:A2B-00081"],
-        calls: [{ ...reply(text), ...thread }],
-        errors: [],
-      });
-    });
-
-    it("reports an untracked issue where asked even with a lowercase service match", async () => {
-      for (const location of [{}, thread]) {
-        const options = { ...location, services: ["a-0"] };
-        assert.deepEqual(await mention("<@UBOT> a-0", [], options), {
-          reads: ["a-0:A-0"],
-          calls: [{ channel: "C999", ...location, text: "[error] No tracked task for A-0." }],
-          errors: [],
-        });
-      }
-    });
-
-    it("ignores invalid original tokens, extra arguments and ineligible mentions", async () => {
-      const ignored = { calls: [], reads: [], errors: [] };
-      for (const token of [
-        "1A-1",
-        "A_1",
-        "A-",
-        "-1",
-        "A-1B",
-        "A-1-2",
-        "A-１",
-        "K-1",
-        "ı-1",
-        "ß-1",
-        "AXL-51 now",
-        "AXL-51\nAXL-52",
-      ]) {
-        assert.deepEqual(await mention(`<@UBOT> ${token}`, [task]), ignored, token);
-      }
-      assert.deepEqual(await mention("<@OTHER> AXL-51", [task]), ignored);
-      assert.deepEqual(await mention("<@UBOT> AXL-51", [task], { bot_id: "B1" }), ignored);
-      assert.deepEqual(await mention("<@UBOT> AXL-51", [task], { services: null }), ignored);
-      const options = { ...thread, services: ["axiom-self", "AXL-51"] };
-      assert.deepEqual(await mention("<@UBOT> aXl-51", [task], options), ignored);
-    });
-
-    it("gives the thread's service command priority only for a matching name", async () => {
-      const tracked = { ...task, parentChannelId: "C999", parentMessageTs: thread.thread_ts };
-      const options: LookupOptions = {
-        ...thread,
-        slackCommandsForService: (name) =>
-          name === task.serviceName ? [{ command: "axl-51", run: () => "Custom reply" }] : [],
-      };
-      assert.deepEqual(await mention("<@UBOT> Axl-51", [tracked], options), {
-        reads: [],
-        calls: [{ channel: "C999", ...thread, text: "Custom reply" }],
-        errors: [],
-      });
-      assert.deepEqual(
-        await mention("<@UBOT> AXL-81", [tracked], options),
-        await lookup("AXL-81", [tracked], options),
-      );
-    });
-
-    it("logs read and post failures and uses the status error reply", async () => {
-      const failure = new Error("lookup failed");
-      for (const options of [{ readFailure: failure }, { ...thread, postFailure: failure }]) {
-        const result = await mention("<@UBOT> AXL-51", [task], options);
-        assert.deepEqual(result, await lookup("AXL-51", [task], options));
-        assert.equal(result.errors[0], failure);
-      }
-    });
   });
 });
