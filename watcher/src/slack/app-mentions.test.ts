@@ -971,21 +971,16 @@ describe("Slack status by issue", () => {
   const detail = `${heading}\n  <https://slack.example/archives/CSELF/p51000|Slack> | ${links}`;
   const parent = { channel: "CSELF", message_ts: "51.000" };
 
-  interface LookupOptions {
-    thread_ts?: string;
-    bot_id?: string;
-    services?: string[] | null;
-    permalinkResponse?: { ok?: boolean; permalink?: unknown } | Error;
-    postFailure?: Error;
-    readFailure?: Error;
-    slackCommandsForService?: Parameters<typeof handleAppMention>[5];
-  }
-
-  function lookup(args: string, tasks: Task[], options?: LookupOptions) {
-    return mention(`<@UBOT> status ${args}`, tasks, options);
-  }
-
-  async function mention(text: string, tasks: Task[], options: LookupOptions = {}) {
+  async function lookup(
+    args: string,
+    tasks: Task[],
+    options: {
+      thread_ts?: string;
+      services?: string[] | null;
+      permalinkResponse?: { ok?: boolean; permalink?: unknown } | Error;
+      postFailure?: Error;
+    } = {},
+  ) {
     const calls: unknown[] = [];
     const errors: unknown[] = [];
     const reads: string[] = [];
@@ -1016,21 +1011,14 @@ describe("Slack status by issue", () => {
           ts: "30.000",
           user: "U123",
           thread_ts: options.thread_ts,
-          bot_id: options.bot_id,
-          text,
+          text: `<@UBOT> status ${args}`,
         },
         client: { chat } as never,
         logger: { error: (error) => errors.push(error) },
       },
       {
-        getTaskBySlackThread(channel: string, threadTs: string) {
-          return tasks.find(
-            (item) => item.parentChannelId === channel && item.parentMessageTs === threadTs,
-          );
-        },
         getTask(id: string) {
           reads.push(id);
-          if (options.readFailure) throw options.readFailure;
           return tasks.find((item) => item.id === id);
         },
         getTasksForLinearSync() {
@@ -1041,7 +1029,6 @@ describe("Slack status by issue", () => {
       "UBOT",
       undefined,
       services ? { serviceNames: services, startedAt } : undefined,
-      options.slackCommandsForService,
     );
     return { calls, errors, reads };
   }
@@ -1250,6 +1237,81 @@ describe("Slack status by issue", () => {
   });
 
   describe("bare issue mentions", () => {
+    interface LookupOptions {
+      thread_ts?: string;
+      bot_id?: string;
+      services?: string[] | null;
+      permalinkResponse?: { ok?: boolean; permalink?: unknown } | Error;
+      postFailure?: Error;
+      readFailure?: Error;
+      slackCommandsForService?: Parameters<typeof handleAppMention>[5];
+    }
+
+    function mentionLookup(args: string, tasks: Task[], options?: LookupOptions) {
+      return mention(`<@UBOT> status ${args}`, tasks, options);
+    }
+
+    async function mention(text: string, tasks: Task[], options: LookupOptions = {}) {
+      const calls: unknown[] = [];
+      const errors: unknown[] = [];
+      const reads: string[] = [];
+      const services = options.services === undefined ? serviceNames : options.services;
+      const startedAt = new Date(2026, 11, 23, 9, 5);
+      let postFailure = options.postFailure;
+      const chat = {
+        async getPermalink(request: { channel: string; message_ts: string }) {
+          calls.push(request);
+          if (options.permalinkResponse instanceof Error) throw options.permalinkResponse;
+          if (options.permalinkResponse) return options.permalinkResponse;
+          const ts = request.message_ts.replace(".", "");
+          return { permalink: `https://slack.example/archives/${request.channel}/p${ts}` };
+        },
+        async postMessage(message: unknown) {
+          calls.push(message);
+          if (postFailure) {
+            const error = postFailure;
+            postFailure = undefined;
+            throw error;
+          }
+        },
+      };
+      await handleAppMention(
+        {
+          event: {
+            channel: "C999",
+            ts: "30.000",
+            user: "U123",
+            thread_ts: options.thread_ts,
+            bot_id: options.bot_id,
+            text,
+          },
+          client: { chat } as never,
+          logger: { error: (error) => errors.push(error) },
+        },
+        {
+          getTaskBySlackThread(channel: string, threadTs: string) {
+            return tasks.find(
+              (item) => item.parentChannelId === channel && item.parentMessageTs === threadTs,
+            );
+          },
+          getTask(id: string) {
+            reads.push(id);
+            if (options.readFailure) throw options.readFailure;
+            return tasks.find((item) => item.id === id);
+          },
+          getTasksForLinearSync() {
+            reads.push("summary");
+            return tasks;
+          },
+        } as WatcherStore,
+        "UBOT",
+        undefined,
+        services ? { serviceNames: services, startedAt } : undefined,
+        options.slackCommandsForService,
+      );
+      return { calls, errors, reads };
+    }
+
     it("posts Done details once at the root with escaped text and status links", async () => {
       const done = {
         ...merged,
@@ -1336,7 +1398,7 @@ describe("Slack status by issue", () => {
       });
       assert.deepEqual(
         await mention("<@UBOT> AXL-81", [tracked], options),
-        await lookup("AXL-81", [tracked], options),
+        await mentionLookup("AXL-81", [tracked], options),
       );
     });
 
@@ -1344,7 +1406,7 @@ describe("Slack status by issue", () => {
       const failure = new Error("lookup failed");
       for (const options of [{ readFailure: failure }, { ...thread, postFailure: failure }]) {
         const result = await mention("<@UBOT> AXL-51", [task], options);
-        assert.deepEqual(result, await lookup("AXL-51", [task], options));
+        assert.deepEqual(result, await mentionLookup("AXL-51", [task], options));
         assert.equal(result.errors[0], failure);
       }
     });
