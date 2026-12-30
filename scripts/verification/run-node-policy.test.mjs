@@ -20,6 +20,9 @@ const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
 if (process.env.FAKE_PODMAN_LOG) require("node:fs").appendFileSync(process.env.FAKE_PODMAN_LOG, JSON.stringify(args) + "\\n");
+if(args[0]==="inspect") console.log("10.88.1.2");
+if(args[0]==="exec" && process.env.FAKE_DB_DOWN) process.exit(1);
+if(args[1]==="-d") process.exit(0);
 if (args[0] !== "run") process.exit(0);
 if (process.env.FAKE_PODMAN_BROKEN) process.exit(1);
 // The container's own deadline (podman run --timeout) stopped it: measured on podman 5.8, the
@@ -705,4 +708,217 @@ ok 1 - suite`;
   assert.deepEqual(missingNames([name, name, name, "ignored"], actual, ["ignored"]), [name]);
   assert.equal(missingNames(Array(20).fill(name), actual).length, 10);
   assert.equal(passingNames("TAP version 13\n1..0").results, 0);
+});
+
+const mysql = {
+  image: "mysql@sha256:" + "a".repeat(64),
+  env: {
+    host: "DB_HOST",
+    port: "DB_PORT",
+    password: "DB_PASS",
+    database: "DB_NAME",
+    user: "DB_USER",
+  },
+};
+function recordRuns(t, options, env = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "db-log-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "log");
+  const result = fixture(t, options).run({ FAKE_PODMAN_LOG: log, ...env });
+  return {
+    result,
+    calls: readFileSync(log, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  };
+}
+const flag = (args, key) => args[args.indexOf(key) + 1];
+const restrictions = [
+  "--read-only",
+  "--tmpfs",
+  "/tmp:rw,size=16m",
+  "--cap-drop",
+  "ALL",
+  "--security-opt",
+  "no-new-privileges",
+  "--user",
+  "65534:65534",
+  "--pids-limit",
+  "64",
+  "--memory",
+  "512m",
+];
+test("ordinary podman runs preserve argv", (t) => {
+  const { calls } = recordRuns(t, {});
+  assert.equal(calls.length, 4);
+  for (const [i, file] of [".acceptance/T-1.acceptance.test.ts", "src/double.test.ts"].entries()) {
+    const args = calls[i * 2],
+      name = flag(args, "--name");
+    assert.deepEqual(args, [
+      "run",
+      "--rm",
+      "--name",
+      name,
+      "--timeout",
+      i ? "95" : "125",
+      "--network",
+      "none",
+      ...restrictions,
+      ...(args.includes("--cpus") ? ["--cpus", "1"] : []),
+      "--env",
+      "HOME=/tmp",
+      "--env",
+      "NO_COLOR=1",
+      "--volume",
+      flag(args, "--volume"),
+      "--workdir",
+      "/trial",
+      "docker.io/library/node:24@sha256:" + "0".repeat(64),
+      "node",
+      "--test",
+      "--test-reporter=tap",
+      file,
+    ]);
+    assert.deepEqual(calls[i * 2 + 1], ["rm", "-f", "-t", "0", name]);
+  }
+});
+test("mysql isolates acceptance, candidate and base and cleans up after failed tests", (t) => {
+  const { calls, result } = recordRuns(t, {
+    policy: { runner: { mysql } },
+    history: [{ "src/double.ts": "export const double = () => 0;" }],
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).database, { image: mysql.image });
+  const nodes = calls.filter((a) => a.includes("node"));
+  assert.equal(nodes.length, 3);
+  assert.equal(new Set(nodes.map((a) => flag(a, "--network"))).size, 3);
+  const secrets = new Set();
+  for (const node of nodes) {
+    const net = flag(node, "--network"),
+      db = flag(node, "--name") + "-db";
+    const related = calls.filter((a) => a.includes(net) || a.includes(db));
+    const [create, start, inspect, ping] = related;
+    assert.deepEqual(create, ["network", "create", "--internal", "--disable-dns", net]);
+    const root = start.find((x) => x.startsWith("MYSQL_ROOT_PASSWORD=")),
+      pass = start.find((x) => x.startsWith("MYSQL_PASSWORD="));
+    for (const entry of [root, pass]) {
+      const value = entry.split("=")[1];
+      assert.match(value, /^[\w-]{24,}$/);
+      secrets.add(value);
+      assert.ok(!result.stdout.includes(value));
+    }
+    assert.deepEqual(start, [
+      "run",
+      "-d",
+      "--rm",
+      "--name",
+      db,
+      "--network",
+      net,
+      "--timeout",
+      node.includes("125") ? "170" : "140",
+      "--read-only",
+      "--tmpfs",
+      "/var/lib/mysql:rw,size=512m,mode=1777",
+      "--tmpfs",
+      "/var/run/mysqld:rw,size=1m,mode=1777",
+      "--tmpfs",
+      "/tmp:rw,size=64m,mode=1777",
+      "--cap-drop",
+      "ALL",
+      "--security-opt",
+      "no-new-privileges",
+      "--user",
+      "999:999",
+      "--pids-limit",
+      "256",
+      "--memory",
+      "768m",
+      "-e",
+      root,
+      "-e",
+      "MYSQL_DATABASE=verify",
+      "-e",
+      "MYSQL_USER=verify",
+      "-e",
+      pass,
+      mysql.image,
+      "--innodb-buffer-pool-size=64M",
+    ]);
+    assert.equal(inspect[0], "inspect");
+    assert.deepEqual(ping, [
+      "exec",
+      db,
+      "mysqladmin",
+      "--protocol=tcp",
+      "-h127.0.0.1",
+      "-uverify",
+      "-p" + pass.split("=")[1],
+      "ping",
+    ]);
+    const offset = node.indexOf("--read-only");
+    assert.deepEqual(node.slice(offset, offset + restrictions.length), restrictions);
+    for (const value of [
+      "DB_HOST=10.88.1.2",
+      "DB_PORT=3306",
+      "DB_NAME=verify",
+      "DB_USER=verify",
+      "DB_PASS=" + pass.split("=")[1],
+    ])
+      assert.equal(node[node.indexOf(value) - 1], "--env");
+    assert.deepEqual(related.slice(-2), [
+      ["rm", "-f", "-t", "0", db],
+      ["network", "rm", "-f", net],
+    ]);
+  }
+  assert.equal(secrets.size, 6);
+});
+test("mysql refuses docker", (t) =>
+  assert.equal(
+    fixture(t, { policy: { runner: { mysql } } }).run({ AXIOM_CONTAINER_CLI: "docker" }).status,
+    2,
+  ));
+test("mysql readiness timeout is unusable", (t) => {
+  const { calls, result } = recordRuns(t, { policy: { runner: { mysql } } }, { FAKE_DB_DOWN: "1" });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.ok(calls.filter((a) => a[0] === "exec").length > 1);
+  assert.ok(!calls.some((a) => a.includes("node")));
+  assert.deepEqual(calls.at(-1).slice(0, 3), ["network", "rm", "-f"]);
+});
+
+test("ordinary docker runs preserve argv", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "docker-argv-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const log = join(dir, "log");
+  fixture(t).run({ AXIOM_CONTAINER_CLI: "docker", FAKE_DOCKER_LOG: log });
+  const [run, remove] = readFileSync(log, "utf8").trim().split("\n");
+  const args = run.split(" ");
+  const name = flag(args, "--name");
+  assert.deepEqual(args, [
+    "run",
+    "--rm",
+    "--name",
+    name,
+    "--network",
+    "none",
+    ...restrictions,
+    "--cpus",
+    "1",
+    "--env",
+    "HOME=/tmp",
+    "--env",
+    "NO_COLOR=1",
+    "--mount",
+    flag(args, "--mount"),
+    "--workdir",
+    "/trial",
+    "docker.io/library/node:24@sha256:" + "0".repeat(64),
+    "node",
+    "--test",
+    "--test-reporter=tap",
+    ".acceptance/T-1.acceptance.test.ts",
+  ]);
+  assert.equal(remove, "rm -f " + name);
 });

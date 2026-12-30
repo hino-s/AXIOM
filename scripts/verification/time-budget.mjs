@@ -26,6 +26,7 @@
 export const watcherJobLimit = 900_000;
 
 export const verifierTimeouts = {
+  databaseStartup: 45_000,
   acceptance: 120_000,
   baseCandidateTests: 90_000,
   candidateTests: 90_000,
@@ -54,8 +55,15 @@ export const jobSteps = {
 };
 
 /** Critical path of container runs and removals in one verifier run. */
-export function runnerWorstCase(measured) {
+export function runnerWorstCase(measured, database = false) {
   const t = verifierTimeouts;
+  if (database)
+    return (
+      t.acceptance +
+      Math.max(t.candidateTests, t.baseCandidateTests) +
+      2 * t.databaseStartup +
+      6 * t.containerRemoval
+    );
   const regression = measured ? 2 * t.measuredRegression : t.regression;
   const runs = measured ? 5 : 4;
   // Independent stages run concurrently, including their removals.
