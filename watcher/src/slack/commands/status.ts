@@ -33,10 +33,12 @@ export async function handleStatusCommand(command: MentionCommandContext): Promi
 
     const matches = groups.flatMap((group) => group.tasks);
     const slackLinks = await getSlackLinks(command, matches);
-    const now = Date.now();
+    const durations = statusDurationSuffixes(groups, Date.now());
     const sections = groups.map(({ identifier, tasks }) => {
       if (tasks.length === 0) return `No tracked task for ${identifier}.`;
-      return tasks.map((task) => issueText(task, slackLinks.get(task.id), now)).join("\n");
+      return tasks
+        .map((task) => issueText(task, slackLinks.get(task.id), durations.get(task) ?? ""))
+        .join("\n");
     });
     await client.chat.postMessage({
       channel: event.channel,
@@ -100,9 +102,8 @@ async function getSlackLinks({ client, logger }: MentionCommandContext, tasks: T
   return slackLinks;
 }
 
-function issueText(task: Task, slackUrl: string | undefined, now: number): string {
+function issueText(task: Task, slackUrl: string | undefined, duration: string): string {
   const label = escapeSlack(`[${task.serviceName}] ${task.issueIdentifier}: ${task.title}`);
-  const duration = statusDurationSuffix(task.statusChangedAt, now);
   const links: string[] = [];
   if (slackUrl) links.push(`<${slackUrl}|Slack>`);
   if (task.linkUrl) links.push(`<${task.linkUrl}|Linear>`);
@@ -115,11 +116,32 @@ function issueText(task: Task, slackUrl: string | undefined, now: number): strin
   return `• ${label}\n  状態: ${escapeSlack(task.status)}${duration}${linkLine}`;
 }
 
-function statusDurationSuffix(statusChangedAt: Task["statusChangedAt"], now: number): string {
-  if (typeof statusChangedAt !== "string") return "";
-  const elapsed = now - Date.parse(statusChangedAt);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return "";
+function statusDurationSuffixes(groups: { tasks: Task[] }[], now: number): Map<Task, string> {
+  const changes: { task: Task; changedAt: number }[] = [];
+  let validIssues = 0;
+  let latest = -Infinity;
+  for (const { tasks } of groups) {
+    let hasChange = false;
+    for (const task of tasks) {
+      if (typeof task.statusChangedAt !== "string") continue;
+      const changedAt = Date.parse(task.statusChangedAt);
+      if (!Number.isFinite(changedAt) || changedAt > now) continue;
+      changes.push({ task, changedAt });
+      latest = Math.max(latest, changedAt);
+      hasChange = true;
+    }
+    if (hasChange) validIssues++;
+  }
 
+  const suffixes = new Map<Task, string>();
+  for (const { task, changedAt } of changes) {
+    const marker = validIssues >= 2 && changedAt === latest ? " 【最新】" : "";
+    suffixes.set(task, statusDurationSuffix(now - changedAt) + marker);
+  }
+  return suffixes;
+}
+
+function statusDurationSuffix(elapsed: number): string {
   let duration: string;
   if (elapsed < MINUTE_MS) duration = "1 分未満";
   else if (elapsed < HOUR_MS) duration = `${Math.floor(elapsed / MINUTE_MS)} 分`;
