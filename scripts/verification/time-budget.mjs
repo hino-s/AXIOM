@@ -5,6 +5,9 @@
 //
 //   verifier runs (run-node-policy.mjs), each + up to 10 s `podman rm -f`:
 //     acceptance 120 + candidate tests 90 + format 60                          = 270 s (+30 s rm)
+//     the base candidate tests (test preservation, 90 s + rm) run concurrently with the candidate
+//     tests in their own container, so they add nothing to the critical path; multiple candidate
+//     test files run one after another inside that 90 s
 //     regression 240                                     (policy's names)     = 240 s (+10 s rm)
 //     or regression 140 + base regression 140             (measured on base)   = 280 s (+20 s rm)
 //     worst case: 270 + 30 + 280 + 20 = 600 s (550 s without a base run)
