@@ -344,3 +344,130 @@ function takePrTargetResponse(): Response {
 function attachmentResponse(): Response {
   return Response.json({ data: { attachmentCreate: { success: true } } });
 }
+
+describe("take-pr attachment reconciliation", () => {
+  const options = { apiKey: "lin_test", timeoutMs: 4321 };
+  const issue = { identifier: "ENG-100", url: "https://linear.app/example/issue/ENG-100" };
+  const existing = Response.json({ data: { issue } });
+  const missing = Response.json({ data: { issue: null } });
+  const otherUrl = { url: `${input.pullRequestUrl}/files` };
+  const attachments = { nodes: [{ url: null }, otherUrl, { url: input.pullRequestUrl }] };
+
+  function mockRequests(context: import("node:test").TestContext, results: (Response | Error)[]) {
+    const requests: Array<{ query: string; variables: Record<string, string> }> = [];
+    const timeout = context.mock.method(AbortSignal, "timeout");
+    context.mock.method(globalThis, "fetch", async (_url, init) => {
+      const result = results[requests.length];
+      requests.push(JSON.parse(String(init?.body)));
+      assert.equal(new Headers(init?.headers).get("authorization"), options.apiKey);
+      if (result instanceof Error) throw result;
+      return result.clone();
+    });
+
+    return (operations: string[]) => {
+      const actual = requests.map(({ query }) => query.match(/TakePr(\w+)/)?.[1]);
+      assert.deepEqual(actual, operations);
+      const { issueId } = requests[1].variables;
+      assert.match(issueId, /^[0-9a-f-]{36}$/);
+      for (const request of requests.slice(2)) assert.equal(request.variables.issueId, issueId);
+      assert.deepEqual(
+        timeout.mock.calls.map(({ arguments: args }) => args[0]),
+        operations.map(() => options.timeoutMs),
+      );
+    };
+  }
+
+  for (const { path, beforeAttachment, operations, error } of [
+    {
+      path: "a new issue",
+      beforeAttachment: [
+        missing,
+        Response.json({
+          data: { issueCreate: { success: true, issue: { ...issue, state: { name: "Todo" } } } },
+        }),
+      ],
+      operations: ["Issue", "IssueCreate"],
+      error: new TypeError("connection lost"),
+    },
+    {
+      path: "an existing issue",
+      beforeAttachment: [existing],
+      operations: ["Issue"],
+      error: new DOMException("timed out", "TimeoutError"),
+    },
+    {
+      path: "a reconciled issue",
+      beforeAttachment: [missing, new TypeError("issue response lost"), existing],
+      operations: ["Issue", "IssueCreate", "Issue"],
+      error: new DOMException("aborted", "AbortError"),
+    },
+  ]) {
+    it(`confirms a lost attachment response for ${path} with one read`, async (context) => {
+      const checkRequests = mockRequests(context, [
+        takePrTargetResponse(),
+        ...beforeAttachment,
+        error,
+        Response.json({
+          data: { issue: { identifier: "NEW-1", url: "https://linear.app/NEW-1", attachments } },
+        }),
+      ]);
+
+      assert.deepEqual(await createLinearTakePrIssue(input, options), issue);
+      checkRequests(["Target", ...operations, "AttachmentCreate", "Issue"]);
+    });
+  }
+
+  for (const [reason, result] of [
+    ["the URL has a suffix", { ...issue, attachments: { nodes: [otherUrl] } }],
+    ["attachments are missing", issue],
+    ["the issue is missing", null],
+    ["the identifier is missing", { url: issue.url, attachments }],
+    ["the issue URL is missing", { identifier: issue.identifier, attachments }],
+    ["the read fails", new TypeError("read failed")],
+  ] as const) {
+    it(`preserves the original attachment error when ${reason}`, async (context) => {
+      const error = new TypeError("attachment response lost");
+      const checkRequests = mockRequests(context, [
+        takePrTargetResponse(),
+        existing,
+        error,
+        result instanceof Error ? result : Response.json({ data: { issue: result } }),
+      ]);
+
+      await assert.rejects(createLinearTakePrIssue(input, options), (caught) => caught === error);
+      checkRequests(["Target", "Issue", "AttachmentCreate", "Issue"]);
+    });
+  }
+
+  for (const [reason, result, expected] of [
+    ["HTTP failure", Response.json({}, { status: 503 }), /Linear returned HTTP 503/],
+    [
+      "GraphQL failure",
+      Response.json({ errors: [{ message: "denied" }] }),
+      /Linear GraphQL error: denied/,
+    ],
+    [
+      "rejected attachment",
+      Response.json({ data: { attachmentCreate: { success: false } } }),
+      /Linear rejected take-pr pull request attachment creation/,
+    ],
+    [
+      "non-boolean success",
+      Response.json({ data: { attachmentCreate: { success: "false" } } }),
+      /Linear rejected take-pr pull request attachment creation/,
+    ],
+    ["other DOMException", new DOMException("invalid", "DataError"), /invalid/],
+    [
+      "ordinary error named AbortError",
+      Object.assign(new Error("other"), { name: "AbortError" }),
+      /other/,
+    ],
+  ] as const) {
+    it(`skips reconciliation for ${reason}`, async (context) => {
+      const checkRequests = mockRequests(context, [takePrTargetResponse(), existing, result]);
+
+      await assert.rejects(createLinearTakePrIssue(input, options), expected);
+      checkRequests(["Target", "Issue", "AttachmentCreate"]);
+    });
+  }
+});
