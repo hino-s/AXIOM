@@ -132,6 +132,7 @@ export function buildTaskCard(
           ]
         : []),
       ...overviewBlocks,
+      ...(watcherErrorTask ? [] : buildStatusStartSections(task.statusChangedAt)),
     ],
   };
 }
@@ -170,4 +171,21 @@ export function replaceTaskCardAssignees(card: TaskCard, assignees: string[]): T
   }
 
   return { ...card, blocks };
+}
+
+function buildStatusStartSections(utc?: string) {
+  const utcPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+  if (typeof utc !== "string" || !utcPattern.test(utc)) return [];
+
+  const date = new Date(utc);
+  // Reject dates and times that Date silently rolls into the next day.
+  const canonical = utc.includes(".") ? utc : utc.replace("Z", ".000Z");
+  if (Number.isNaN(date.getTime()) || date.toISOString() !== canonical) return [];
+
+  const localYear = date.getFullYear();
+  const year = (localYear < 0 ? "-" : "") + String(Math.abs(localYear)).padStart(4, "0");
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const day = `${year}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return [buildTextSection(`*現状態の開始（ローカル）*\n${day} ${time}`)];
 }
