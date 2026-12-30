@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 // and how many protected acceptance cases a passing report must contain.
 export const policyIdPattern = /^[a-z0-9][a-z0-9.-]{0,62}-v[0-9]+$/;
 const repositoryPath =
-  /^(?!-)(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))(?!.*\/-)[\w.@-]+(?:\/[\w.@-]+)*$/;
+  /^(?!-)(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))(?!.*\/-)[\w.@$-]+(?:\/[\w.@$-]+)*$/;
 const imagePattern = /^[\w.:/-]+@sha256:[0-9a-f]{64}$/;
 
 function fail(message) {
