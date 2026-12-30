@@ -52,6 +52,23 @@ export function parsePolicy(value, policyDirectory) {
   const candidateTests = pathList(runner.candidateTests, "runner.candidateTests");
   if (candidateTests.some((path) => !changeable.includes(path) && !preserved.includes(path)))
     fail("runner.candidateTests must name policy files");
+  const { candidateTestEdits = [] } = runner;
+  const edited = new Set();
+  if (!Array.isArray(candidateTestEdits) || candidateTestEdits.length > 200)
+    fail("runner.candidateTestEdits");
+  for (const edit of candidateTestEdits) {
+    if (
+      !candidateTests.includes(edit?.path) ||
+      edited.has(edit.path) ||
+      Object.keys(edit).some((key) => key !== "path" && key !== "names") ||
+      (edit.names !== undefined &&
+        (!Array.isArray(edit.names) ||
+          edit.names.length > 200 ||
+          edit.names.some((name) => typeof name !== "string" || !name.length || name.length > 500)))
+    )
+      fail("runner.candidateTestEdits");
+    edited.add(edit.path);
+  }
   if (typeof runner.acceptance !== "string" || !/^[\w.-]+\.test\.ts$/.test(runner.acceptance))
     fail("runner.acceptance must be a .test.ts file next to the policy");
   if (!isAbsolute(policyDirectory ?? "")) fail("policy directory must be absolute");
@@ -146,6 +163,7 @@ export function parsePolicy(value, policyDirectory) {
       kind: runner.kind,
       image: runner.image,
       candidateTests,
+      candidateTestEdits,
       acceptance: join(policyDirectory, runner.acceptance),
       links: Object.fromEntries(linkEntries),
       nodeArgs: [...nodeArgs],

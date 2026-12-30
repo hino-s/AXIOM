@@ -24,6 +24,7 @@ export const watcherJobLimit = 900_000;
 
 export const verifierTimeouts = {
   acceptance: 120_000,
+  baseCandidateTests: 90_000,
   candidateTests: 90_000,
   regression: 240_000,
   // Both regression runs when main's names are measured on the candidate's base.
@@ -49,12 +50,19 @@ export const jobSteps = {
   gate: 120_000,
 };
 
-/** Sum of every container run's timeout and removal in one verifier run. */
+/** Critical path of container runs and removals in one verifier run. */
 export function runnerWorstCase(measured) {
   const t = verifierTimeouts;
   const regression = measured ? 2 * t.measuredRegression : t.regression;
   const runs = measured ? 5 : 4;
-  return t.acceptance + t.candidateTests + t.format + regression + runs * t.containerRemoval;
+  // Independent stages run concurrently, including their removals.
+  return (
+    t.acceptance +
+    Math.max(t.candidateTests, t.baseCandidateTests) +
+    t.format +
+    regression +
+    runs * t.containerRemoval
+  );
 }
 
 /** The job's worst case: GitLab reads, fetch, the runner and the gate, one after another. */

@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { missingNames, passingNames, removedLines } from "./test-preservation.mjs";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -76,7 +78,8 @@ const limit = (text, size = 900) => (text.length > size ? text.slice(0, size - 1
 // Podman runs also get their own deadline (`--timeout`, enforced by conmon outside this process
 // tree), so a container never outlives a runner that was killed; the removal skips podman's 10 s
 // SIGTERM wait, which PID-1 node ignores and which exceeded the removal timeout.
-function execute(args, timeout, directory = stage) {
+const runCommand = promisify(execFile);
+async function execute(args, timeout, directory = stage) {
   const name = `axiom-verification-${randomUUID()}`;
   const mount =
     cli === "podman"
@@ -85,7 +88,7 @@ function execute(args, timeout, directory = stage) {
   const deadline = cli === "podman" ? ["--timeout", String(containerDeadlineSeconds(timeout))] : [];
   const stopAtOnce = cli === "podman" ? ["-t", "0"] : [];
   try {
-    const stdout = execFileSync(
+    const { stdout } = await runCommand(
       cli,
       [
         "run",
@@ -129,16 +132,16 @@ function execute(args, timeout, directory = stage) {
     );
     return { status: 0, stdout };
   } catch (error) {
-    if (Number.isInteger(error.status) && error.status > 0 && error.status < 125)
+    if (!error.killed && Number.isInteger(error.code) && error.code > 0 && error.code < 125)
       return {
-        status: error.status,
+        status: error.code,
         stdout: String(error.stdout ?? ""),
         stderr: String(error.stderr ?? ""),
       };
     throw new Error("Isolated node command failed");
   } finally {
     try {
-      execFileSync(cli, ["rm", "-f", ...stopAtOnce, name], {
+      await runCommand(cli, ["rm", "-f", ...stopAtOnce, name], {
         stdio: "ignore",
         timeout: verifierTimeouts.containerRemoval,
       });
@@ -184,6 +187,7 @@ function stageTree(commit, root, { candidate }) {
   const blobs = {};
   for (const path of [...policy.paths, ...policy.preservedPaths]) {
     const entry = git(["ls-tree", commit, "--", path]).toString();
+    if (!candidate && !entry && policy.paths.includes(path)) continue;
     // Changeable files must be plain files; preserved files may also be executable (the merge
     // gate checks their mode and content are unchanged).
     const mode = policy.paths.includes(path)
@@ -217,6 +221,13 @@ try {
   const base = parents.length === 2 ? parents[1] : undefined;
   if (expectedBase !== undefined && base !== expectedBase)
     throw new Error("The candidate's parent is not the expected base");
+  if (parents.length > 2) throw new Error("The candidate has no single parent to measure");
+  let baseBlobs;
+  function ensureBase() {
+    if (baseStage) return;
+    baseStage = mkdtempSync(join(process.env.AXIOM_VERIFY_STAGE_ROOT ?? tmpdir(), "axiom-base-"));
+    baseBlobs = stageTree(base, baseStage, { candidate: false }).blobs;
+  }
   const { blobs, stagedDirectory } = stageTree(sha, stage, { candidate: true });
   const acceptanceName = ".acceptance/" + basename(policy.runner.acceptance);
   stagedDirectory(join(stage, ".acceptance"));
@@ -224,7 +235,7 @@ try {
   chmodSync(join(stage, acceptanceName), 0o644);
   const nodeArgs = policy.runner.nodeArgs;
 
-  const acceptanceRun = execute(
+  const acceptanceRun = await execute(
     [...nodeArgs, "--test", "--test-reporter=tap", acceptanceName],
     verifierTimeouts.acceptance,
   );
@@ -234,11 +245,6 @@ try {
   // that must never become a verdict about the candidate.
   if (cases.length === 0) throw new Error("The acceptance run reported no results");
   const protectedAcceptance = cases.map(({ passed }) => passed);
-  const testRun = execute(
-    [...nodeArgs, "--test", ...policy.runner.candidateTests],
-    verifierTimeouts.candidateTests,
-  );
-  const candidateTestsPassed = testRun.status === 0;
   // Protected regression tests (preserved files, so unchanged by the candidate), one file at a
   // time to stay within the container's process limit. Like the acceptance run, a run without
   // any result is unusable, never a verdict.
@@ -262,7 +268,7 @@ try {
     const regressionTimeout = measureBase
       ? verifierTimeouts.measuredRegression
       : verifierTimeouts.regression;
-    const run = execute(regressionArgs, regressionTimeout);
+    const run = await execute(regressionArgs, regressionTimeout);
     const results = topLevelResults(run.stdout);
     if (results.length === 0) throw new Error("The regression run reported no results");
     // Main's names: the policy's, measured on the commit it records. When the candidate sits on
@@ -280,9 +286,8 @@ try {
     let measured;
     if (measureBase) {
       if (base === undefined) throw new Error("The candidate has no single parent to measure");
-      baseStage = mkdtempSync(join(process.env.AXIOM_VERIFY_STAGE_ROOT ?? tmpdir(), "axiom-base-"));
-      stageTree(base, baseStage, { candidate: false });
-      const baseRun = execute(regressionArgs, regressionTimeout, baseStage);
+      ensureBase();
+      const baseRun = await execute(regressionArgs, regressionTimeout, baseStage);
       const baseResults = topLevelResults(baseRun.stdout);
       if (baseResults.length === 0) throw new Error("The base regression run reported no results");
       if (baseRun.status !== 0 || baseResults.some((result) => !result.passed))
@@ -330,13 +335,75 @@ try {
               ].join("\n"),
     };
   }
+  const paths = policy.runner.candidateTests;
+  if (base && (baseStage || paths.some((path) => git(["ls-tree", base, "--", path]).length)))
+    ensureBase();
+  const existing = paths.filter(
+    (path) => baseStage && (Object.hasOwn(baseBlobs, path) || policy.preservedPaths.includes(path)),
+  );
+  // Node TAP does not identify the source file. For multiple files, frame each
+  // independent TAP stream inside one container, under one overall deadline.
+  async function candidateRun(files, timeout, directory) {
+    const args = [...nodeArgs, "--test", "--test-reporter=tap"];
+    if (files.length === 1) {
+      const run = await execute([...args, ...files], timeout, directory);
+      return { status: run.status, streams: [run.stdout] };
+    }
+    const script = `
+      const {spawnSync}=require("node:child_process");
+      const [args,files]=JSON.parse(process.argv[1]);
+      for(const file of files){
+        const run=spawnSync(process.execPath,[...args,file],{encoding:"utf8",maxBuffer:4194304});
+        if(run.error)process.exit(125);
+        console.log(JSON.stringify(run.stdout));
+        if(run.status!==0)process.exitCode=1;
+      }`;
+    const run = await execute(["-e", script, JSON.stringify([args, files])], timeout, directory);
+    const streams = run.stdout
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    if (streams.length !== files.length) throw new Error("Incomplete candidate test streams");
+    return { status: run.status, streams };
+  }
+  // Wait for both container removals before either stage can be discarded.
+  const runs = await Promise.allSettled([
+    candidateRun(paths, verifierTimeouts.candidateTests, stage),
+    existing.length
+      ? candidateRun(existing, verifierTimeouts.baseCandidateTests, baseStage)
+      : undefined,
+  ]);
+  for (const run of runs) if (run.status === "rejected") throw run.reason;
+  const [testRun, parentRun] = runs.map((run) => run.value);
+  const candidateTestsPassed = testRun.status === 0;
+  if (parentRun?.status) throw new Error("The base candidate test run did not pass");
+  const files = existing.map((path, i) => {
+    const baseline = passingNames(parentRun.streams[i]);
+    if (!baseline.results) throw new Error("The base candidate test run reported no results");
+    const edit = policy.runner.candidateTestEdits.find((item) => item.path === path);
+    const actual = passingNames(testRun.streams[paths.indexOf(path)]);
+    return {
+      path,
+      removedLines: edit
+        ? 0
+        : removedLines(
+            readFileSync(join(baseStage, path), "utf8"),
+            readFileSync(join(stage, path), "utf8"),
+          ),
+      missingNames: missingNames(baseline.names, actual.names, edit?.names),
+    };
+  });
+  const testPreservation = {
+    passed: files.every((file) => !file.removedLines && !file.missingNames.length),
+    files,
+  };
   // Formatting of the changeable files (runner.formatCheck): the formatter from the pinned image,
   // with the repository's preserved configuration. A non-zero exit is a verdict only when the
   // formatter itself reports unformatted files; anything else is unusable.
   let format;
   if (policy.runner.formatCheck) {
     // Only the root configuration, one thread (the container's process limit), every file named.
-    const run = execute(
+    const run = await execute(
       [
         "/deps/node_modules/oxfmt/bin/oxfmt",
         "--check",
@@ -371,6 +438,7 @@ try {
   }
   const passed =
     candidateTestsPassed &&
+    testPreservation.passed &&
     (regression?.passed ?? true) &&
     (format?.passed ?? true) &&
     acceptanceRun.status === 0 &&
@@ -382,12 +450,20 @@ try {
     : {
         expected: limit(
           `All ${policy.acceptanceCount} protected acceptance cases of ${policy.id} pass and ` +
-            `the candidate tests (${policy.runner.candidateTests.join(", ")}) exit 0` +
+            `the candidate tests (${policy.runner.candidateTests.join(", ")}) exit 0 and preserve existing lines and passing names except approved edits` +
             (regression ? ` and ${regressionTests.length} protected regression tests pass` : "") +
             (format ? " and the changeable files are formatted." : "."),
         ),
         observed: limit(
           [
+            ...files.flatMap((file) => [
+              ...(file.removedLines
+                ? [`Existing candidate tests: ${file.removedLines} removed line(s) in ${file.path}`]
+                : []),
+              ...file.missingNames.map(
+                (name) => `Existing candidate tests missing or failing: ${name}`,
+              ),
+            ]),
             `Acceptance: ${cases.length - failed.length}/${policy.acceptanceCount} passed` +
               (cases.length === policy.acceptanceCount ? "" : ` (${cases.length} reported)`),
             ...failed.map(
@@ -427,6 +503,7 @@ try {
       protectedAcceptance,
       acceptanceCases: cases.map(({ name, passed: ok }) => ({ name, passed: ok })),
       candidateTestsPassed,
+      testPreservation,
       ...(regression && {
         regressionTestsPassed: regression.passed,
         regressionCases: regression.cases,

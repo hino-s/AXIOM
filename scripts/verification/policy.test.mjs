@@ -247,3 +247,24 @@ test("with a format check, formatter configuration and ignore files cannot be ch
     parsePolicy({ ...withConfig, paths: [...valid.paths, "src/.editorconfig"] }, "/p"),
   );
 });
+
+test("candidate test edits are bounded and scoped to candidate files", () => {
+  const parse = (candidateTestEdits) =>
+    parsePolicy({ ...valid, runner: { ...valid.runner, candidateTestEdits } }, "/trusted").runner
+      .candidateTestEdits;
+  const path = valid.runner.candidateTests[0];
+  assert.deepEqual(parse(undefined), []);
+  assert.deepEqual(parse([{ path }]), [{ path }]);
+  for (const bad of [
+    null,
+    {},
+    [null],
+    [{ path: "src/slug.ts" }],
+    [{ path, typo: [] }],
+    [{ path, names: "x" }],
+    [{ path, names: [1] }],
+    [{ path, names: ["x".repeat(501)] }],
+    Array(201).fill({ path }),
+  ])
+    assert.throws(() => parse(bad), /candidateTestEdits/);
+});

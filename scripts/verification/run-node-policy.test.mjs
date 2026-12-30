@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { missingNames, passingNames, removedLines } from "./test-preservation.mjs";
 import { containerDeadlineSeconds, verifierTimeouts } from "./time-budget.mjs";
 
 const runner = fileURLToPath(new URL("./run-node-policy.mjs", import.meta.url));
@@ -591,4 +592,117 @@ test("a run its container deadline stopped is unusable, never a pass, even with 
   assert.equal(result.status, 2, result.stderr + result.stdout);
   assert.equal(result.stdout, "");
   assert.match(result.stderr, /Isolated node command failed/);
+});
+
+const testPath = "src/double.test.ts";
+const header = 'import { describe, test } from "node:test";\n';
+const suite =
+  header +
+  'const lookup = () => 1;\ndescribe("status", () => {\n  test("reply", () => lookup());\n});\n';
+function preservation(context, after, { before = suite, edits = [] } = {}) {
+  return fixture(context, {
+    extraFiles: { [testPath]: before },
+    history: [{ [testPath]: after }],
+    policy: { runner: { candidateTestEdits: edits } },
+  }).run();
+}
+test("a shared helper rewrite fails despite identical passing names", (context) => {
+  const result = preservation(context, suite.replace("=> 1", "=> 2"));
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.candidateTestsPassed, true);
+  assert.deepEqual(report.testPreservation, {
+    passed: false,
+    files: [{ path: testPath, removedLines: 1, missingNames: [] }],
+  });
+  assert.match(report.failure.observed, /1 removed line/);
+});
+test("deleting a nested test fails both checks", (context) => {
+  const result = preservation(context, suite.replace(/  test.*\n/, ""));
+  assert.equal(result.status, 1, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.testPreservation.files[0], {
+    path: testPath,
+    removedLines: 1,
+    missingNames: ["status > reply"],
+  });
+  assert.match(report.failure.observed, /missing or failing: status > reply/);
+});
+for (const [label, before, after] of [
+  ["pure addition", suite, suite + 'test("extra",()=>{});\n'],
+  ["named import addition", suite, suite.replace("{ describe", "{ afterEach, describe")],
+  [
+    "multiline import addition",
+    suite.replace("{ describe, test }", "{\n describe,\n test,\n}"),
+    suite.replace("{ describe, test }", "{\n afterEach, describe,\n test,\n}"),
+  ],
+])
+  test(label + " preserves existing tests", (context) => {
+    const result = preservation(context, after, { before });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.equal(JSON.parse(result.stdout).testPreservation.passed, true);
+  });
+test("path exemption still checks names unless explicitly listed", (context) => {
+  for (const names of [undefined, ["status > reply"]]) {
+    const result = preservation(context, suite.replace('"reply"', '"changed"'), {
+      edits: [{ path: testPath, names }],
+    });
+    assert.equal(result.status, names ? 0 : 1, result.stderr);
+    assert.equal(JSON.parse(result.stdout).testPreservation.files[0].removedLines, 0);
+  }
+});
+test("failing parent candidate suite is unusable", (context) => {
+  const result = preservation(context, suite, {
+    before: suite.replace("lookup());", "{throw Error()});"),
+  });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /base candidate test run did not pass/);
+});
+test("new test files do not supply missing names for existing files", (context) => {
+  const fresh = "src/new.test.ts";
+  for (const rename of [false, true]) {
+    const result = fixture(context, {
+      extraFiles: { [testPath]: suite },
+      history: [{ [fresh]: suite, [testPath]: rename ? suite.replace("reply", "other") : suite }],
+      policy: {
+        paths: ["src/double.ts", testPath, fresh],
+        runner: { candidateTests: [testPath, fresh] },
+      },
+    }).run();
+    assert.equal(result.status, rename ? 1 : 0, result.stderr + result.stdout);
+    assert.deepEqual(
+      JSON.parse(result.stdout).testPreservation.files.map((f) => f.path),
+      [testPath],
+    );
+  }
+});
+
+test("line preservation counts repeated lines and rejects changed imports", () => {
+  assert.equal(removedLines("a\nb\na\n", "a\na\nb\n"), 1);
+  assert.equal(removedLines(suite, suite.replace("describe,", "afterEach,")), 1);
+  assert.equal(removedLines(header, header.replace("node:test", "other")), 1);
+  assert.equal(
+    removedLines(header, 'import {\n  describe,\n  test,\n  afterEach,\n} from "node:test";\n'),
+    0,
+  );
+  assert.equal(removedLines(suite, suite.replace("=> 1", "=> 2")), 1);
+});
+
+test("TAP preservation counts repeated nested successes and excludes skips, todos and failures", () => {
+  const tap = `# Subtest: suite
+    # Subtest: group
+        ok 1 - reply
+        ok 2 - reply
+        ok 3 - skipped # SKIP
+        not ok 4 - failed
+        ok 5 - pending # TODO
+    ok 1 - group
+ok 1 - suite`;
+  const name = "suite > group > reply";
+  const actual = passingNames(tap).names;
+  assert.deepEqual(actual, [name, name, "suite > group", "suite"]);
+  assert.deepEqual(missingNames([name, name, name, "ignored"], actual, ["ignored"]), [name]);
+  assert.equal(missingNames(Array(20).fill(name), actual).length, 10);
+  assert.equal(passingNames("TAP version 13\n1..0").results, 0);
 });

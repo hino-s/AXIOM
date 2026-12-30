@@ -138,3 +138,13 @@ test("a policy with a format check requires a report whose format check passed",
   // Policies without the check are unaffected.
   assert.equal(verdict(report()), "passed");
 });
+
+test("candidate test policies require passing preservation evidence", () => {
+  const p = policy();
+  p.runner.candidateTests = ["src/x.ts"];
+  for (const passed of [undefined, false, true])
+    assert.equal(
+      verdict(report({ testPreservation: passed === undefined ? undefined : { passed } }), p),
+      passed ? "passed" : "behavior-mismatch",
+    );
+});
