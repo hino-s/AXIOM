@@ -167,7 +167,7 @@ export async function fetchLinearIssueStateSummaries(
   const apiKey = options.apiKey;
   if (!apiKey) return summaries;
 
-  const fetchBatch = async (batch: readonly string[]): Promise<void> => {
+  const fetchBatch = async (batch: readonly string[]): Promise<"continue" | "stop"> => {
     const declarations = batch.map((_, index) => `$id${index}: String!`).join(", ");
     const fields = batch
       .map((_, index) => `issue${index}: issue(id: $id${index}) { identifier state { name type } }`)
@@ -197,19 +197,24 @@ export async function fetchLinearIssueStateSummaries(
           stateType: issue.state?.type ?? null,
         });
       }
+      return "continue";
     } catch (error) {
       if (isLinearRateLimitError(error)) throw error;
-      if (isTransientLinearError(error) || batch.length === 1) return;
+      if (error instanceof Error && error.message.startsWith("Linear returned HTTP 401.")) {
+        return "stop";
+      }
+      if (isTransientLinearError(error) || batch.length === 1) return "continue";
 
       const midpoint = Math.ceil(batch.length / 2);
-      await fetchBatch(batch.slice(0, midpoint));
-      await fetchBatch(batch.slice(midpoint));
+      if ((await fetchBatch(batch.slice(0, midpoint))) === "stop") return "stop";
+      return fetchBatch(batch.slice(midpoint));
     }
   };
 
   const identifiers = [...new Set(issueIdentifiers.filter(Boolean))];
   for (let offset = 0; offset < identifiers.length; offset += LINEAR_ISSUE_STATE_BATCH_SIZE) {
-    await fetchBatch(identifiers.slice(offset, offset + LINEAR_ISSUE_STATE_BATCH_SIZE));
+    const batch = identifiers.slice(offset, offset + LINEAR_ISSUE_STATE_BATCH_SIZE);
+    if ((await fetchBatch(batch)) === "stop") break;
   }
 
   return summaries;

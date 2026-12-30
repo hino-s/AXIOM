@@ -35,6 +35,91 @@ function missingIssue(status = 200) {
 }
 
 describe("fetchLinearIssueStateSummaries", () => {
+  it("stops on an empty HTTP 401 and starts fresh with the same key", async (context) => {
+    const input = Array.from({ length: 75 }, (_, i) => `ENG-${i + 1}`);
+    const options = { apiKey: "lin_test" };
+    let authorized = false;
+    const batches = mockBatches(context, () => {
+      if (!authorized) return new Response(null, { status: 401 });
+    });
+
+    const result = await fetchLinearIssueStateSummaries(input, options);
+    assert.equal(batches.length, 1);
+    assert.deepEqual(batches[0], input.slice(0, 50));
+    assert.deepEqual(result, new Map());
+
+    authorized = true;
+    const next = await fetchLinearIssueStateSummaries(input, options);
+    assert.deepEqual(batches.slice(1), [input.slice(0, 50), input.slice(50)]);
+    assert.deepEqual([...next.keys()], input);
+  });
+
+  it("keeps earlier batches and stops on a non-JSON HTTP 401", async (context) => {
+    const input = Array.from({ length: 101 }, (_, i) => `OLD-${i + 1}`);
+    const batches = mockBatches(context, (ids) => {
+      if (ids.includes("OLD-51")) return new Response("Unauthorized", { status: 401 });
+    });
+
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual(batches, [input.slice(0, 50), input.slice(50, 100)]);
+    assert.deepEqual([...result.keys()], input.slice(0, 50));
+    assert.deepEqual(result.get("OLD-50"), {
+      identifier: "NEW-50",
+      state: "Done",
+      stateType: "completed",
+    });
+  });
+
+  it("stops pending siblings and later batches on a single issue's HTTP 401", async (context) => {
+    const input = Array.from({ length: 51 }, (_, i) => `OLD-${i + 1}`);
+    const batches = mockBatches(context, (ids) => {
+      if (ids.includes("OLD-2")) return missingIssue(ids.length === 1 ? 401 : 400);
+    });
+
+    const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+    assert.deepEqual(batches, [
+      ...[50, 25, 13, 7, 4, 2, 1].map((size) => input.slice(0, size)),
+      ["OLD-2"],
+    ]);
+    assert.deepEqual(
+      result,
+      new Map([["OLD-1", { identifier: "NEW-1", state: "Done", stateType: "completed" }]]),
+    );
+  });
+
+  it("propagates a rate limit even on HTTP 401", async (context) => {
+    const input = ["ENG-1", "ENG-2"];
+    const batches = mockBatches(context, (ids) => {
+      if (ids.length > 1) return missingIssue(400);
+      const errors = [{ extensions: { code: "RATELIMITED" } }];
+      return Response.json({ errors }, { status: 401 });
+    });
+
+    await assert.rejects(
+      fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" }),
+      isLinearRateLimitError,
+    );
+    assert.deepEqual(batches, [input, ["ENG-1"]]);
+  });
+
+  for (const status of [200, 400]) {
+    it(`ignores HTTP 401 text in an HTTP ${status} GraphQL error`, async (context) => {
+      const input = ["BAD-1", "ENG-2"];
+      const batches = mockBatches(context, (ids) => {
+        if (!ids.includes("BAD-1")) return;
+        const errors = [{ message: "Linear returned HTTP 401." }];
+        return Response.json({ errors }, { status });
+      });
+
+      const result = await fetchLinearIssueStateSummaries(input, { apiKey: "lin_test" });
+
+      assert.deepEqual(batches, [input, ["BAD-1"], ["ENG-2"]]);
+      assert.deepEqual([...result.keys()], ["ENG-2"]);
+    });
+  }
+
   it("isolates a missing issue and keeps requested keys across odd splits", async (context) => {
     const batches = mockBatches(context, (ids) => {
       if (ids.includes("GONE-2")) return missingIssue();
