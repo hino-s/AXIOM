@@ -84,28 +84,42 @@ export async function updateLinearIssueStatus(
 ): Promise<void> {
   if (!apiKey) throw new LinearApiKeyMissingError();
 
-  const normalizedStatus = normalizeStatus(statusName);
-  const cachedState = teamId
-    ? getCachedWorkflowStates(teamId)?.find(
-        ({ name }) => normalizeStatus(name) === normalizedStatus,
-      )
-    : undefined;
-  if (cachedState && issueId) {
-    try {
-      await mutateIssueStatus(apiKey, issueId, cachedState.id, issueIdentifier, timeoutMs);
-      return;
-    } catch (error) {
-      if (teamId && !isTransientLinearError(error)) workflowStatesByTeam.delete(teamId);
-      throw error;
+  if (teamId && issueId) {
+    const states = getCachedWorkflowStates(teamId);
+    const stateId = states && resolveWorkflowStateId(states, issueIdentifier, statusName);
+    if (stateId !== undefined) {
+      try {
+        await mutateIssueStatus(apiKey, issueId, stateId, issueIdentifier, timeoutMs);
+        return;
+      } catch (error) {
+        if (!isTransientLinearError(error)) workflowStatesByTeam.delete(teamId);
+        throw error;
+      }
     }
   }
 
   const target = await fetchIssueStatusTarget(apiKey, issueIdentifier, timeoutMs);
   if (teamId) cacheWorkflowStates(teamId, target.states);
-  const state = target.states.find(({ name }) => normalizeStatus(name) === normalizedStatus);
-  if (!state) throw new LinearStatusNotFoundError(issueIdentifier, statusName);
+  const stateId = resolveWorkflowStateId(target.states, issueIdentifier, statusName);
+  if (stateId === undefined) throw new LinearStatusNotFoundError(issueIdentifier, statusName);
 
-  await mutateIssueStatus(apiKey, target.issueId, state.id, issueIdentifier, timeoutMs);
+  await mutateIssueStatus(apiKey, target.issueId, stateId, issueIdentifier, timeoutMs);
+}
+
+function resolveWorkflowStateId(
+  states: CachedWorkflowState[],
+  issueIdentifier: string,
+  statusName: string,
+): string | undefined {
+  const normalizedStatus = normalizeStatus(statusName);
+  const matches = states.filter(({ name }) => normalizeStatus(name) === normalizedStatus);
+  const exact = matches.filter(({ name }) => name === statusName);
+  const candidates = exact.length > 0 ? exact : matches;
+  const stateId = candidates[0]?.id;
+  if (candidates.some(({ id }) => id !== stateId)) {
+    throw new LinearStatusNotFoundError(issueIdentifier, statusName);
+  }
+  return stateId;
 }
 
 function cacheWorkflowStates(teamId: string, states: CachedWorkflowState[]): void {

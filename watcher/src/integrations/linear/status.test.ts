@@ -1,7 +1,135 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 
-import { fetchLinearWorkflowStates, updateLinearIssueStatus } from "./status.ts";
+import {
+  fetchLinearWorkflowStates,
+  LinearStatusNotFoundError,
+  updateLinearIssueStatus,
+} from "./status.ts";
+
+type State = { id: string; name: string };
+
+function mockStatusRequests(context: TestContext, issueStates: State[], teamStates = issueStates) {
+  const requests: Array<{ id: string; stateId?: string }> = [];
+  context.mock.method(globalThis, "fetch", async (_url, options) => {
+    const { query, variables } = JSON.parse(String(options?.body));
+    requests.push(variables);
+    if (query.includes("TeamWorkflowStates")) {
+      const nodes = teamStates.map((state, position) => ({
+        ...state,
+        type: "started",
+        position,
+      }));
+      return Response.json({ data: { team: { states: { nodes } } } });
+    }
+    if (query.includes("IssueStatusTarget")) {
+      const team = { states: { nodes: issueStates } };
+      return Response.json({ data: { issue: { id: "returned-issue", team } } });
+    }
+    assert.match(query, /IssueStatusUpdate/);
+    return Response.json({ data: { issueUpdate: { success: true } } });
+  });
+  return requests;
+}
+
+function statusError(name: string) {
+  return (error: unknown) => {
+    assert.ok(error instanceof LinearStatusNotFoundError);
+    assert.equal(error.message, `Linear status not found for ENG-89: ${name}`);
+    return true;
+  };
+}
+
+describe("workflow state selection", () => {
+  const states = [
+    { id: "lower", name: "in review" },
+    { id: "plain", name: "In Review" },
+    { id: "padded", name: " In Review " },
+    { id: "padded", name: " In Review " },
+    { id: "done", name: "Done" },
+    { id: "done", name: " done " },
+    { id: "first", name: "QA" },
+    { id: "second", name: "QA" },
+  ];
+  const oldStates = [{ id: "old", name: "Old" }];
+
+  for (const source of ["team", "issue"]) {
+    it(`prefers exact names and keeps the full ${source} cache on ambiguity`, async (context) => {
+      const teamId = `team-selection-${source}`;
+      const options = { apiKey: "lin_test", teamId, issueId: "cached-issue" };
+      const requests = mockStatusRequests(context, states);
+      if (source === "team") {
+        const names = await fetchLinearWorkflowStates(teamId, options);
+        const expectedNames = states.map(({ name }) => name);
+        assert.deepEqual(names, expectedNames);
+      }
+      await updateLinearIssueStatus("ENG-89", " In Review ", options);
+      for (const name of [" IN REVIEW ", "QA"]) {
+        await assert.rejects(updateLinearIssueStatus("ENG-89", name, options), statusError(name));
+      }
+      await updateLinearIssueStatus("ENG-89", "In Review", options);
+      await updateLinearIssueStatus("ENG-89", "DONE", options);
+      assert.deepEqual(requests, [
+        { id: source === "team" ? teamId : "ENG-89" },
+        { id: source === "team" ? "cached-issue" : "returned-issue", stateId: "padded" },
+        { id: "cached-issue", stateId: "plain" },
+        { id: "cached-issue", stateId: "done" },
+      ]);
+    });
+  }
+
+  for (const name of [" IN REVIEW ", "QA", "Missing"]) {
+    it(`rejects "${name}" after a cache miss and caches the issue states`, async (context) => {
+      const teamId = `team-miss-${name}`;
+      const options = { apiKey: "lin_test", teamId, issueId: "cached-issue" };
+      const requests = mockStatusRequests(context, [...states].reverse(), oldStates);
+      await fetchLinearWorkflowStates(teamId, options);
+      await assert.rejects(updateLinearIssueStatus("ENG-89", name, options), statusError(name));
+      await updateLinearIssueStatus("ENG-89", "in review", options);
+      assert.deepEqual(requests, [
+        { id: teamId },
+        { id: "ENG-89" },
+        { id: "cached-issue", stateId: "lower" },
+      ]);
+    });
+  }
+
+  it("uses the returned issue ID on a cache miss or without a team ID", async (context) => {
+    const options = { apiKey: "lin_test", issueId: "supplied-issue" };
+    const teamId = "team-selection-miss";
+    const requests = mockStatusRequests(context, states, oldStates);
+    await fetchLinearWorkflowStates(teamId, options);
+    await updateLinearIssueStatus("ENG-89", "DONE", { ...options, teamId });
+    await updateLinearIssueStatus("ENG-89", "In Review", options);
+    assert.deepEqual(requests, [
+      { id: teamId },
+      { id: "ENG-89" },
+      { id: "returned-issue", stateId: "done" },
+      { id: "ENG-89" },
+      { id: "returned-issue", stateId: "plain" },
+    ]);
+  });
+
+  it("bypasses an ambiguous cache without an issue ID or at expiry", async (context) => {
+    let now = 0;
+    context.mock.method(Date, "now", () => now);
+    const options = { apiKey: "lin_test", teamId: "team-selection-boundaries" };
+    const requests = mockStatusRequests(context, [{ id: "new", name: "qa" }], states);
+    await fetchLinearWorkflowStates(options.teamId, options);
+    await updateLinearIssueStatus("ENG-89", "QA", options);
+    await fetchLinearWorkflowStates(options.teamId, options);
+    now = 60 * 60 * 1_000;
+    await updateLinearIssueStatus("ENG-89", "QA", { ...options, issueId: "stale" });
+    assert.deepEqual(requests, [
+      { id: options.teamId },
+      { id: "ENG-89" },
+      { id: "returned-issue", stateId: "new" },
+      { id: options.teamId },
+      { id: "ENG-89" },
+      { id: "returned-issue", stateId: "new" },
+    ]);
+  });
+});
 
 describe("updateLinearIssueStatus", () => {
   it("reuses cached team workflow states when updating the Linear issue", async (context) => {
