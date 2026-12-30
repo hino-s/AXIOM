@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="'Noto Sans CJK JP','Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif">
+<defs>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+<marker id="arrR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e11d48"/></marker>
+<marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker>
+<marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0284c7"/></marker>
+</defs>
+<rect width="1600" height="900" fill="#ffffff"/>
+<text x="40" y="52" font-size="30" font-weight="800" fill="#0f172a">AXIOM アーキテクチャ</text>
+<text x="372" y="52" font-size="16" fill="#475569">作る側（候補）と判定する側（信頼）を分け、SHA に結び付いた証拠でマージし、実行環境でも確かめる</text>
+<rect x="330" y="116" width="470" height="476" rx="16" fill="#fffbf5" stroke="#ea580c" stroke-width="2.5" stroke-dasharray="10,6"/>
+<text x="348" y="140" font-size="17" font-weight="700" fill="#ea580c">候補側（信頼しない）</text>
+<text x="348" y="158" font-size="12.5" fill="#ea580c">認証情報・受け入れテスト・ポリシーを読めない</text>
+<rect x="840" y="116" width="720" height="476" rx="16" fill="#f7fdfa" stroke="#059669" stroke-width="2.5" stroke-dasharray="10,6"/>
+<text x="858" y="140" font-size="17" font-weight="700" fill="#059669">信頼側（判定とマージの権限）</text>
+<text x="858" y="158" font-size="12.5" fill="#059669">候補コードからは読めない・書けない</text>
+<path d="M170,212 V262" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="126.0" y="229.0" width="88.0" height="21" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="170" y="244" font-size="13" fill="#1e293b" text-anchor="middle">ゴール・制約</text>
+<path d="M170,362 V432" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="126.0" y="389.0" width="88.0" height="21" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="170" y="404" font-size="13" fill="#1e293b" text-anchor="middle">チケット起票</text>
+<path d="M300,290 H310 V92 H1010 V172" fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#arrG)"/>
+<rect x="412.0" y="83.0" width="296.0" height="21" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="560" y="98" font-size="13" fill="#047857" text-anchor="middle" font-weight="700">受け入れテスト・検証ポリシーを保護領域に配置</text>
+<path d="M300,478 H322 V212 H382" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="318.3" y="190.0" width="67.4" height="19" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="352" y="203" font-size="11" fill="#1e293b" text-anchor="middle">axiom:run</text>
+<path d="M565,252 V292" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="506.0" y="264.0" width="118.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="565" y="278" font-size="12" fill="#1e293b" text-anchor="middle">チケットごとに起動</text>
+<path d="M565,382 V442" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<path d="M748,497 H880" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="776.4" y="475.5" width="71.2" height="20.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="812" y="490" font-size="12.5" fill="#c2410c" text-anchor="middle" font-weight="700">push のみ</text>
+<rect x="760.1" y="506.5" width="103.8" height="19.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="812" y="520" font-size="11.5" fill="#c2410c" text-anchor="middle">(実装者トークン)</text>
+<path d="M1010,452 V422" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="979.1" y="429.0" width="61.8" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1010" y="443" font-size="12" fill="#1e293b" text-anchor="middle">候補 SHA</text>
+<path d="M1010,252 V292" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<path d="M1140,342 H1230" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="1168.0" y="319.0" width="34.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1185" y="333" font-size="12" fill="#1e293b" text-anchor="middle">合否</text>
+<path d="M1385,392 V452" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="1354.1" y="414.0" width="61.8" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1385" y="428" font-size="12" fill="#1e293b" text-anchor="middle">SHA 照合</text>
+<path d="M1230,497 H1142" fill="none" stroke="#059669" stroke-width="2.6" marker-end="url(#arrG)"/>
+<rect x="1162.2" y="475.5" width="47.5" height="20.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1186" y="490" font-size="12.5" fill="#047857" text-anchor="middle" font-weight="700">マージ</text>
+<rect x="1159.5" y="506.5" width="53.0" height="19.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1186" y="520" font-size="11.5" fill="#047857" text-anchor="middle">SHA指定</text>
+<path d="M880,330 H750" fill="none" stroke="#e11d48" stroke-width="2.2" stroke-dasharray="7,5" marker-end="url(#arrR)"/>
+<rect x="791.2" y="308.5" width="47.5" height="20.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="815" y="323" font-size="12.5" fill="#be123c" text-anchor="middle" font-weight="700">不合格</text>
+<rect x="786.1" y="339.5" width="57.8" height="19.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="815" y="353" font-size="11.5" fill="#be123c" text-anchor="middle">→ 再試行</text>
+<path d="M1385,172 V106 H782 V196 H750" fill="none" stroke="#e11d48" stroke-width="2.2" marker-end="url(#arrR)"/>
+<rect x="1083.1" y="97.5" width="233.7" height="20.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1200" y="112" font-size="12.5" fill="#be123c" text-anchor="middle">起動可否（設定の指紋＋probe、毎時）</text>
+<path d="M900,542 V606 H480 V636" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="647.5" y="592.5" width="85.0" height="20.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="690" y="607" font-size="12.5" fill="#1e293b" text-anchor="middle">マージを観測</text>
+<path d="M240,522 V590 Q240,600 260,600 H360 V636" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="271.0" y="577.0" width="58.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="300" y="591" font-size="12" fill="#1e293b" text-anchor="middle">状態同期</text>
+<path d="M300,700 H262" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="264.5" y="715.5" width="33.0" height="19.5" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="281" y="729" font-size="11.5" fill="#1e293b" text-anchor="middle">通知</text>
+<path d="M620,690 H658" fill="none" stroke="#334155" stroke-width="2.2" marker-end="url(#arr)"/>
+<rect x="622.0" y="657.0" width="34.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="639" y="671" font-size="12" fill="#1e293b" text-anchor="middle">追記</text>
+<path d="M900,690 H958" fill="none" stroke="#0284c7" stroke-width="2.2" marker-end="url(#arrB)"/>
+<rect x="894.0" y="608.0" width="70.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="929" y="622" font-size="12" fill="#0369a1" text-anchor="middle">確定マージ</text>
+<path d="M1230,672 H1288" fill="none" stroke="#0284c7" stroke-width="2.4" marker-end="url(#arrB)"/>
+<rect x="1242.0" y="641.0" width="34.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1259" y="655" font-size="12" fill="#0369a1" text-anchor="middle" font-weight="700">配信</text>
+<path d="M1288,712 H1232" fill="none" stroke="#e11d48" stroke-width="2.2" stroke-dasharray="7,5" marker-end="url(#arrR)"/>
+<rect x="1242.0" y="727.0" width="34.0" height="20" rx="4" fill="#ffffff" opacity="0.94"/>
+<text x="1259" y="741" font-size="12" fill="#be123c" text-anchor="middle" font-weight="700">復元</text>
+<rect x="40" y="132" width="260" height="80" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="170.0" y="170.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Human</text>
+<text x="170.0" y="189.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">ゴールを与える／例外時のみ判断</text>
+<rect x="40" y="262" width="260" height="100" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="170.0" y="300.9" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Hermes</text>
+<text x="170.0" y="320.8" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">対話・運用エージェント</text>
+<text x="170.0" y="339.0" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">仕様の詰め・テスト設計・統合</text>
+<rect x="40" y="432" width="260" height="90" rx="10" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
+<text x="170.0" y="475.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Linear</text>
+<text x="170.0" y="494.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">Intent：目的・制約・受け入れ条件</text>
+<rect x="382" y="172" width="366" height="80" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="565.0" y="210.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Symphony</text>
+<text x="565.0" y="229.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">チケットを取得し実行を調停</text>
+<rect x="382" y="292" width="366" height="90" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="565.0" y="335.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Codex App Server</text>
+<text x="565.0" y="354.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">実装エージェント（使い捨てセッション）</text>
+<rect x="382" y="442" width="366" height="100" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="565.0" y="480.9" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">隔離ワークスペース</text>
+<text x="565.0" y="500.8" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">チケットごとの候補コード</text>
+<text x="565.0" y="519.0" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">権限プロファイルで秘密情報を遮断</text>
+<rect x="880" y="172" width="260" height="80" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="1010.0" y="210.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">保護された受け入れテスト</text>
+<text x="1010.0" y="229.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">Behavior：検証ポリシー</text>
+<rect x="1230" y="172" width="310" height="80" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="1385.0" y="210.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">境界ゲート</text>
+<text x="1385.0" y="229.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">信頼境界の設定を検査</text>
+<rect x="880" y="292" width="260" height="130" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="1010.0" y="319.9" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">独立検証器</text>
+<text x="1010.0" y="339.8" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">rootless Podman・通信なし</text>
+<text x="1010.0" y="358.0" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">テスト・型・lint・整形</text>
+<rect x="896" y="372" width="228" height="40" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.6" stroke-dasharray="4,3"/>
+<text x="1010.0" y="389.1" font-size="13" font-weight="700" fill="#047857" text-anchor="middle">使い捨て MySQL（実行ごと）</text>
+<text x="1010.0" y="405.1" font-size="11.5" font-weight="400" fill="#334155" text-anchor="middle">内部ネットワークのみ</text>
+<rect x="1230" y="292" width="310" height="100" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+<text x="1385.0" y="330.9" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">SHA に結び付いた証拠</text>
+<text x="1385.0" y="350.8" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">Evidence：コミット・基底・</text>
+<text x="1385.0" y="369.0" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">ポリシー版・世代</text>
+<rect x="880" y="452" width="262" height="90" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="1011.0" y="495.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">GitLab（保護された main）</text>
+<text x="1011.0" y="514.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">直接 push 不可</text>
+<rect x="1230" y="452" width="310" height="90" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="1385.0" y="495.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Evidence Gate</text>
+<text x="1385.0" y="514.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">マージ用トークンを持つ唯一の主体</text>
+<rect x="40" y="660" width="222" height="80" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+<text x="151.0" y="698.0" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Slack</text>
+<text x="151.0" y="717.9" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">進捗・異常の通知</text>
+<rect x="300" y="640" width="320" height="100" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+<text x="460.0" y="678.9" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">Watcher</text>
+<text x="460.0" y="698.8" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">イベントの記録・照合・同期</text>
+<text x="460.0" y="717.0" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">起動枠と再試行の予算を管理</text>
+<rect x="658" y="640" width="242" height="100" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+<text x="779.0" y="678.9" font-size="19" font-weight="700" fill="#0f172a" text-anchor="middle">SQLite journal</text>
+<text x="779.0" y="698.8" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">追記のみのイベント台帳</text>
+<text x="779.0" y="717.0" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">指標を決定論的に算出</text>
+<rect x="958" y="630" width="272" height="120" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="1094.0" y="678.1" font-size="17" font-weight="700" fill="#0f172a" text-anchor="middle">自動配信＋実行時 E2E</text>
+<text x="1094.0" y="697.4" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">マージ版をビルドして配信し</text>
+<text x="1094.0" y="715.7" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">利用者の操作を自動で再現</text>
+<rect x="1288" y="630" width="272" height="120" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="2"/>
+<text x="1424.0" y="678.5" font-size="18" font-weight="700" fill="#0f172a" text-anchor="middle">OKD（実行環境）</text>
+<text x="1424.0" y="698.1" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">agenba-axiom（別名のコピー）</text>
+<text x="1424.0" y="716.3" font-size="13.5" font-weight="400" fill="#334155" text-anchor="middle">DB は VM 側の MySQL</text>
+<rect x="40" y="784" width="1520" height="76" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+<rect x="64" y="800" width="22" height="16" rx="3" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/>
+<text x="94" y="813" font-size="14" fill="#334155">人と Hermes</text>
+<rect x="289" y="800" width="22" height="16" rx="3" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
+<text x="319" y="813" font-size="14" fill="#334155">Intent（意図）</text>
+<rect x="514" y="800" width="22" height="16" rx="3" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="544" y="813" font-size="14" fill="#334155">候補側（信頼しない）</text>
+<rect x="739" y="800" width="22" height="16" rx="3" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="769" y="813" font-size="14" fill="#334155">信頼側（判定・マージ・配信）</text>
+<rect x="989" y="800" width="22" height="16" rx="3" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+<text x="1019" y="813" font-size="14" fill="#334155">Evidence（証拠）</text>
+<rect x="1214" y="800" width="22" height="16" rx="3" fill="#f0f9ff" stroke="#0284c7" stroke-width="2"/>
+<text x="1244" y="813" font-size="14" fill="#334155">実行環境</text>
+<line x1="64" y1="838" x2="104" y2="838" stroke="#e11d48" stroke-width="2.2" stroke-dasharray="7,5" marker-end="url(#arrR)"/>
+<text x="114" y="843" font-size="13.5" fill="#334155">検証不合格 → 失敗内容を返して自律再試行（世代ごとの予算内）／実行時 E2E 失敗 → 直前の版に自動で復元</text>
+<text x="1556" y="886" font-size="12" fill="#94a3b8" text-anchor="end">AXIOM — Specify intent. Constrain behavior. Verify with evidence.</text>
+</svg>
