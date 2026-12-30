@@ -1502,3 +1502,111 @@ describe("Slack rendering", () => {
     assert.equal(summary.match(/• … \d+ more/g)?.length, STATUS_SUMMARY_STATUSES.length);
   });
 });
+
+describe("Task card status start time", () => {
+  const task = {
+    id: "service-a:ENG-62",
+    serviceName: "service-a",
+    issueIdentifier: "ENG-62",
+    title: "Build the Slack control plane",
+    status: "GitLab Merged",
+    createdAt: new Date(2023, 0, 1).toISOString(),
+    updatedAt: new Date(2025, 0, 1).toISOString(),
+  };
+  const statusChangedAt = new Date(2024, 0, 1, 3, 4, 59, 999).toISOString();
+  const start = {
+    type: "section",
+    text: { type: "mrkdwn", text: "*現状態の開始（ローカル）*\n2024-01-01 03:04" },
+  };
+
+  it("appends only the local minute even without a matching status, event or controls", () => {
+    for (const interactive of [true, false]) {
+      const original = buildTaskCard(task, ["Todo"], undefined, [], { interactive });
+      assert.equal(original.blocks.length, interactive ? 2 : 1);
+      const card = buildTaskCard({ ...task, statusChangedAt }, ["Todo"], undefined, [], {
+        interactive,
+      });
+      assert.deepEqual(card, { ...original, blocks: [...original.blocks, start] });
+    }
+  });
+
+  it("accepts whole seconds on leap day and follows the quota resume section", () => {
+    const leapDay = new Date(2024, 1, 29, 12, 59, 59).toISOString().replace(".000Z", "Z");
+    const event = {
+      type: "retrying" as const,
+      service: task.serviceName,
+      issueIdentifier: task.issueIdentifier,
+      error: "codex account quota exhausted (usageLimitExceeded); dispatch paused until " + leapDay,
+    };
+    const original = buildTaskCard(task, [task.status], event);
+    assert.deepEqual(original.blocks.at(-1), {
+      type: "section",
+      text: { type: "mrkdwn", text: "*再開予定（ローカル）*\n2024-02-29 12:59" },
+    });
+    const card = buildTaskCard({ ...task, statusChangedAt: leapDay }, [task.status], event);
+    assert.deepEqual(card, {
+      ...original,
+      blocks: [
+        ...original.blocks,
+        {
+          type: "section",
+          text: { type: "mrkdwn", text: "*現状態の開始（ローカル）*\n2024-02-29 12:59" },
+        },
+      ],
+    });
+  });
+
+  it("pads early local years and midnight", () => {
+    const date = new Date(2000, 0, 2, 0, 0);
+    date.setFullYear(99);
+    const card = buildTaskCard({ ...task, statusChangedAt: date.toISOString() }, []);
+    assert.deepEqual(card.blocks.at(-1), {
+      type: "section",
+      text: { type: "mrkdwn", text: "*現状態の開始（ローカル）*\n0099-01-02 00:00" },
+    });
+  });
+
+  it("keeps the start section last when adding, updating and removing assignees", () => {
+    let card = buildTaskCard({ ...task, statusChangedAt }, [task.status]);
+    for (const assignees of [["Alice"], ["Bob"], []]) {
+      card = replaceTaskCardAssignees(card, assignees);
+      assert.deepEqual(card.blocks.at(-1), start);
+    }
+  });
+
+  it("leaves both kinds of watcher connection cards unchanged", () => {
+    for (const connection of [
+      { ...task, issueIdentifier: "watcher:service-a" },
+      { ...task, status: " Unavailable " },
+    ]) {
+      assert.deepEqual(
+        buildTaskCard({ ...connection, statusChangedAt }, []),
+        buildTaskCard(connection, []),
+      );
+    }
+  });
+
+  it("ignores invalid dates, normalized times and noncanonical UTC strings", () => {
+    const original = buildTaskCard(task, []);
+    for (const invalid of [
+      "",
+      "invalid",
+      "2023-02-29T00:00:00Z",
+      "1900-02-29T00:00:00.000Z",
+      "2024-04-31T00:00:00Z",
+      "2024-13-01T00:00:00Z",
+      "2024-01-00T00:00:00Z",
+      "2024-01-01T24:00:00.000Z",
+      "2024-01-01T23:60:00Z",
+      "2024-01-01T23:59:60Z",
+      "2024-01-01T00:00:00.1Z",
+      "2024-01-01T00:00:00.0000Z",
+      "2024-01-01T00:00:00+00:00",
+      "2024-01-01T00:00:00",
+      "2024-01-01t00:00:00z",
+      "2024-01-01T00:00:00Z\n",
+    ]) {
+      assert.deepEqual(buildTaskCard({ ...task, statusChangedAt: invalid }, []), original, invalid);
+    }
+  });
+});
