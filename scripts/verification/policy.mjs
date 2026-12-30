@@ -78,10 +78,15 @@ export function parsePolicy(value, policyDirectory) {
       fail("runner.mysql.env requires host, user, password, database and optionally port");
     const names = Object.values(env);
     if (
-      names.some((name) => typeof name !== "string" || !/^[A-Z][A-Z0-9_]{0,63}$/.test(name)) ||
+      names.some(
+        (name) =>
+          typeof name !== "string" ||
+          !/^[A-Z][A-Z0-9_]{0,63}$/.test(name) ||
+          /^(?:HOME$|PATH$|NO_COLOR$|NODE_|npm_)/.test(name),
+      ) ||
       new Set(names).size !== names.length
     )
-      fail("runner.mysql.env requires distinct environment variable names");
+      fail("runner.mysql.env requires distinct, non-reserved environment variable names");
   }
   const candidateTests = pathList(runner.candidateTests, "runner.candidateTests");
   if (candidateTests.some((path) => !changeable.includes(path) && !preserved.includes(path)))

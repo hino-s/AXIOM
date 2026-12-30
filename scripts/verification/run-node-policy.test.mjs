@@ -24,6 +24,10 @@ if(args[0]==="inspect") console.log("10.88.1.2");
 if(args[0]==="exec" && process.env.FAKE_DB_DOWN) process.exit(1);
 if(args[1]==="-d") process.exit(0);
 if (args[0] !== "run") process.exit(0);
+if(process.env.FAKE_MALFORMED && args.includes("-e")) {
+ console.log(args.find(x=>x.startsWith("DB_PASS=")).slice(8),args.find(x=>x.startsWith("DB_HOST=")).slice(8));
+ process.exit(0);
+}
 if (process.env.FAKE_PODMAN_BROKEN) process.exit(1);
 // The container's own deadline (podman run --timeout) stopped it: measured on podman 5.8, the
 // CLI exits 255 with whatever the container printed until then.
@@ -921,4 +925,68 @@ test("ordinary docker runs preserve argv", (t) => {
     ".acceptance/T-1.acceptance.test.ts",
   ]);
   assert.equal(remove, "rm -f " + name);
+});
+
+test("mysql refuses docker explicitly", (t) => {
+  const result = fixture(t, { policy: { runner: { mysql } } }).run({
+    AXIOM_CONTAINER_CLI: "docker",
+  });
+  assert.equal(result.stderr.trim(), "runner.mysql requires podman");
+});
+test("mysql cleans up after a broken node run", (t) => {
+  const { calls, result } = recordRuns(
+    t,
+    { policy: { runner: { mysql } } },
+    { FAKE_PODMAN_BROKEN: "1" },
+  );
+  assert.equal(result.status, 2);
+  const name = flag(
+    calls.find((a) => a.includes("node")),
+    "--name",
+  );
+  assert.deepEqual(calls.slice(-3), [
+    ["rm", "-f", "-t", "0", name],
+    ["rm", "-f", "-t", "0", name + "-db"],
+    ["network", "rm", "-f", name + "-net"],
+  ]);
+});
+test("mysql malformed candidate streams disclose no credentials", (t) => {
+  const candidateTests = ["src/double.test.ts", "src/other.test.ts"];
+  const { calls, result } = recordRuns(
+    t,
+    {
+      policy: { paths: ["src/double.ts", ...candidateTests], runner: { mysql, candidateTests } },
+      extraFiles: { "src/other.test.ts": "export {};" },
+    },
+    { FAKE_MALFORMED: "1" },
+  );
+  assert.equal(result.status, 2);
+  const secrets = calls
+    .flat()
+    .filter((x) => /^MYSQL_(ROOT_)?PASSWORD=/.test(x))
+    .map((x) => x.split("=")[1]);
+  assert.equal(secrets.length, 4);
+  for (const output of [result.stdout, result.stderr])
+    for (const secret of [...secrets, "10.88.1.2"]) assert.ok(!output.includes(secret));
+  assert.equal(result.stderr.trim(), "Malformed candidate test stream");
+});
+test("mysql preserves longer addresses in acceptance names", (t) => {
+  const { result } = recordRuns(t, {
+    policy: { runner: { mysql }, acceptanceCount: 3 },
+    acceptance: 'test("10.88.1.2 10.88.1.25 110.88.1.2 10.88.1.2.3",()=>assert.fail());',
+  });
+  assert.match(result.stdout, /\[redacted\] 10\.88\.1\.25 110\.88\.1\.2 10\.88\.1\.2\.3/);
+});
+test("mysql starts both candidate databases before either node run", (t) => {
+  const { calls } = recordRuns(t, {
+    policy: { runner: { mysql } },
+    history: [{ "src/double.ts": "export const double = () => 0;" }],
+  });
+  const nodes = calls.filter((a) => a.includes("node"));
+  assert.equal(nodes.length, 3);
+  assert.equal(calls.slice(0, calls.indexOf(nodes[1])).filter((a) => a[0] === "exec").length, 3);
+  for (const node of nodes) {
+    const db = calls.find((a) => a.includes(flag(node, "--name") + "-db") && a[0] === "run");
+    assert.equal(db.includes("--cpus"), node.includes("--cpus"));
+  }
 });

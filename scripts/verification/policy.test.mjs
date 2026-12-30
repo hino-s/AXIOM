@@ -317,3 +317,25 @@ test("runner.mysql accepts only pinned isolated database mappings", () => {
   ])
     assert.throws(() => parse(mysql, options), /runner.mysql/);
 });
+
+test("mysql rejects reserved environment names", () => {
+  for (const host of [
+    "HOME",
+    "PATH",
+    "NO_COLOR",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "NODE_EXTRA",
+    "npm_config",
+  ]) {
+    const mysql = {
+      image,
+      env: { host, user: "DB_USER", password: "DB_PASSWORD", database: "DB_NAME" },
+    };
+    assert.throws(
+      () => parsePolicy({ ...valid, runner: { ...valid.runner, mysql } }, "/trusted"),
+      /runner.mysql/,
+      host,
+    );
+  }
+});

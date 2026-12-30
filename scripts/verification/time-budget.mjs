@@ -11,6 +11,9 @@
 //     regression 240                                     (policy's names)     = 240 s (+10 s rm)
 //     or regression 140 + base regression 140             (measured on base)   = 280 s (+20 s rm)
 //     worst case: 270 + 30 + 280 + 20 = 600 s (550 s without a base run)
+//     mysql excludes format and regression. Candidate and base start their databases in parallel
+//     and wait for both before running Node. Acceptance and candidate each need three removals.
+//     mysql worst case: 120 + 90 + 2 × 45 startup + 6 × 10 cleanup = 360 s
 //   runner timeout 620 s: worst case + 20 s for staging and process start
 //   job (gitlab-verification-job.mjs): 3 sequential GitLab reads of 10 s (30 s) + fetch 60 s
 //     + runner 620 s + gate 120 s = 830 s, 70 s under the Watcher's 900 s

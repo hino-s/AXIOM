@@ -98,7 +98,12 @@ async function remove(args) {
 // after comparing the original candidate and base test names.
 const databaseValues = new Set();
 function redactDatabaseValues(text) {
-  for (const value of databaseValues) text = text.replaceAll(value, "[redacted]");
+  for (const value of databaseValues) {
+    const pattern = isIPv4(value)
+      ? new RegExp(`(?<!\\d|\\d\\.)${value.replaceAll(".", "\\.")}(?!\\d|\\.\\d)`, "g")
+      : value;
+    text = text.replaceAll(pattern, "[redacted]");
+  }
   return text;
 }
 
@@ -112,6 +117,8 @@ async function startDatabase(network, db, timeout) {
   }
   const password = randomBytes(24).toString("base64url");
   const root = randomBytes(24).toString("base64url");
+  databaseValues.add(root);
+  databaseValues.add(password);
   await command(["network", "create", "--internal", "--disable-dns", network]);
   await command([
     "run",
@@ -140,6 +147,7 @@ async function startDatabase(network, db, timeout) {
     "256",
     "--memory",
     "768m",
+    ...cpuLimit,
     "-e",
     "MYSQL_ROOT_PASSWORD=" + root,
     "-e",
@@ -159,6 +167,7 @@ async function startDatabase(network, db, timeout) {
   ]);
   const host = stdout.trim();
   if (!isIPv4(host)) throw new Error("Invalid database address");
+  databaseValues.add(host);
   while (true) {
     try {
       await command([
@@ -178,13 +187,12 @@ async function startDatabase(network, db, timeout) {
       await delay(Math.min(500, remaining));
     }
   }
-  databaseValues.add(host);
-  databaseValues.add(password);
+
   const values = { host, port: "3306", user: "verify", password, database: "verify" };
   return Object.entries(mysql.env).flatMap(([key, name]) => ["--env", name + "=" + values[key]]);
 }
 
-async function execute(args, timeout, directory = stage) {
+async function execute(args, timeout, directory = stage, pair) {
   const name = `axiom-verification-${randomUUID()}`;
   const network = mysql ? name + "-net" : "none";
   const db = name + "-db";
@@ -194,9 +202,14 @@ async function execute(args, timeout, directory = stage) {
       try {
         env = await startDatabase(network, db, timeout);
       } catch {
+        pair?.ready.resolve(false);
         // execFile errors include the command line and database credentials.
         throw new Error("MySQL startup failed");
       }
+    }
+    if (pair) {
+      if (++pair.count === 2) pair.ready.resolve(true);
+      if (!(await pair.ready.promise)) throw new Error("MySQL startup failed");
     }
     return await runNode(args, timeout, directory, name, network, env);
   } finally {
@@ -462,10 +475,12 @@ try {
   );
   // Node TAP does not identify the source file. For multiple files, frame each
   // independent TAP stream inside one container, under one overall deadline.
+  // Both databases must be ready before candidate code can consume CPU.
+  const pair = mysql && existing.length ? { count: 0, ready: Promise.withResolvers() } : undefined;
   async function candidateRun(files, timeout, directory) {
     const args = [...nodeArgs, "--test", "--test-reporter=tap"];
     if (files.length === 1) {
-      const run = await execute([...args, ...files], timeout, directory);
+      const run = await execute([...args, ...files], timeout, directory, pair);
       return { status: run.status, streams: [run.stdout] };
     }
     const script = `
@@ -477,11 +492,24 @@ try {
         console.log(JSON.stringify(run.stdout));
         if(run.status!==0)process.exitCode=1;
       }`;
-    const run = await execute(["-e", script, JSON.stringify([args, files])], timeout, directory);
+    const run = await execute(
+      ["-e", script, JSON.stringify([args, files])],
+      timeout,
+      directory,
+      pair,
+    );
     const streams = run.stdout
       .trimEnd()
       .split("\n")
-      .map((line) => JSON.parse(line));
+      .map((line) => {
+        try {
+          const stream = JSON.parse(line);
+          if (!mysql || typeof stream === "string") return stream;
+        } catch (error) {
+          if (!mysql) throw error;
+        }
+        throw new Error("Malformed candidate test stream");
+      });
     if (streams.length !== files.length) throw new Error("Incomplete candidate test streams");
     return { status: run.status, streams };
   }
@@ -643,7 +671,7 @@ try {
   );
   if (failure) process.exitCode = 1;
 } catch (error) {
-  console.error(error.message);
+  console.error(redactDatabaseValues(error.message));
   process.exitCode = 2;
 } finally {
   rmSync(stage, { recursive: true, force: true });
