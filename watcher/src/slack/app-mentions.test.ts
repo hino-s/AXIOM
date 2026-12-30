@@ -1560,3 +1560,72 @@ describe("Slack status by issue", () => {
     });
   });
 });
+
+describe("Slack help issue examples", () => {
+  const event = { channel: "C999", ts: "20.000", text: "<@UBOT> help" };
+  const store = new Proxy({} as WatcherStore, {
+    get: (_, key) => assert.fail(`Unexpected store access: ${String(key)}`),
+  });
+  const logger = { error: (error: unknown) => assert.fail(String(error)) };
+
+  async function requestHelp(name: string, serviceNames?: string[], thread_ts?: string) {
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls, { UBOT: name });
+    await handleAppMention(
+      { event: { ...event, thread_ts }, client, logger },
+      store,
+      "UBOT",
+      undefined,
+      serviceNames && { serviceNames, startedAt: new Date(0) },
+    );
+
+    assert.deepEqual(calls[0], { method: "usersInfo", args: { user: "UBOT" } });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].method, "postMessage");
+    const text = String(calls[1].args.text);
+    assert.deepEqual(calls[1].args, {
+      channel: event.channel,
+      ...(thread_ts === undefined ? {} : { thread_ts }),
+      text,
+      blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+    });
+    return text;
+  }
+
+  it("keeps the original help when no services are configured", async () => {
+    assert.equal(await requestHelp("Bot", []), await requestHelp("Bot"));
+  });
+
+  for (const { name, prefix, services, thread } of [
+    { name: "A`B \t  Bot", prefix: "@A'B Bot", services: ["axiom-self"], thread: "10.000" },
+    { name: "", prefix: "@UBOT", services: ["axiom-self", "axiom-lab"], thread: undefined },
+  ]) {
+    it(`inserts both examples once before assign for ${prefix}`, async () => {
+      const lines = (await requestHelp(name)).split("\n");
+      const assign = lines.indexOf(`• \`${prefix} assign @user-or-group|username|me\``);
+      assert.equal(lines[assign - 2], `• \`${prefix} status <issue>\``);
+      lines.splice(
+        assign,
+        0,
+        `• \`${prefix} AXL-51\``,
+        "  Look up one issue without typing status.",
+        `• \`${prefix} status AXL-51 AXL-52\``,
+        "  Compare 2 or 3 issue IDs separated by spaces.",
+      );
+      assert.equal(await requestHelp(name, services, thread), lines.join("\n"));
+    });
+  }
+
+  it("ignores help arguments even with a configured service", async () => {
+    const calls: Array<{ method: string; args: Record<string, unknown> }> = [];
+    const client = fakeClient(calls, { UBOT: "Bot" });
+    await handleAppMention(
+      { event: { ...event, text: "<@UBOT> help AXL-51" }, client, logger },
+      store,
+      "UBOT",
+      undefined,
+      { serviceNames: ["axiom-self"], startedAt: new Date(0) },
+    );
+    assert.deepEqual(calls, []);
+  });
+});

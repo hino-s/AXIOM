@@ -7,10 +7,19 @@ export async function handleHelpCommand({
   client,
   logger,
   args,
+  statusSummaryContext,
 }: MentionCommandContext): Promise<void> {
   if (args.length > 0) return;
   const botName = await resolveSlackDisplayName(client, { id: event.botUserId }, logger);
   const [title, statusCommand, description, ...rest] = buildHelpMessage(botName).split("\n");
+  if (statusSummaryContext?.serviceNames.length) {
+    rest.unshift(
+      statusCommand.replace(/status \[service\]`$/, "AXL-51`"),
+      "  Look up one issue without typing status.",
+      statusCommand.replace(/\[service\]`$/, "AXL-51 AXL-52`"),
+      "  Compare 2 or 3 issue IDs separated by spaces.",
+    );
+  }
   const text = [
     title,
     statusCommand,
