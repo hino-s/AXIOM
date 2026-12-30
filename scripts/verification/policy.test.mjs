@@ -193,6 +193,26 @@ test("policy paths may not start with a dash (no option injection into git or no
   );
 });
 
+test("policy paths may contain $ (route files such as TanStack's src/routes/$id.tsx)", () => {
+  const parsed = parsePolicy(
+    {
+      ...valid,
+      paths: [...valid.paths, "src/routes/$ba.tsx"],
+      preservedPaths: [
+        ...valid.preservedPaths,
+        "src/routes/api.$.ts",
+        "src/routes/slides.$slideId.tsx",
+      ],
+    },
+    "/p",
+  );
+  assert.ok(parsed.paths.includes("src/routes/$ba.tsx"));
+  assert.ok(parsed.preservedPaths.includes("src/routes/api.$.ts"));
+  // $ adds no other path forms: traversal, absolute paths and leading dashes stay refused.
+  for (const path of ["$/../x.ts", "/$x.ts", "-$x.ts", "src/$/../x.ts", "src/$ x.ts"])
+    assert.throws(() => parsePolicy({ ...valid, paths: [path] }, "/p"), /paths/, path);
+});
+
 test("a format check is opt-in and needs the preserved formatter configuration", () => {
   const withConfig = { ...valid, preservedPaths: [...valid.preservedPaths, ".oxfmtrc.json"] };
   assert.equal(
