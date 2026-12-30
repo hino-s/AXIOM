@@ -110,9 +110,23 @@ export async function createLinearTakePrIssue(
   }
 
   if (!issue.attachmentUrls.includes(input.pullRequestUrl)) {
-    await createLinearTakePrAttachment(apiKey, issueId, input, timeoutMs);
+    try {
+      await createLinearTakePrAttachment(apiKey, issueId, input, timeoutMs);
+    } catch (error) {
+      if (!isAmbiguousAttachmentError(error)) throw error;
+
+      const refreshed = await findLinearTakePrIssue(apiKey, issueId, timeoutMs).catch(() => null);
+      if (!refreshed?.attachmentUrls.includes(input.pullRequestUrl)) throw error;
+    }
   }
   return { identifier: issue.identifier, url: issue.url };
+}
+
+function isAmbiguousAttachmentError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  return (
+    error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")
+  );
 }
 
 function linearProjectSlugId(projectSlug: string): string {
@@ -135,7 +149,7 @@ async function createLinearTakePrAttachment(
     },
     timeoutMs,
   );
-  if (!data.attachmentCreate?.success) {
+  if (data.attachmentCreate?.success !== true) {
     throw new Error("Linear rejected take-pr pull request attachment creation.");
   }
 }
