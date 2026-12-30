@@ -211,7 +211,7 @@ function stableSlackClientMessageId(eventId: number): string {
 }
 
 export function buildStatusCard(card: StatusCard): KnownBlock[] {
-  const latest = card.events[0];
+  const [latest, previous] = card.events;
   const { source } = latest;
   const blocks: KnownBlock[] = [
     {
@@ -250,6 +250,18 @@ export function buildStatusCard(card: StatusCard): KnownBlock[] {
       type: "section",
       text: { type: "mrkdwn", text: `*Error*\n${formatError(source.error)}` },
     });
+  } else if (
+    source.type === "automatic" &&
+    source.label === "Recovered" &&
+    latest.fromStatus === "unavailable" &&
+    latest.toStatus === "available" &&
+    previous?.fromStatus === "available" &&
+    previous.toStatus === "unavailable" &&
+    previous.source.type === "automatic" &&
+    typeof previous.source.error === "string" &&
+    previous.source.error.trim()
+  ) {
+    blocks.push(buildTextSection(`*直前の接続エラー*\n${formatError(previous.source.error)}`));
   }
   const lines = card.events
     .filter(({ fromStatus, toStatus }) => fromStatus !== toStatus)

@@ -579,6 +579,74 @@ it("counts the unwrapped error up to 180 characters before Slack escaping", () =
   assertErrorDisplays(agentFailure("y".repeat(300)), `${prefix}…`);
 });
 
+const recovery = {
+  ...transition("unavailable", "available", localTime(2026, 12, 24, 22, 54)),
+  source: { type: "automatic", label: "Recovered" },
+} as const;
+const outage = {
+  ...transition("available", "unavailable", localTime(2026, 12, 24, 22, 53)),
+  source: { type: "automatic", label: "Disconnected", error: "timeout" },
+} as const;
+
+it("shows the previous connection error once just before the Timeline divider", () => {
+  const base = expectedBlocks("*unavailable → available*", "Recovered", "22:54", [
+    "22:54\u2003unavailable → available（unavailable で 1 分）",
+    "22:53\u2003available → unavailable",
+  ]);
+  const reason = `<>&${"x".repeat(162)}`;
+  const escaped = `agent exited: &lt;&gt;&amp;${"x".repeat(162)}`;
+  for (const [error, expected] of [
+    ["  <host> & timeout  ", "  &lt;host&gt; &amp; timeout  "],
+    [agentFailure(`${reason}!`), `${escaped}!`],
+    [agentFailure(`${reason}!!`), `${escaped}…`],
+  ]) {
+    const events = [recovery, { ...outage, source: { ...outage.source, error } }] as const;
+    const original = structuredClone(events);
+    assert.deepEqual(buildStatusCard({ events, facts: {} }), [
+      ...base.slice(0, 2),
+      { type: "section", text: { type: "mrkdwn", text: `*直前の接続エラー*\n${expected}` } },
+      ...base.slice(2),
+    ]);
+    assert.deepEqual(events, original);
+  }
+});
+
+it("gives any truthy current error priority over the previous connection error", () => {
+  for (const error of ["current", " ", ""]) {
+    const latest = { ...recovery, source: { ...recovery.source, error } };
+    const blocks = buildStatusCard({ events: [latest, outage], facts: {} });
+    assert.deepEqual(blocks.slice(2, -2), [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: error ? `*Error*\n${error}` : "*直前の接続エラー*\ntimeout" },
+      },
+    ]);
+  }
+});
+
+it("requires an exact automatic recovery and never searches past the preceding event", () => {
+  const manual = { type: "manual", actor: { id: "U1", label: "Recovered" } } as const;
+  const cases: [StatusCardEvent, ...StatusCardEvent[]][] = [
+    [recovery],
+    [{ ...recovery, fromStatus: "Unavailable" }, outage],
+    [{ ...recovery, toStatus: "available " }, outage],
+    [{ ...recovery, source: { ...recovery.source, label: "recovered" } }, outage],
+    [{ ...recovery, source: manual }, outage],
+    [recovery, { ...outage, fromStatus: "Available" }, outage],
+    [recovery, { ...outage, toStatus: "Unavailable" }, outage],
+    [recovery, { ...outage, fromStatus: "unavailable" }, outage],
+    [recovery, { ...outage, source: manual }, outage],
+    [recovery, { ...outage, source: { type: "automatic", label: "Retrying" } }, outage],
+    [recovery, { ...outage, source: { ...outage.source, error: "" } }, outage],
+    [recovery, { ...outage, source: { ...outage.source, error: " \t\n" } }, outage],
+  ];
+  for (const events of cases) {
+    const blocks = buildStatusCard({ events, facts: {} });
+    assert.equal(blocks.length, 4, JSON.stringify(events));
+    assert.doesNotMatch(JSON.stringify(blocks), /直前の接続エラー|timeout/);
+  }
+});
+
 const gitLabBinding = {
   instance: "https://gitlab.example",
   projectId: 1,
