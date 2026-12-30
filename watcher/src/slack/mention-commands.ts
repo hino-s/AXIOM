@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import { resolve } from "node:path";
+
 import type { WebClient } from "@slack/web-api";
 import type { SlackCommandConfig } from "axiom-config";
 
@@ -17,6 +20,7 @@ const commandHandlers = new Map<string, CommandHandler>([
   ["status", handleStatusCommand],
   ["take-pr", handleTakePrCommand],
   ["unassign", handleUnassignCommand],
+  ["usage", handleUsageCommand],
 ]);
 
 export async function handleAppMention(
@@ -115,6 +119,85 @@ async function handleTakePrCommand({
     return;
   }
   await handleTakePrMention(event, args, client, logger, store, takePrOptions);
+}
+
+const usagePath = resolve(import.meta.dirname, "../../../data/usage/snapshot.json");
+const usageClock = new Intl.DateTimeFormat("ja-JP", {
+  timeZone: "Asia/Tokyo",
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+async function handleUsageCommand({ event, client, args }: MentionCommandContext): Promise<void> {
+  if (args.length > 0) return;
+  const text = await readUsageSummary();
+  await client.chat.postMessage({
+    channel: event.channel,
+    thread_ts: event.threadTs ?? event.ts,
+    text,
+    blocks: [{ type: "section", text: { type: "mrkdwn", text } }],
+  });
+}
+
+async function readUsageSummary(): Promise<string> {
+  const unavailable = "Claude 取得できません\nCodex 取得できません";
+  try {
+    const snapshot: unknown = JSON.parse(await fs.readFile(usagePath, "utf8"));
+    if (!isRecord(snapshot) || snapshot.version !== 1) return unavailable;
+    const collectedAt = usageTime(snapshot.collectedAt);
+    if (collectedAt === undefined) return unavailable;
+
+    const now = Date.now();
+    const minutes = Math.max(0, Math.floor((now - collectedAt) / 60_000));
+    return [
+      formatUsageService("Claude", snapshot.claude, now),
+      formatUsageService("Codex", snapshot.codex, now),
+      `収集 ${minutes}分前`,
+    ].join("\n");
+  } catch {
+    return unavailable;
+  }
+}
+
+function formatUsageService(name: string, service: unknown, now: number): string {
+  if (!isRecord(service) || "error" in service || usageTime(service.observedAt) === undefined) {
+    return `${name} 取得できません`;
+  }
+  return [
+    `${name} 5時間枠 ${formatUsageWindow(service.fiveHour, now)}`,
+    `${name} 週間枠 ${formatUsageWindow(service.weekly, now)}`,
+  ].join("\n");
+}
+
+function formatUsageWindow(window: unknown, now: number): string {
+  if (!isRecord(window) || typeof window.percent !== "number" || !Number.isFinite(window.percent)) {
+    return "取得できません";
+  }
+  if (window.resetsAt === null) return `${window.percent}%`;
+  const reset = usageTime(window.resetsAt);
+  if (reset === undefined) return "取得できません";
+  if (reset <= now) return "リセット済み";
+  return `${window.percent}%（リセット ${usageClock.format(reset)}）`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function usageTime(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const match =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/u.exec(
+      value,
+    );
+  if (!match) return undefined;
+  const time = Date.parse(value);
+  // Date.parse normalizes impossible dates such as February 30 into the next month.
+  if (!Number.isFinite(time) || !new Date(match[1]).toISOString().startsWith(match[1])) {
+    return undefined;
+  }
+  return time;
 }
 
 function parseMentionCommand(
