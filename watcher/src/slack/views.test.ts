@@ -163,6 +163,83 @@ describe("In Review reminder", () => {
   });
 });
 
+describe("Task card update labels", () => {
+  const task = {
+    id: "service-a:ENG-85",
+    serviceName: "service-a",
+    issueIdentifier: "ENG-85",
+    title: "Update the card",
+    status: "In Progress",
+    linearStateType: "started",
+    updatedAt: "2026-07-28T00:00:00.000Z",
+  };
+  const updated = {
+    type: "updated",
+    service: task.serviceName,
+    issueIdentifier: task.issueIdentifier,
+    state: "In Progress",
+    resolvedState: "Done",
+    resolvedStateType: "completed",
+  } as const;
+
+  for (const status of ["GitLab Merged", "Canceled"]) {
+    const target = { ...task, status };
+    const eventField = { type: "mrkdwn", text: `*Event*\nUpdated (${status})` };
+
+    it(`shows ${status} alone on a non-interactive update without status options`, () => {
+      const options = { interactive: false };
+      const baseline = buildTaskCard(target, [], undefined, [], options);
+      assert.equal(baseline.blocks.length, 1);
+      assert.deepEqual(buildTaskCard(target, [], updated, [], options), {
+        ...baseline,
+        blocks: [...baseline.blocks, { type: "section", text: eventField }],
+      });
+    });
+
+    it(`shows ${status} before assignees and preserves the rest of the card`, () => {
+      const assignees = ["<@U123>"];
+      const baseline = buildTaskCard(target, [status], undefined, assignees);
+      assert.deepEqual(buildTaskCard(target, [status], updated, assignees), {
+        ...baseline,
+        blocks: [
+          ...baseline.blocks.slice(0, 2),
+          {
+            type: "section",
+            fields: [eventField, { type: "mrkdwn", text: "*Assignees*\n@U123" }],
+          },
+        ],
+      });
+    });
+
+    it(`keeps Started and connection updates unchanged for ${status}`, () => {
+      const started = buildTaskCard(target, [], { ...updated, type: "started" });
+      assert.deepEqual(started.blocks.slice(2), [
+        { type: "section", text: { type: "mrkdwn", text: "*Event*\nStarted" } },
+      ]);
+      const connection = buildTaskCard({ ...target, issueIdentifier: "watcher:a" }, [], updated);
+      assert.deepEqual(connection.blocks.slice(1), [
+        {
+          type: "section",
+          fields: [
+            { type: "mrkdwn", text: `*Status*\n${status}` },
+            { type: "mrkdwn", text: "*Event*\nUpdated" },
+          ],
+        },
+      ]);
+    });
+  }
+
+  it("ignores event states and requires an exact task status match", () => {
+    const event = { ...updated, state: "GitLab Merged", resolvedState: "Canceled" };
+    for (const status of ["Done", " GitLab Merged", "Canceled ", "gitlab merged", "canceled"]) {
+      const card = buildTaskCard({ ...task, status }, [status], event);
+      assert.deepEqual(card.blocks.slice(2), [
+        { type: "section", text: { type: "mrkdwn", text: "*Event*\nUpdated" } },
+      ]);
+    }
+  });
+});
+
 it("posts one sorted reminder for stale tasks in the store", async () => {
   const { sendInReviewReminder } = await import("../watcher/in-review-reminder.ts");
   const support = await import("../watcher/runner.test-support.ts");
