@@ -75,9 +75,15 @@ export function buildTaskCard(
   const blockId = taskBlockId(task.id, task.status);
   const showStatusSelect = options.interactive !== false && !watcherErrorTask;
   const displayedAssignees = assignees.map(formatNonNotifyingAssignee);
+  const eventSuffix =
+    !watcherErrorTask &&
+    event?.type === "updated" &&
+    (task.status === "GitLab Merged" || task.status === "Canceled")
+      ? ` (${task.status})`
+      : "";
   const primaryFields = [
     watcherErrorTask ? `*Status*\n${escapeSlack(capitalize(task.status))}` : null,
-    event ? `*Event*\n${escapeSlack(parentEventLabel(event))}` : null,
+    event ? `*Event*\n${escapeSlack(parentEventLabel(event) + eventSuffix)}` : null,
     displayedAssignees.length > 0 ? formatAssignees(displayedAssignees.map(escapeSlack)) : null,
   ].filter(isPresent);
   const errorFields = [event?.error ? `*Error*\n${formatError(event.error)}` : null].filter(
