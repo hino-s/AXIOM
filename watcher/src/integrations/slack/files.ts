@@ -41,6 +41,7 @@ export async function downloadSlackFile(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
+        discardBody(response.body);
         if (attempt < maxAttempts && isTransientResponse(response.status)) {
           await sleep(retryDelay(response, retryDelayMs));
           continue;
@@ -50,6 +51,7 @@ export async function downloadSlackFile(
 
       const contentType = response.headers.get("content-type");
       if (contentType?.split(";", 1)[0].trim().toLowerCase() === "text/html") {
+        discardBody(response.body);
         throw new SlackFileHtmlError();
       }
 
@@ -75,9 +77,16 @@ function isSlackHostname(hostname: string): boolean {
   return hostname === "slack.com" || hostname.endsWith(".slack.com");
 }
 
+function discardBody(source: { cancel(): Promise<void> } | null): void {
+  if (!source) return;
+  // Start cancellation immediately, keeping both throws and rejections out of retry handling.
+  void Promise.try(() => source.cancel()).catch(() => {});
+}
+
 async function readBoundedResponse(response: Response): Promise<ArrayBuffer> {
   const contentLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(contentLength) && contentLength > MAX_SLACK_FILE_BYTES) {
+    discardBody(response.body);
     throw new SlackFileTooLargeError(contentLength);
   }
   if (!response.body) return new ArrayBuffer(0);
@@ -90,7 +99,7 @@ async function readBoundedResponse(response: Response): Promise<ArrayBuffer> {
     if (done) break;
     totalBytes += value.byteLength;
     if (totalBytes > MAX_SLACK_FILE_BYTES) {
-      await reader.cancel();
+      discardBody(reader);
       throw new SlackFileTooLargeError(totalBytes);
     }
     chunks.push(value);

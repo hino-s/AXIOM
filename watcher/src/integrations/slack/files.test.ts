@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { downloadSlackFile, SlackFileHttpError } from "./files.ts";
+import {
+  downloadSlackFile,
+  SlackFileHtmlError,
+  SlackFileHttpError,
+  SlackFileTooLargeError,
+} from "./files.ts";
 
 const fileUrl = "https://files.slack.com/files-pri/image.png";
 const htmlError =
@@ -313,5 +318,133 @@ describe("downloadSlackFile Retry-After", () => {
     context.mock.timers.tick(1);
     await expectHttpError(download, 503);
     assert.equal(fetchMock.mock.callCount(), 3);
+  });
+});
+
+describe("downloadSlackFile response cancellation", () => {
+  const limit = 25 * 1024 * 1024;
+  const oversized = { "Content-Length": String(limit + 1) };
+  const options = { expectedSize: 3, retryDelayMs: 0 };
+
+  function unreadBody(cancel: () => void | Promise<void>) {
+    return new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          assert.fail("Unexpected read of a discarded response");
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
+  for (const [status, onCancel] of [
+    [408, () => undefined],
+    [429, () => Promise.reject(new TypeError("cancel failed"))],
+    [503, () => new Promise<void>(() => {})],
+  ] as const) {
+    it(`cancels HTTP ${status} before the retry delay without waiting`, async (context) => {
+      context.mock.timers.enable({ apis: ["setTimeout"] });
+      const cancel = context.mock.fn(onCancel);
+      const bytes = new Uint8Array([1, 2, 3]);
+      const fetchMock = context.mock.method(globalThis, "fetch", async () => new Response(bytes));
+      const failure = new Response(unreadBody(cancel), { status });
+      fetchMock.mock.mockImplementationOnce(async () => failure);
+
+      const download = downloadSlackFile(fileUrl, "xoxb-test", { expectedSize: 3 });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(cancel.mock.callCount(), 1);
+      assert.equal(fetchMock.mock.callCount(), 1);
+      context.mock.timers.tick(1_000);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(fetchMock.mock.callCount(), 2);
+      assert.deepEqual(await download, bytes.buffer);
+      assert.equal(cancel.mock.callCount(), 1);
+    });
+  }
+
+  for (const [label, init, expected] of [
+    [
+      "HTML 403",
+      { status: 403, headers: { "Content-Type": "text/html" } },
+      new SlackFileHttpError(403),
+    ],
+    [
+      "long Retry-After",
+      { status: 429, headers: { "Retry-After": "11" } },
+      new SlackFileHttpError(429),
+    ],
+    ["HTML", { headers: { "Content-Type": "text/html", ...oversized } }, new SlackFileHtmlError()],
+    ["oversized Content-Length", { headers: oversized }, new SlackFileTooLargeError(limit + 1)],
+  ] as const) {
+    it(`preserves the ${label} error when cancellation fails`, async (context) => {
+      const cancel = context.mock.fn(() => Promise.reject(new TypeError("cancel failed")));
+      const response = new Response(unreadBody(cancel), init);
+      const fetchMock = context.mock.method(globalThis, "fetch", async () => response);
+
+      await assert.rejects(downloadSlackFile(fileUrl, "xoxb-test", options), (error) => {
+        assert.deepEqual(error, expected);
+        return true;
+      });
+      assert.equal(cancel.mock.callCount(), 1);
+      assert.equal(fetchMock.mock.callCount(), 1);
+    });
+  }
+
+  it("keeps the final HTTP error when cancel throws synchronously", async (context) => {
+    const body = unreadBody(() => {});
+    const cancel = context.mock.method(body, "cancel", () => {
+      throw new TypeError("cancel failed");
+    });
+    const response = new Response(body, { status: 503 });
+    context.mock.method(globalThis, "fetch", async () => response);
+
+    await assert.rejects(
+      downloadSlackFile(fileUrl, "xoxb-test", { ...options, maxAttempts: 1 }),
+      new SlackFileHttpError(503),
+    );
+    assert.equal(cancel.mock.callCount(), 1);
+  });
+
+  it("keeps the measured size error when reader cancellation rejects", async (context) => {
+    const cancel = context.mock.fn(() => Promise.reject(new TypeError("cancel failed")));
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(limit));
+        controller.enqueue(new Uint8Array(1));
+      },
+      cancel,
+    });
+    const fetchMock = context.mock.method(globalThis, "fetch", async () => new Response(body));
+
+    await assert.rejects(downloadSlackFile(fileUrl, "xoxb-test", options), (error) => {
+      assert.ok(error instanceof SlackFileTooLargeError);
+      assert.equal(
+        error.message,
+        `Slack file exceeds the 25 MiB transfer limit (${limit + 1} bytes).`,
+      );
+      return true;
+    });
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.callCount(), 1);
+  });
+
+  it("returns all chunks at exactly 25 MiB", async (context) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1]));
+        controller.enqueue(new Uint8Array(limit - 2));
+        controller.enqueue(new Uint8Array([2]));
+        controller.close();
+      },
+    });
+    const headers = { "Content-Length": String(limit) };
+    context.mock.method(globalThis, "fetch", async () => new Response(body, { headers }));
+
+    const data = await downloadSlackFile(fileUrl, "xoxb-test", { expectedSize: limit });
+    const bytes = new Uint8Array(data);
+    assert.equal(bytes.byteLength, limit);
+    assert.equal(bytes[0], 1);
+    assert.equal(bytes[limit - 1], 2);
   });
 });
