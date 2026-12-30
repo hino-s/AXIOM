@@ -1,10 +1,11 @@
 import { gitLabLaunchHolderEvent, type LaunchHolder } from "../domain/gitlab-launch-holder.ts";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import {
   conflictEvent,
   gitLabImplementationBudget,
   gitLabIntentEvent,
   gitLabLinearMirroredEvent,
+  gitLabLaunchBaseEvent,
   gitLabLaunchReservedEvent,
   gitLabLaunchRecoveredEvent,
   gitLabObservationEvent,
@@ -175,7 +176,7 @@ export function recordGitLabRequirement(db: WatcherDatabase, requirement: GitLab
   );
 }
 
-function availableLaunch(events: TaskEvent[]) {
+export function availableLaunch(events: TaskEvent[]) {
   const state = deriveGitLabTaskState(events);
   if (state?.state !== "awaiting-verification") return undefined;
   const { generation } = state.requirement;
@@ -208,13 +209,14 @@ function availableLaunch(events: TaskEvent[]) {
   )
     return undefined;
   if (held(attempt)) return undefined;
-  return { generation, attempt };
+  return { generation, attempt, requirement: state.requirement };
 }
 
 export function reserveGitLabLaunch(
   db: WatcherDatabase,
   taskId: string,
   holder?: Omit<LaunchHolder, "slot">,
+  base?: { generation: number; targetHead: string },
 ): number | undefined {
   return db.transaction(
     (tx) => {
@@ -227,6 +229,13 @@ export function reserveGitLabLaunch(
         actor: "symphony",
         body: JSON.stringify([generation, attempt]),
       });
+      if (base?.generation === generation && /^[0-9a-f]{40}$/.test(base.targetHead))
+        insertTaskEvent(tx, {
+          taskId,
+          type: gitLabLaunchBaseEvent,
+          actor: "symphony",
+          body: JSON.stringify({ launchEventId: launch.id, targetHead: base.targetHead }),
+        });
       if (holder)
         insertTaskEvent(tx, {
           taskId,
@@ -351,8 +360,24 @@ export function recoverGitLabLaunch(
         !/^[0-9a-f]{40}$/.test(evidence.targetHead)
       )
         return { recovered: false, reason: "GitLab heads are not observed" };
-      if (evidence.mergeRequestHead !== evidence.targetHead)
-        return { recovered: false, reason: "a candidate was submitted; verify it instead" };
+      if (evidence.mergeRequestHead !== evidence.targetHead) {
+        const base = tx
+          .select({ targetHead: sql<unknown>`json_extract(${taskEvents.body}, '$.targetHead')` })
+          .from(taskEvents)
+          .where(
+            and(
+              eq(taskEvents.taskId, taskId),
+              eq(taskEvents.type, gitLabLaunchBaseEvent),
+              gt(taskEvents.id, launch.id),
+              jsonEquals("launchEventId", launch.id),
+            ),
+          )
+          .orderBy(asc(taskEvents.id))
+          .limit(1)
+          .get();
+        if (base?.targetHead !== evidence.mergeRequestHead)
+          return { recovered: false, reason: "a candidate was submitted; verify it instead" };
+      }
       const event = insertTaskEvent(tx, {
         taskId,
         type: gitLabLaunchRecoveredEvent,
