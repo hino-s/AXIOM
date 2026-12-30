@@ -14,6 +14,7 @@ import { gitLabLaunchReservedEvent } from "../domain/gitlab-reconciliation.ts";
 import { deriveGitLabTaskState } from "../domain/gitlab-task-state.ts";
 import type { WatcherDatabase } from "../persistence/database.ts";
 import {
+  availableLaunch,
   getGitLabTaskEvents,
   recoverGitLabLaunch,
   reserveGitLabLaunch,
@@ -146,13 +147,24 @@ export async function reserveLaunchSlot(
   const { symphony, runId, bootId } = context;
   if (!symphony || typeof runId !== "string" || !validRunId(runId))
     return { reserved: false, reason: "missing or invalid Symphony run identity" };
+  // Preflight only. The transaction rechecks availability after the network read.
+  const available = availableLaunch(getGitLabTaskEvents(db, context.taskId));
+  let base: { generation: number; targetHead: string } | undefined;
+  if (available) {
+    try {
+      const observed = await context.gitLabHeads(available.requirement);
+      if (observed) base = { generation: available.generation, targetHead: observed.targetHead };
+    } catch {
+      // A fresh launch can proceed with the legacy recovery rule.
+    }
+  }
   const reserve = (recovered?: string): LaunchReservation | undefined => {
-    const attempt = reserveGitLabLaunch(db, context.taskId, { symphony, runId, bootId });
+    const attempt = reserveGitLabLaunch(db, context.taskId, { symphony, runId, bootId }, base);
     if (attempt === undefined) return undefined;
 
     return recovered ? { reserved: true, attempt, recovered } : { reserved: true, attempt };
   };
-  const first = reserve();
+  const first = available && reserve();
   if (first) return first;
   const holder = currentHolder(db, context.taskId);
   if (!holder)
@@ -195,6 +207,7 @@ export async function reserveLaunchSlot(
   });
   if (!result.recovered)
     return { reserved: false, reason: `slot held; recovery refused: ${result.reason}` };
+  base = { generation: state.requirement.generation, targetHead: heads.targetHead };
   return (
     reserve(detail) ?? { reserved: false, reason: "slot released but could not be reserved again" }
   );

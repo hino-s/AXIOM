@@ -16,6 +16,7 @@ import {
   recoverGitLabLaunch,
   reserveGitLabLaunch,
 } from "./gitlab-journal.ts";
+import { insertTaskEvent } from "./store-helpers.ts";
 import { WatcherStore } from "./store.ts";
 
 const taskId = "service-a:ENG-2";
@@ -262,4 +263,78 @@ test("an unbound or never-launched task has nothing to recover", async (context)
     recovered: false,
     reason: "task state is unbound",
   });
+});
+
+test("recovery accepts only the current target or this reservation's base", async (context) => {
+  const {
+    database: { db },
+    store,
+    afterReboot,
+  } = await fixture(context);
+  const moved = "8".repeat(40);
+  const refused = { recovered: false, reason: "a candidate was submitted; verify it instead" };
+  const recover = (mergeRequestHead: string) =>
+    recoverGitLabLaunch(db, taskId, afterReboot({ mergeRequestHead, targetHead: moved }));
+  assert.equal(reserveGitLabLaunch(db, taskId, undefined, { generation: 1, targetHead: main }), 1);
+  assert.deepEqual(recover(candidate), refused);
+  assert.equal(recover(main).recovered, true);
+  const old = store
+    .getGitLabTaskEvents(taskId)
+    .find((event) => event.type === gitLabLaunchReservedEvent)!;
+
+  // Same slot, different reservation. Even a later base row pointing to the old ID is stale.
+  assert.equal(reserveGitLabLaunch(db, taskId), 1);
+  insertTaskEvent(db, {
+    taskId,
+    type: "gitlab_launch_base",
+    body: JSON.stringify({ launchEventId: old.id, targetHead: main }),
+  });
+  assert.deepEqual(recover(main), refused);
+  assert.equal(recover(moved).recovered, true);
+});
+
+test("a stale generation observation is omitted when reserving", async (context) => {
+  const {
+    database: { db },
+    store,
+  } = await fixture(context);
+  assert.equal(reserveGitLabLaunch(db, taskId, undefined, { generation: 2, targetHead: main }), 1);
+  assert.deepEqual(store.getEventsOfTypes(taskId, ["gitlab_launch_base"]), []);
+});
+
+test("attempt two cannot recover against attempt one's base", async (context) => {
+  const {
+    database: { db },
+    afterReboot,
+  } = await fixture(context);
+  assert.equal(reserveGitLabLaunch(db, taskId, undefined, { generation: 1, targetHead: main }), 1);
+  insertTaskEvent(db, { taskId, type: gitLabLaunchReservedEvent, body: "[1,2]" });
+  assert.deepEqual(recoverGitLabLaunch(db, taskId, afterReboot({ targetHead: candidate })), {
+    recovered: false,
+    reason: "a candidate was submitted; verify it instead",
+  });
+});
+
+test("only the earliest base for a reservation authorizes recovery", async (context) => {
+  const {
+    database: { db },
+    store,
+    afterReboot,
+  } = await fixture(context);
+  assert.equal(reserveGitLabLaunch(db, taskId, undefined, { generation: 1, targetHead: main }), 1);
+  const launch = store.getEventsOfTypes(taskId, [gitLabLaunchReservedEvent])[0]!;
+  insertTaskEvent(db, {
+    taskId,
+    type: "gitlab_launch_base",
+    body: JSON.stringify({ launchEventId: launch.id, targetHead: candidate }),
+  });
+  const targetHead = "8".repeat(40);
+  assert.deepEqual(
+    recoverGitLabLaunch(db, taskId, afterReboot({ targetHead, mergeRequestHead: candidate })),
+    {
+      recovered: false,
+      reason: "a candidate was submitted; verify it instead",
+    },
+  );
+  assert.equal(recoverGitLabLaunch(db, taskId, afterReboot({ targetHead })).recovered, true);
 });

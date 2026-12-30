@@ -382,3 +382,46 @@ test("conflict launch preserves shared files", async (context) => {
   });
   assert.equal(readFileSync(path, "utf8"), "agent");
 });
+
+test("an untouched launch survives target advancement and records each reservation's base", async (context) => {
+  const { db, ctx, events } = await fixture(context);
+  const next = "8".repeat(40);
+  assert.equal((await reserveLaunchSlot(db, ctx())).reserved, true);
+  const resumed = await reserveLaunchSlot(
+    db,
+    ctx({
+      runId: run("b"),
+      gitLabHeads: async () => ({ mergeRequestHead: main, targetHead: next }),
+    }),
+  );
+  assert.equal(resumed.reserved, true);
+  const launches = events("gitlab_launch_reserved");
+  assert.deepEqual(
+    launches.map((event) => event.body),
+    ["[1,1]", "[1,1]"],
+  );
+  assert.deepEqual(
+    events("gitlab_launch_base").map((event) => JSON.parse(event.body!)),
+    [
+      { launchEventId: launches[0]!.id, targetHead: main },
+      { launchEventId: launches[1]!.id, targetHead: next },
+    ],
+  );
+});
+
+test("a rejected heads read leaves a fresh reservation without a base", async (context) => {
+  const { db, ctx, events } = await fixture(context);
+  let reads = 0;
+  const result = await reserveLaunchSlot(
+    db,
+    ctx({
+      gitLabHeads: async () => {
+        reads++;
+        throw new Error("offline");
+      },
+    }),
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual(result, { reserved: true, attempt: 1 });
+  assert.equal(events("gitlab_launch_base").length, 0);
+});

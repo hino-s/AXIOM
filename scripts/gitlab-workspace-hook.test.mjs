@@ -353,3 +353,37 @@ test("upstream rename cannot redirect edits outside policy", (context) => {
   assert.throws(submit, (error) => error.status !== 0 && error.stderr.includes("許可範囲外"));
   assert.equal(pushed(), mergeBase);
 });
+
+test("submit recognizes a fresh journal reservation with launch base evidence", async (context) => {
+  const { reserveGitLabLaunch } = await import("../watcher/src/persistence/gitlab-journal.ts");
+  const { root, record, slot, binding, seed, submit } = fixture(context);
+  record("gitlab_launch_recovered", { slot });
+  const database = createDatabase(join(root, "watcher.db"));
+  const runId = "b".repeat(32);
+  try {
+    assert.equal(
+      reserveGitLabLaunch(
+        database.db,
+        binding.taskId,
+        {
+          bootId: "boot",
+          symphony: { pid: 2, startTicks: "2" },
+          runId,
+        },
+        { generation: 1, targetHead: seed },
+      ),
+      1,
+    );
+    const store = new WatcherStore(database.db);
+    const launch = store.getEventsOfTypes(binding.taskId, ["gitlab_launch_reserved"]).at(-1);
+    assert.deepEqual(
+      store
+        .getEventsOfTypes(binding.taskId, ["gitlab_launch_base"])
+        .map((row) => JSON.parse(row.body)),
+      [{ launchEventId: launch.id, targetHead: seed }],
+    );
+  } finally {
+    database.close();
+  }
+  assert.equal(JSON.parse(submit(runId).trim().split("\n").at(-1)).reason, "not handed off");
+});
