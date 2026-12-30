@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { missingNames, passingNames, removedLines } from "./test-preservation.mjs";
 import { execFile, execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -12,6 +12,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { isIPv4 } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -20,7 +22,7 @@ import { containerDeadlineSeconds, verifierTimeouts } from "./time-budget.mjs";
 
 // Independent verification for `node-test` policies. The candidate's files are read from Git
 // objects, staged with the verifier's protected acceptance test, and executed in a container
-// without network, capabilities, or writable root. Prints one JSON report.
+// without capabilities or writable root. Network access is limited to an optional MySQL sidecar. Prints one JSON report.
 // Exit 0: passed. Exit 1: behavior or candidate test failure (report printed). Exit 2: unusable.
 // EXPECTED_BASE (optional, the target head the caller read from GitLab): the candidate's parent
 // must be this commit; the verification job always passes it.
@@ -57,6 +59,11 @@ if (
 
 const cli = process.env.AXIOM_CONTAINER_CLI ?? "podman";
 if (!["podman", "docker"].includes(cli)) throw new Error("Unsupported container CLI");
+const { mysql } = policy.runner;
+if (mysql && cli !== "podman") {
+  console.error("runner.mysql requires podman");
+  process.exit(2);
+}
 const stage = mkdtempSync(join(process.env.AXIOM_VERIFY_STAGE_ROOT ?? tmpdir(), "axiom-verify-"));
 // Rootless Podman can apply a CPU quota only when systemd delegates the cpu controller. Wall-clock
 // timeouts still bound every run when it does not.
@@ -79,14 +86,147 @@ const limit = (text, size = 900) => (text.length > size ? text.slice(0, size - 1
 // tree), so a container never outlives a runner that was killed; the removal skips podman's 10 s
 // SIGTERM wait, which PID-1 node ignores and which exceeded the removal timeout.
 const runCommand = promisify(execFile);
-async function execute(args, timeout, directory = stage) {
+async function remove(args) {
+  try {
+    await runCommand(cli, args, { stdio: "ignore", timeout: verifierTimeouts.containerRemoval });
+  } catch {
+    /* Best effort, including resources already removed by --rm. */
+  }
+}
+
+// TAP names and diagnostics can echo connection details. Redact only for display,
+// after comparing the original candidate and base test names.
+const databaseValues = new Set();
+function redactDatabaseValues(text) {
+  for (const value of databaseValues) {
+    const pattern = isIPv4(value)
+      ? new RegExp(`(?<!\\d|\\d\\.)${value.replaceAll(".", "\\.")}(?!\\d|\\.\\d)`, "g")
+      : value;
+    text = text.replaceAll(pattern, "[redacted]");
+  }
+  return text;
+}
+
+async function startDatabase(network, db, timeout) {
+  const startup = verifierTimeouts.databaseStartup;
+  const end = performance.now() + startup;
+  function command(args) {
+    const remaining = Math.floor(end - performance.now());
+    if (remaining <= 0) throw new Error("Database startup timed out");
+    return runCommand(cli, args, { timeout: remaining, killSignal: "SIGKILL" });
+  }
+  const password = randomBytes(24).toString("base64url");
+  const root = randomBytes(24).toString("base64url");
+  databaseValues.add(root);
+  databaseValues.add(password);
+  await command(["network", "create", "--internal", "--disable-dns", network]);
+  await command([
+    "run",
+    "-d",
+    "--rm",
+    "--name",
+    db,
+    "--network",
+    network,
+    "--timeout",
+    String(containerDeadlineSeconds(startup + timeout)),
+    "--read-only",
+    "--tmpfs",
+    "/var/lib/mysql:rw,size=512m,mode=1777",
+    "--tmpfs",
+    "/var/run/mysqld:rw,size=1m,mode=1777",
+    "--tmpfs",
+    "/tmp:rw,size=64m,mode=1777",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--user",
+    "999:999",
+    "--pids-limit",
+    "256",
+    "--memory",
+    "768m",
+    ...cpuLimit,
+    "-e",
+    "MYSQL_ROOT_PASSWORD=" + root,
+    "-e",
+    "MYSQL_DATABASE=verify",
+    "-e",
+    "MYSQL_USER=verify",
+    "-e",
+    "MYSQL_PASSWORD=" + password,
+    mysql.image,
+    "--innodb-buffer-pool-size=64M",
+  ]);
+  const { stdout } = await command([
+    "inspect",
+    db,
+    "--format",
+    '{{(index .NetworkSettings.Networks "' + network + '").IPAddress}}',
+  ]);
+  const host = stdout.trim();
+  if (!isIPv4(host)) throw new Error("Invalid database address");
+  databaseValues.add(host);
+  while (true) {
+    try {
+      await command([
+        "exec",
+        db,
+        "mysqladmin",
+        "--protocol=tcp",
+        "-h127.0.0.1",
+        "-uverify",
+        "-p" + password,
+        "ping",
+      ]);
+      break;
+    } catch (error) {
+      const remaining = end - performance.now();
+      if (error.code !== 1 || remaining <= 0) throw error;
+      await delay(Math.min(500, remaining));
+    }
+  }
+
+  const values = { host, port: "3306", user: "verify", password, database: "verify" };
+  return Object.entries(mysql.env).flatMap(([key, name]) => ["--env", name + "=" + values[key]]);
+}
+
+async function execute(args, timeout, directory = stage, pair) {
   const name = `axiom-verification-${randomUUID()}`;
+  const network = mysql ? name + "-net" : "none";
+  const db = name + "-db";
+  try {
+    let env = [];
+    if (mysql) {
+      try {
+        env = await startDatabase(network, db, timeout);
+      } catch {
+        pair?.ready.resolve(false);
+        // execFile errors include the command line and database credentials.
+        throw new Error("MySQL startup failed");
+      }
+    }
+    if (pair) {
+      if (++pair.count === 2) pair.ready.resolve(true);
+      if (!(await pair.ready.promise)) throw new Error("MySQL startup failed");
+    }
+    return await runNode(args, timeout, directory, name, network, env);
+  } finally {
+    await remove(["rm", "-f", ...(cli === "podman" ? ["-t", "0"] : []), name]);
+    if (mysql) {
+      await remove(["rm", "-f", "-t", "0", db]);
+      await remove(["network", "rm", "-f", network]);
+    }
+  }
+}
+
+async function runNode(args, timeout, directory, name, network, env) {
   const mount =
     cli === "podman"
       ? ["--volume", `${directory}:/trial:ro,Z`]
       : ["--mount", `type=bind,source=${directory},target=/trial,readonly`];
   const deadline = cli === "podman" ? ["--timeout", String(containerDeadlineSeconds(timeout))] : [];
-  const stopAtOnce = cli === "podman" ? ["-t", "0"] : [];
   try {
     const { stdout } = await runCommand(
       cli,
@@ -97,7 +237,7 @@ async function execute(args, timeout, directory = stage) {
         name,
         ...deadline,
         "--network",
-        "none",
+        network,
         "--read-only",
         "--tmpfs",
         "/tmp:rw,size=16m",
@@ -116,6 +256,7 @@ async function execute(args, timeout, directory = stage) {
         "HOME=/tmp",
         "--env",
         "NO_COLOR=1",
+        ...env,
         ...mount,
         "--workdir",
         "/trial",
@@ -139,15 +280,6 @@ async function execute(args, timeout, directory = stage) {
         stderr: String(error.stderr ?? ""),
       };
     throw new Error("Isolated node command failed");
-  } finally {
-    try {
-      await runCommand(cli, ["rm", "-f", ...stopAtOnce, name], {
-        stdio: "ignore",
-        timeout: verifierTimeouts.containerRemoval,
-      });
-    } catch {
-      /* already removed */
-    }
   }
 }
 
@@ -239,7 +371,7 @@ try {
     [...nodeArgs, "--test", "--test-reporter=tap", acceptanceName],
     verifierTimeouts.acceptance,
   );
-  const cases = topLevelResults(acceptanceRun.stdout);
+  const cases = topLevelResults(redactDatabaseValues(acceptanceRun.stdout));
   // The acceptance file always holds at least one case, and even a candidate that fails to load
   // is reported as a failing file. No TAP result at all means the runner itself did not work;
   // that must never become a verdict about the candidate.
@@ -343,10 +475,12 @@ try {
   );
   // Node TAP does not identify the source file. For multiple files, frame each
   // independent TAP stream inside one container, under one overall deadline.
+  // Both databases must be ready before candidate code can consume CPU.
+  const pair = mysql && existing.length ? { count: 0, ready: Promise.withResolvers() } : undefined;
   async function candidateRun(files, timeout, directory) {
     const args = [...nodeArgs, "--test", "--test-reporter=tap"];
     if (files.length === 1) {
-      const run = await execute([...args, ...files], timeout, directory);
+      const run = await execute([...args, ...files], timeout, directory, pair);
       return { status: run.status, streams: [run.stdout] };
     }
     const script = `
@@ -358,11 +492,24 @@ try {
         console.log(JSON.stringify(run.stdout));
         if(run.status!==0)process.exitCode=1;
       }`;
-    const run = await execute(["-e", script, JSON.stringify([args, files])], timeout, directory);
+    const run = await execute(
+      ["-e", script, JSON.stringify([args, files])],
+      timeout,
+      directory,
+      pair,
+    );
     const streams = run.stdout
       .trimEnd()
       .split("\n")
-      .map((line) => JSON.parse(line));
+      .map((line) => {
+        try {
+          const stream = JSON.parse(line);
+          if (!mysql || typeof stream === "string") return stream;
+        } catch (error) {
+          if (!mysql) throw error;
+        }
+        throw new Error("Malformed candidate test stream");
+      });
     if (streams.length !== files.length) throw new Error("Incomplete candidate test streams");
     return { status: run.status, streams };
   }
@@ -390,7 +537,9 @@ try {
             readFileSync(join(baseStage, path), "utf8"),
             readFileSync(join(stage, path), "utf8"),
           ),
-      missingNames: missingNames(baseline.names, actual.names, edit?.names),
+      missingNames: missingNames(baseline.names, actual.names, edit?.names).map(
+        redactDatabaseValues,
+      ),
     };
   });
   const testPreservation = {
@@ -498,6 +647,7 @@ try {
   console.log(
     JSON.stringify({
       policy: policy.id,
+      ...(mysql && { database: { image: mysql.image } }),
       sha,
       blobs,
       protectedAcceptance,
@@ -521,7 +671,7 @@ try {
   );
   if (failure) process.exitCode = 1;
 } catch (error) {
-  console.error(error.message);
+  console.error(redactDatabaseValues(error.message));
   process.exitCode = 2;
 } finally {
   rmSync(stage, { recursive: true, force: true });

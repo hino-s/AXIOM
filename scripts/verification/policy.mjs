@@ -49,6 +49,45 @@ export function parsePolicy(value, policyDirectory) {
     fail("runner.kind must be node-test");
   if (typeof runner.image !== "string" || !imagePattern.test(runner.image))
     fail("runner.image must be pinned by digest");
+  const { mysql } = runner;
+  if (mysql !== undefined) {
+    if (
+      runner.regressionTests !== undefined ||
+      runner.regressionNames !== undefined ||
+      runner.formatCheck !== undefined
+    )
+      fail("runner.mysql cannot be combined with regression tests or formatCheck");
+    if (
+      !mysql ||
+      typeof mysql !== "object" ||
+      Array.isArray(mysql) ||
+      Object.keys(mysql).some((key) => !["image", "env"].includes(key)) ||
+      typeof mysql.image !== "string" ||
+      !imagePattern.test(mysql.image)
+    )
+      fail("runner.mysql requires only a digest-pinned image and env");
+    const { env } = mysql;
+    const required = ["host", "user", "password", "database"];
+    if (
+      !env ||
+      typeof env !== "object" ||
+      Array.isArray(env) ||
+      required.some((key) => !Object.hasOwn(env, key)) ||
+      Object.keys(env).some((key) => key !== "port" && !required.includes(key))
+    )
+      fail("runner.mysql.env requires host, user, password, database and optionally port");
+    const names = Object.values(env);
+    if (
+      names.some(
+        (name) =>
+          typeof name !== "string" ||
+          !/^[A-Z][A-Z0-9_]{0,63}$/.test(name) ||
+          /^(?:HOME$|PATH$|NO_COLOR$|NODE_|npm_)/.test(name),
+      ) ||
+      new Set(names).size !== names.length
+    )
+      fail("runner.mysql.env requires distinct, non-reserved environment variable names");
+  }
   const candidateTests = pathList(runner.candidateTests, "runner.candidateTests");
   if (candidateTests.some((path) => !changeable.includes(path) && !preserved.includes(path)))
     fail("runner.candidateTests must name policy files");
@@ -162,6 +201,7 @@ export function parsePolicy(value, policyDirectory) {
     runner: {
       kind: runner.kind,
       image: runner.image,
+      ...(mysql && { mysql: { image: mysql.image, env: { ...mysql.env } } }),
       candidateTests,
       candidateTestEdits,
       acceptance: join(policyDirectory, runner.acceptance),

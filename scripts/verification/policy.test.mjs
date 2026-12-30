@@ -288,3 +288,54 @@ test("candidate test edits are bounded and scoped to candidate files", () => {
   ])
     assert.throws(() => parse(bad), /candidateTestEdits/);
 });
+
+test("runner.mysql accepts only pinned isolated database mappings", () => {
+  const env = { host: "DB_HOST", user: "DB_USER", password: "DB_PASSWORD", database: "DB_NAME" };
+  const mysql = { image, env };
+  const parse = (db, options = {}) =>
+    parsePolicy({ ...valid, runner: { ...valid.runner, mysql: db, ...options } }, "/trusted")
+      .runner;
+  assert.deepEqual(parse(mysql).mysql, mysql);
+  assert.ok(!Object.hasOwn(parse(undefined), "mysql"));
+  for (const bad of [
+    null,
+    { ...mysql, image: "mysql:8" },
+    { ...mysql, extra: true },
+    ...[
+      { host: "bad" },
+      { host: "DB_USER" },
+      { port: "A".repeat(65) },
+      { other: "OTHER" },
+      { password: undefined },
+    ].map((changes) => ({ image, env: { ...env, ...changes } })),
+  ])
+    assert.throws(() => parse(bad), /runner.mysql/);
+  for (const options of [
+    { regressionTests: [] },
+    { regressionNames: ["one"] },
+    { formatCheck: true },
+  ])
+    assert.throws(() => parse(mysql, options), /runner.mysql/);
+});
+
+test("mysql rejects reserved environment names", () => {
+  for (const host of [
+    "HOME",
+    "PATH",
+    "NO_COLOR",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "NODE_EXTRA",
+    "npm_config",
+  ]) {
+    const mysql = {
+      image,
+      env: { host, user: "DB_USER", password: "DB_PASSWORD", database: "DB_NAME" },
+    };
+    assert.throws(
+      () => parsePolicy({ ...valid, runner: { ...valid.runner, mysql } }, "/trusted"),
+      /runner.mysql/,
+      host,
+    );
+  }
+});

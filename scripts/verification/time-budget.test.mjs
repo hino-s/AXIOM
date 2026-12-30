@@ -81,3 +81,11 @@ test("every container's own deadline comes after its run's timeout and bounds it
   assert.ok(runner.includes('"--timeout", String(containerDeadlineSeconds(timeout))'));
   assert.ok(runner.includes('"-t", "0"'));
 });
+
+test("two sequential database startups and six removals fit the runner", () => {
+  assert.equal(verifierTimeouts.databaseStartup, 45000);
+  for (const measured of [true, false]) {
+    assert.equal(runnerWorstCase(measured, true), 360000);
+    assert.ok(runnerWorstCase(measured, true) + 20000 <= runnerTimeout);
+  }
+});
