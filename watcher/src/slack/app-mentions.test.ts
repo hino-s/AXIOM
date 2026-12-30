@@ -1043,6 +1043,75 @@ describe("Slack status by issue", () => {
     };
   }
 
+  it("marks the latest change down to the millisecond before the link line", async (t) => {
+    const now = Date.parse("2026-12-23T09:05:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const latest = { ...merged, statusChangedAt: "2026-12-23T06:00:00.001Z" };
+    const older = {
+      ...task,
+      id: "axiom-self:AXL-24",
+      issueIdentifier: "AXL-24",
+      statusChangedAt: "2026-12-23T15:00:00.000+09:00",
+      updatedAt: new Date(now).toISOString(),
+    };
+    const sections = [
+      `${heading} 【最新】\n  <https://slack.example/archives/CSELF/p51000|Slack> | ${links}`,
+      heading.replace("AXL-51", "AXL-24"),
+    ];
+    assert.deepEqual(await lookup("axl-51 AXL-24", [older, latest], thread), {
+      reads: ["axiom-self:AXL-51", "axiom-lab:AXL-51", "axiom-self:AXL-24", "axiom-lab:AXL-24"],
+      calls: [parent, { ...reply(sections.join("\n\n"), sections), ...thread }],
+      errors: [],
+    });
+  });
+
+  it("marks every service tied at the reply time across tracked issues", async (t) => {
+    const now = Date.parse("2026-12-23T09:05:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const older = { ...task, statusChangedAt: new Date(now - 1).toISOString() };
+    const lab = {
+      ...task,
+      id: "axiom-lab:AXL-51",
+      serviceName: "axiom-lab",
+      statusChangedAt: "2026-12-23T18:05:00+09:00",
+    };
+    const other = {
+      ...task,
+      id: "axiom-self:E2-7",
+      issueIdentifier: "E2-7",
+      statusChangedAt: new Date(now).toISOString(),
+    };
+    const row = `${label}（この状態で 1 分未満）`;
+    const sections = [
+      `${row}\n${row.replace("axiom-self", "axiom-lab")} 【最新】`,
+      "No tracked task for AXL-24.",
+      `${row.replace("AXL-51", "E2-7")} 【最新】`,
+    ];
+    const { calls } = await lookup("axl-51 AXL-24 e2-7", [lab, other, older]);
+    assert.deepEqual(calls, [reply(sections.join("\n\n"), sections)]);
+  });
+
+  it("requires valid changes on two distinct issues even with multiple services", async (t) => {
+    const now = Date.parse("2026-12-23T09:05:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const self = { ...task, statusChangedAt: "2026-12-23T06:00:00Z" };
+    const lab = { ...self, id: "axiom-lab:AXL-51", serviceName: "axiom-lab" };
+    const first = `${heading}\n${heading.replace("axiom-self", "axiom-lab")}`;
+    assert.deepEqual((await lookup("AXL-51 axl-51", [self, lab])).calls, [reply(first)]);
+
+    const other = { ...task, id: "axiom-self:AXL-24", issueIdentifier: "AXL-24" };
+    const sections = [first, label.replace("AXL-51", "AXL-24")];
+    const future = new Date(now + 1).toISOString();
+    for (const statusChangedAt of [undefined, null, 0, "invalid", future]) {
+      const { calls } = await lookup("AXL-51 axl-51 AXL-24", [
+        self,
+        lab,
+        { ...other, statusChangedAt } as Task,
+      ]);
+      assert.deepEqual(calls, [reply(sections.join("\n\n"), sections)]);
+    }
+  });
+
   it("keeps issue and service order with an untracked issue in the middle", async () => {
     const lab = {
       ...task,
