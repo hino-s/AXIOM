@@ -49,6 +49,7 @@ export function reportVerdict({ report, policy, files, head, expectedBase, obser
   // A policy with a format check passes only on a report whose format check passed.
   const formatOk = policy.runner?.formatCheck !== true || report.formatPassed === true;
   return report.candidateTestsPassed === true &&
+    (!policy.runner?.candidateTests?.length || report.testPreservation?.passed === true) &&
     regressionOk &&
     formatOk &&
     Array.isArray(report.protectedAcceptance) &&
